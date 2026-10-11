@@ -1,0 +1,7 @@
+# MLP: downloaded dataset, simulation outputs, Python caches
+MLP/data/
+MLP/out/
+MLP_v2/out/
+__pycache__/
+*.vvp
+*.vcd
