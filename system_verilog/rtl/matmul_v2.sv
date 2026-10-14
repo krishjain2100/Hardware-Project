@@ -45,9 +45,15 @@ module matmul_v2 #(
     typedef enum logic [1:0] {IDLE, ROW, ISSUE, FLUSH} state_t;
     state_t state;
     //stroe current matmul dims
-    logic [15:0] m_r, k_r, n_r, row_len, j, grp_cyc, cb;
-    //base addrs
+    logic [15:0] m_r, k_r, n_r;
+    //number of A vals prcessed in the row,
+    //inner loop var
+    //cycles spent on current col grp
+    //base output column of curr grp
+    logic [15:0] row_len, j, grp_cyc, cb;
+    //base addrs -- b ka base and col grp ka base
     logic [BW-1:0] base_r, gbase;
+    //base addr of current row of A, used to compute a_addr
     logic [AW-1:0] a_rbase;
 
     logic s0_v, s0_first, s0_last, s0_zero;
