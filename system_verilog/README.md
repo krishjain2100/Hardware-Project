@@ -30,6 +30,91 @@ system_verilog/
 The trained weights and golden vectors are not duplicated. The simulations read the canonical
 files from `../MLP/mem/`.
 
+## LeNet CNN
+
+`rtl/cnn.sv` implements a basic quantized LeNet-5 for 28x28 grayscale inputs:
+
+```text
+28x28x1 -> Conv5x5(6) -> ReLU -> MaxPool2x2
+         -> Conv5x5(16) -> ReLU -> MaxPool2x2
+         -> FC(120) -> ReLU -> FC(84) -> ReLU -> FC(10)
+```
+
+The convolution controller creates an `im2col` matrix and sends it through the same selectable
+`matmul` module used by the MLP. All learned layers share one multiplier engine and one packed
+weight ROM. The included weights are deterministic demonstration parameters, not trained
+parameters; replace the generated values when a trained checkpoint is available.
+
+Run the smoke test (the optional argument is the number of MAC lanes):
+
+```sh
+./run_cnn.sh 4
+```
+
+This regenerates `mem/cnn_weights_p4.hex` and `mem/cnn_bias.hex` with
+`python/make_cnn_mem.py`, compiles the RTL, loads a test image, and checks that inference
+completes with a valid class. Inputs are signed int8. Intermediate layers use ReLU and a fixed
+Q8 right shift; final `out_data` values are signed int32 logits.
+
+### CNN activation storage, ReLU, and max-pooling
+
+The CNN datapath processes `P` signed activation elements in parallel. `reluElement.sv`
+implements the combinational signed operation `max(0, x)`. `packedRelu.sv` generates `P`
+independent element-level ReLUs, so one packed activation word is transformed at once. ReLU has
+no clock or internal state; valid timing, addresses, and writes are controlled by the surrounding
+CNN controller.
+
+`packed_row_ram.sv` is the writable activation-memory counterpart of `packed_row_rom.sv`. Each
+address stores one `P * ELEMENT_WIDTH`-bit word and exposes it as `P` signed elements. Reads have
+one clock of latency, and a write updates all `P` lanes on one rising edge. It uses the existing
+single-port `bram`, so one instance cannot read one address and write a different address in the
+same cycle. CNN layers can use two instances as ping-pong buffers: read the current layer from one
+RAM, write results to the other, then exchange their logical roles for the next layer.
+
+The feature-map layout used by pooling is HWC with channels packed per pixel. A pixel with fewer
+than `P` channels leaves the remaining lanes unused; a pixel with more than `P` channels uses
+multiple channel-group words. The packed address is:
+
+```text
+channel_groups = ceil(C / P)
+address = ((y * width + x) * channel_groups) + channel_group
+```
+
+`maxPoolElement.sv` finds the signed maximum of one 2x2 window for one channel.
+`packedMaxPool.sv` instantiates `P` copies, so it pools all channels in a packed group together:
+
+```text
+inRow00 = channels at (2y,   2x)
+inRow01 = channels at (2y,   2x+1)
+inRow10 = channels at (2y+1, 2x)
+inRow11 = channels at (2y+1, 2x+1)
+outRow  = one pooled output pixel, with P channel results
+```
+
+With the current single-port source RAM, the controller obtains these four packed pixels over
+four read cycles, stores them in registers, and then writes the combinational packed-pool result
+to the destination activation RAM.
+
+### Possible optimizations
+
+#### Max-pooling
+
+The initial max-pool implementation is the simple baseline: for each 2x2 output window, the
+controller reads four packed HWC pixels over four cycles and `packedMaxPool` computes all `P`
+channel maxima in parallel. Keep this version working and measured before applying the following
+optimizations:
+
+- [ ] Evaluate a true dual-port activation RAM so two packed source pixels can be read per cycle.
+  Check the target FPGA's supported BRAM modes and read/write collision behavior; a simple
+  dual-port RAM may permit only one read and one write rather than two reads.
+- [ ] Add streaming 2x2 max-pooling after convolution, quantization, and ReLU. Use a one-row line
+  buffer plus left-pixel registers, emit a pooled value when both `x` and `y` are odd, and write
+  only the smaller pooled feature map to activation RAM.
+- [ ] Ensure convolution emits packed channel groups in raster pixel order before enabling the
+  streaming pool path.
+- [ ] Compare cycles, BRAM use, LUT/FF use, and achievable clock frequency against the four-read
+  baseline before choosing the final design.
+
 ## The two matmul approaches
 
 Both modules implement `C = A × B` with signed int8 inputs and signed int32 outputs. They have

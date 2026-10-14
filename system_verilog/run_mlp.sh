@@ -16,7 +16,7 @@ iverilog -g2012 -Wall -Wno-timescale -I include -s tb_mlp -o out/mlp.vvp \
     -P tb_mlp.ZERO_SKIP="$ZERO_SKIP" \
     -P tb_mlp.NUM_IMAGES="$NUM_IMAGES" \
     -P tb_mlp.W_FILE="\"../MLP/mem/weights_p$P.hex\"" \
-    rtl/bram.sv rtl/packed_row_rom.sv rtl/mac_array.sv rtl/post_proc.sv \
+    rtl/bram.sv rtl/packed_row_rom.sv rtl/mac_array.sv rtl/relu.sv rtl/post_proc.sv \
     rtl/matmul_v1.sv rtl/matmul_v2.sv rtl/matmul.sv \
     rtl/mlp_core.sv rtl/mlp_v1.sv rtl/mlp_v2.sv tb/tb_mlp.sv
 vvp -n out/mlp.vvp
