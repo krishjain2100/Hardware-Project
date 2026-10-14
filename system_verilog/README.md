@@ -115,6 +115,27 @@ optimizations:
 - [ ] Compare cycles, BRAM use, LUT/FF use, and achievable clock frequency against the four-read
   baseline before choosing the final design.
 
+#### Convolution input reuse and spatial parallelism
+
+The current convolution engine presents each sliding window as a logical im2col row and rereads
+the window pixels while reducing across its kernel elements. Adjacent windows overlap heavily:
+for a 5x5 kernel, horizontally adjacent windows share 20 of their 25 pixels. Conv1 therefore
+issues `28 * 28 * 25 = 19,600` activation reads even though its input image contains only
+`32 * 32 = 1,024` pixels.
+
+- [ ] Investigate a streaming line-buffer window generator. Retain the latest five image rows
+  for a 5x5 convolution, shift the existing window left when moving to the next output pixel,
+  and fetch only the new rightmost column. This can reduce external input-memory traffic toward
+  one read per input pixel and produce windows continuously.
+- [ ] Keep the distinction between bandwidth and compute optimization clear: line buffering
+  reuses pixels and reduces RAM traffic, but every required multiply still has to be performed.
+- [ ] Evaluate spatial parallelism by computing multiple neighbouring output pixels at once.
+  Combining four spatial lanes with the existing 16 output-channel lanes would provide up to
+  `4 * 16 = 64` MACs per cycle, at the cost of more DSPs, window-routing logic, registers, and
+  potentially a lower maximum clock frequency.
+- [ ] Compare the current one-pixel engine, a line-buffered engine, and a spatially parallel
+  engine using cycles, BRAM traffic, DSP/LUT/FF use, routing, and post-place-and-route frequency.
+
 ## The two matmul approaches
 
 Both modules implement `C = A × B` with signed int8 inputs and signed int32 outputs. They have
