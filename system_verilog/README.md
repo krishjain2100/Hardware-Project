@@ -274,3 +274,9 @@ must then track pipeline latency and drain cycles explicitly, and buffer
 capacity must cover the in-flight rows. Streaming buffers and arithmetic
 pipelining should be evaluated together with `P` and `K_PAR` because they
 trade BRAM/DSP usage, routing, latency and clock frequency.
+
+###
+see if we can just discard garbage values due to large P values then and there only
+like dont carry them to buffer and thus no need of the masking and all
+
+also wud have better packing the next time a layer uses it -- like it wont use those garbage values again
