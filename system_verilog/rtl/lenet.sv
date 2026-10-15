@@ -63,6 +63,10 @@ module lenet #(
     localparam int C1_WEIGHT_ROWS=C1_GROUPS*`CNN_C1_KERNEL*`CNN_C1_KERNEL*`CNN_IN_C;
     localparam int C1_W_AW=(C1_WEIGHT_ROWS>1)?$clog2(C1_WEIGHT_ROWS):1;
     localparam int C1_B_AW=(C1_GROUPS>1)?$clog2(C1_GROUPS):1;
+    localparam int C2_GROUP_DEPTH=`CNN_C2_OUT_H*`CNN_C2_OUT_W*((`CNN_C2_OUT_C+P-1)/P);
+    localparam int C2_OUT_AW=(C2_GROUP_DEPTH>1)?$clog2(C2_GROUP_DEPTH):1;
+    localparam int C2_IN_DEPTH=`CNN_P1_OUT_H*`CNN_P1_OUT_W*`CNN_P1_OUT_C;
+    localparam int C2_IN_AW=(C2_IN_DEPTH>1)?$clog2(C2_IN_DEPTH):1;
 
     logic signed [P-1:0][DATA_WIDTH-1:0] input_row;
     logic [(P>1?$clog2(P):1)-1:0] input_lane_q;
@@ -82,17 +86,46 @@ module lenet #(
     packed_row_ram #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P),.NUM_ROWS(PONG_ROWS),.ADDR_WIDTH(PONG_AW))
     pongBuffer(.clk(clk),.we(pong_we),.row_addr(pong_addr),.row_in(pong_in),.row_out(pong_out));
     
+    logic [IN_AW-1:0] currentCLayer;
+    //conv1
     logic c1_start,c1_done,c1_busy,c1_we;
     logic [IN_AW-1:0] c1_in_addr;
     logic [(P>1?$clog2(P):1)-1:0] c1_input_lane;
     logic [C1_OUT_AW-1:0] c1_out_addr;
     logic signed [P-1:0][31:0] c1_odata;
     logic [P-1:0] c1_mask;
+    //pp
     logic pp_valid, pp_busy;
     logic [C1_OUT_AW-1:0] pp_addr;
     logic [P-1:0] pp_mask;
     logic signed [P-1:0][31:0] pp_raw;
-    logic signed [P-1:0][7:0] pp_q, c1_relu_data;
+    logic signed [P-1:0][7:0] pp_q;
+    //c1 relu
+    logic signed [P-1:0][7:0] c1_relu_data;
+    //pool
+    logic pool_start, pool_done, pool_busy, pool_in_we, pool_out_we;
+    logic [PING_AW-1:0] pool_in_addr;
+    logic [PONG_AW-1:0] pool_out_addr;
+    logic signed [P-1:0][DATA_WIDTH-1:0] pool_out_data;
+    logic pool2_start, pool2_done, pool2_busy, pool2_out_we;
+    logic [PING_AW-1:0] pool2_in_addr;
+    logic [PONG_AW-1:0] pool2_out_addr;
+    logic signed [P-1:0][DATA_WIDTH-1:0] pool2_out_data;
+    //conv2
+    logic c2_start,c2_done,c2_busy,c2_we;
+    logic [C2_IN_AW-1:0] c2_in_addr;
+    logic [(P>1?$clog2(P):1)-1:0] c2_input_lane;
+    logic [C2_OUT_AW-1:0] c2_out_addr;
+    logic signed [P-1:0][31:0] c2_odata;
+    logic [P-1:0] c2_mask;
+    //pp2
+    logic c2_pp_valid, c2_pp_busy;
+    logic [C2_OUT_AW-1:0] c2_pp_addr;
+    logic [P-1:0] c2_pp_mask;
+    logic signed [P-1:0][31:0] c2_pp_raw;
+    logic signed [P-1:0][7:0] c2_pp_q;
+    //relu
+    logic signed [P-1:0][7:0] c2_relu_data;
 
     convLayer #(.DATA_WIDTH(DATA_WIDTH),.IN_H(`CNN_IN_H),.IN_W(`CNN_IN_W),.IN_C(`CNN_IN_C),
       .OUT_C(`CNN_C1_OUT_C),.KERNEL(`CNN_C1_KERNEL),.STRIDE(`CNN_C1_STRIDE),
@@ -116,28 +149,57 @@ module lenet #(
         .in_data(pp_q), .out_data(c1_relu_data)
     );
 
-    assign c1_input_lane=c1_in_addr%P;
-    always_ff @(posedge clk) begin
-        if (reset) input_lane_q <= '0;
-        else       input_lane_q <= c1_input_lane;
-    end
-    // During loading, expose the host address. During inference, Conv1 owns
-    // the read address so its im2col requests select the correct packed row.
-    assign input_read_addr = busy ? (c1_in_addr / P) : in_group_addr;
-
-    logic pool_start, pool_done, pool_busy, pool_in_we, pool_out_we;
-    logic [PING_AW-1:0] pool_in_addr;
-    logic [PONG_AW-1:0] pool_out_addr;
-    logic signed [P-1:0][DATA_WIDTH-1:0] pool_out_data;
     poolWrapper #(.DATA_WIDTH(DATA_WIDTH), .P(P), .IN_H(`CNN_C1_OUT_H),
       .IN_W(`CNN_C1_OUT_W), .CHANNELS(`CNN_C1_OUT_C),
-      .OUT_ADDR_WIDTH(PONG_AW)) pool1 (
+      .OUT_ADDR_WIDTH(PONG_AW), .IN_ADDR_WIDTH(PING_AW)) pool1 (
       .clk(clk), .reset(reset), .start(pool_start), .busy(pool_busy), .done(pool_done),
       .in_addr(pool_in_addr), .in_data(ping_out), .out_we(pool_out_we),
       .out_addr(pool_out_addr), .out_data(pool_out_data));
 
-    typedef enum logic [2:0] {S_IDLE, S_START_C1, S_RUN_C1, S_DRAIN_C1,
-                               S_POOL, S_DONE, S_WAIT} state_t;
+    poolWrapper #(.DATA_WIDTH(DATA_WIDTH), .P(P), .IN_H(`CNN_C2_OUT_H),
+      .IN_W(`CNN_C2_OUT_W), .CHANNELS(`CNN_C2_OUT_C),
+      .OUT_ADDR_WIDTH(PONG_AW), .IN_ADDR_WIDTH(PING_AW)) pool2 (
+      .clk(clk), .reset(reset), .start(pool2_start), .busy(pool2_busy), .done(pool2_done),
+      .in_addr(pool2_in_addr), .in_data(ping_out), .out_we(pool2_out_we),
+      .out_addr(pool2_out_addr), .out_data(pool2_out_data));
+
+    convLayer #(.DATA_WIDTH(DATA_WIDTH),.IN_H(`CNN_P1_OUT_H),.IN_W(`CNN_P1_OUT_W),.IN_C(`CNN_P1_OUT_C),
+      .OUT_C(`CNN_C2_OUT_C),.KERNEL(`CNN_C2_KERNEL),.STRIDE(`CNN_C2_STRIDE),
+      .PADDING(`CNN_C2_PADDING),.P(P),.W_FILE(C2_W_FILE),.B_FILE(C2_B_FILE)) 
+      conv2(
+      .clk(clk),.reset(reset),.start(c2_start),.in_addr(c2_in_addr),.in_data(pong_out[input_lane_q]),
+      .out_group_we(c2_we),.out_group_addr(c2_out_addr),.out_group_mask(c2_mask),
+      .out_group_data(c2_odata),.done(c2_done),.busy(c2_busy));
+
+    post_proc #(.P(P), .NW(C2_OUT_AW)) c2_post_proc (
+        .clk(clk), .reset(reset),
+        .in_group_valid(c2_we), .in_group_base(c2_out_addr),
+        .in_group_mask(c2_mask), .in_group_data(c2_odata),
+        .mult(17'sd1), .shift(6'd0),
+        .out_group_valid(c2_pp_valid), .out_group_base(c2_pp_addr),
+        .out_group_mask(c2_pp_mask), .out_group_raw(c2_pp_raw),
+        .out_group_q(c2_pp_q), .busy(c2_pp_busy)
+    );
+
+    packedRelu #(.ELEMENT_WIDTH(DATA_WIDTH), .P(P)) c2_relu (
+        .in_data(c2_pp_q), .out_data(c2_relu_data)
+    );
+
+    assign c1_input_lane=c1_in_addr%P;
+    assign c2_input_lane=c2_in_addr%P;
+    always_ff @(posedge clk) begin
+        if (reset) input_lane_q <= '0;
+        else if (state == S_RUN_C1) input_lane_q <= c1_input_lane;
+        else if (state == S_RUN_C2) input_lane_q <= c2_input_lane;
+    end
+    // During loading, expose the host address. During inference, Conv1 owns
+    // the read address so its im2col requests select the correct packed row.
+    assign currentCLayer = (state == S_RUN_C1) ? c1_in_addr : c2_in_addr[IN_AW-1:0];
+    assign input_read_addr = busy ? (currentCLayer / P) : in_group_addr;
+
+    typedef enum logic [3:0] {S_IDLE, S_START_C1, S_RUN_C1, S_DRAIN_C1,
+                               S_POOL,S_START_C2, S_RUN_C2, S_DRAIN_C2, S_POOL2,
+                               S_DONE, S_WAIT} state_t;
     state_t state, next_state;
     logic [P-1:0][DATA_WIDTH-1:0] c1_store_data;
     generate
@@ -153,7 +215,11 @@ module lenet #(
             S_START_C1: next_state = S_RUN_C1;
             S_RUN_C1:if (c1_done) next_state = S_DRAIN_C1;
             S_DRAIN_C1: if (!pp_busy) next_state = S_POOL;
-            S_POOL: if (pool_done) next_state = S_DONE;
+            S_POOL: if (pool_done) next_state = S_START_C2;
+            S_START_C2: next_state = S_RUN_C2;
+            S_RUN_C2: if (c2_done) next_state = S_DRAIN_C2;
+            S_DRAIN_C2: if (!c2_pp_busy) next_state = S_POOL2;
+            S_POOL2: if (pool2_done) next_state = S_DONE;
             S_DONE: next_state = S_WAIT;
             S_WAIT: if (!start)  next_state = S_IDLE;
             default: next_state = S_IDLE;
@@ -170,13 +236,21 @@ module lenet #(
     assign c1_start = (state == S_START_C1);
     // Conv1 can finish before the two-stage post_proc pipeline has emitted
     // its final group, so continue accepting processed groups while draining.
-    assign ping_we  = ((state == S_RUN_C1) || (state == S_DRAIN_C1)) && pp_valid;
-    assign ping_addr = (state == S_POOL) ? pool_in_addr : pp_addr[ PING_AW-1:0 ];
-    assign ping_in   = c1_relu_data;
-    assign pong_we   = (state == S_POOL) && pool_out_we;
-    assign pong_addr = pool_out_addr;
-    assign pong_in   = pool_out_data;
+    assign ping_we  = (((state == S_RUN_C1) || (state == S_DRAIN_C1)) && pp_valid) ||
+                      (((state == S_RUN_C2) || (state == S_DRAIN_C2)) && c2_pp_valid);
+    assign ping_addr = (state == S_POOL) ? pool_in_addr :
+                       ((state == S_POOL2) ? pool2_in_addr :
+                       ((state == S_RUN_C2 || state == S_DRAIN_C2) ?
+                        c2_pp_addr[ PING_AW-1:0 ] : pp_addr[ PING_AW-1:0 ]));
+    assign ping_in   = (state == S_RUN_C2 || state == S_DRAIN_C2) ?
+                       c2_relu_data : c1_relu_data;
+    assign pong_we   = ((state == S_POOL) && pool_out_we) ||
+                       ((state == S_POOL2) && pool2_out_we);
+    assign pong_addr = (state == S_RUN_C2) ? (c2_in_addr / P) :
+                       ((state == S_POOL2) ? pool2_out_addr : pool_out_addr);
+    assign pong_in   = (state == S_POOL2) ? pool2_out_data : pool_out_data;
     assign pool_start = (state == S_POOL) && !pool_busy;
+    assign pool2_start = (state == S_POOL2) && !pool2_busy;
 
     assign busy = (state != S_IDLE) && (state != S_DONE);
     assign done = (state == S_DONE);

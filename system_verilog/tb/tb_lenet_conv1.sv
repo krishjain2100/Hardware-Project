@@ -23,6 +23,8 @@ module tb_lenet_conv1;
 
     logic [P*DW-1:0] input_hex [0:IN_GROUPS-1];
     logic [P*DW-1:0] expected_hex [0:OUT_GROUPS-1];
+    logic [P*DW-1:0] conv1_snapshot [0:OUT_GROUPS-1];
+    bit conv1_captured;
     integer errors;
     integer cycles;
 
@@ -32,7 +34,7 @@ module tb_lenet_conv1;
     initial begin
         $readmemh("system_verilog/mem/tb_conv1_input.hex", input_hex);
         $readmemh("system_verilog/mem/tb_conv1_expected.hex", expected_hex);
-        errors = 0; cycles = 0; in_group_we = 0; in_group_addr = '0;
+        errors = 0; cycles = 0; conv1_captured = 0; in_group_we = 0; in_group_addr = '0;
         in_group_data = '0; in_group_mask = '1;
         repeat (3) @(negedge clk); reset = 0;
         for (int i = 0; i < IN_GROUPS; i++) begin
@@ -44,6 +46,14 @@ module tb_lenet_conv1;
         while (!done) begin
             @(negedge clk);
             cycles++;
+            // S_POOL is entered only after Conv1 post-processing has drained;
+            // capture ping before Pool1/Conv2 reuse it.
+            if (!conv1_captured && dut.state == 4'd4) begin
+                for (int row = 0; row < OUT_GROUPS; row++)
+                    conv1_snapshot[row] = dut.pingBuffer.myBram.memory[row];
+                conv1_captured = 1;
+                $display("CAPTURE: Conv1/ReLU in pingBuffer; entering Pool1");
+            end
             if (cycles > 2_000_000)
                 $fatal(1, "timeout waiting for done: state=%0d c1_busy=%b c1_done=%b pp_busy=%b",
                        dut.state, dut.c1_busy, dut.c1_done, dut.pp_busy);
@@ -53,11 +63,11 @@ module tb_lenet_conv1;
         // padding and are intentionally not part of the result.
         for (int i = 0; i < OUT_GROUPS; i++) begin
             for (int lane = 0; lane < `CNN_C1_OUT_C; lane++) begin
-                if (dut.pingBuffer.myBram.memory[i][lane*DW +: DW] !==
+                if (conv1_snapshot[i][lane*DW +: DW] !==
                     expected_hex[i][lane*DW +: DW]) begin
                     $error("ping row %0d lane %0d mismatch: got %h expected %h",
                            i, lane,
-                           dut.pingBuffer.myBram.memory[i][lane*DW +: DW],
+                           conv1_snapshot[i][lane*DW +: DW],
                            expected_hex[i][lane*DW +: DW]);
                     errors++;
                 end

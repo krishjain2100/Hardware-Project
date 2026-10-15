@@ -13,11 +13,12 @@ module poolWrapper #(
     parameter int OUT_H = (IN_H-POOL)/STRIDE+1,
     parameter int OUT_W = (IN_W-POOL)/STRIDE+1,
     parameter int OUT_ADDR_WIDTH = ((OUT_H*OUT_W*IN_GROUPS) > 1) ?
-                                    $clog2(OUT_H*OUT_W*IN_GROUPS) : 1
+                                    $clog2(OUT_H*OUT_W*IN_GROUPS) : 1,
+    parameter int IN_ADDR_WIDTH = (IN_ROWS > 1) ? $clog2(IN_ROWS) : 1
 ) (
     input logic clk, reset, start,
     output logic busy, done,
-    output logic [$clog2(IN_ROWS > 1 ? IN_ROWS : 2)-1:0] in_addr,
+    output logic [IN_ADDR_WIDTH-1:0] in_addr,
     input logic signed [P-1:0][DATA_WIDTH-1:0] in_data,
     output logic out_we,
     output logic [OUT_ADDR_WIDTH-1:0] out_addr,
