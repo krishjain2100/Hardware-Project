@@ -274,3 +274,16 @@ To run an inference:
 4. Set `out_addr` to a class index; `out_data` appears after one rising clock edge.
 
 Reset is synchronous and active high. All BRAM reads have one clock of latency.
+
+
+
+## PIng pong in lenet
+| Stage | Input | Output |
+|---|---|---|
+| Conv1 | input RAM | ping |
+| Pool1 | ping | pong |
+| Conv2 | pong | ping |
+| Pool2 | ping | pong |
+| Conv3 | pong | ping |
+| FC1 | ping | pong or FC buffer |
+| FC2 | FC1 buffer | output buffer |

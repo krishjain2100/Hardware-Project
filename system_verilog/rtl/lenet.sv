@@ -125,8 +125,19 @@ module lenet #(
     // the read address so its im2col requests select the correct packed row.
     assign input_read_addr = busy ? (c1_in_addr / P) : in_group_addr;
 
+    logic pool_start, pool_done, pool_busy, pool_in_we, pool_out_we;
+    logic [PING_AW-1:0] pool_in_addr;
+    logic [PONG_AW-1:0] pool_out_addr;
+    logic signed [P-1:0][DATA_WIDTH-1:0] pool_out_data;
+    poolWrapper #(.DATA_WIDTH(DATA_WIDTH), .P(P), .IN_H(`CNN_C1_OUT_H),
+      .IN_W(`CNN_C1_OUT_W), .CHANNELS(`CNN_C1_OUT_C),
+      .OUT_ADDR_WIDTH(PONG_AW)) pool1 (
+      .clk(clk), .reset(reset), .start(pool_start), .busy(pool_busy), .done(pool_done),
+      .in_addr(pool_in_addr), .in_data(ping_out), .out_we(pool_out_we),
+      .out_addr(pool_out_addr), .out_data(pool_out_data));
+
     typedef enum logic [2:0] {S_IDLE, S_START_C1, S_RUN_C1, S_DRAIN_C1,
-                               S_DONE, S_WAIT} state_t;
+                               S_POOL, S_DONE, S_WAIT} state_t;
     state_t state, next_state;
     logic [P-1:0][DATA_WIDTH-1:0] c1_store_data;
     generate
@@ -141,7 +152,8 @@ module lenet #(
             S_IDLE: if (start) next_state = S_START_C1;
             S_START_C1: next_state = S_RUN_C1;
             S_RUN_C1:if (c1_done) next_state = S_DRAIN_C1;
-            S_DRAIN_C1: if (!pp_busy) next_state = S_DONE;
+            S_DRAIN_C1: if (!pp_busy) next_state = S_POOL;
+            S_POOL: if (pool_done) next_state = S_DONE;
             S_DONE: next_state = S_WAIT;
             S_WAIT: if (!start)  next_state = S_IDLE;
             default: next_state = S_IDLE;
@@ -159,11 +171,12 @@ module lenet #(
     // Conv1 can finish before the two-stage post_proc pipeline has emitted
     // its final group, so continue accepting processed groups while draining.
     assign ping_we  = ((state == S_RUN_C1) || (state == S_DRAIN_C1)) && pp_valid;
-    assign ping_addr = pp_addr[ PING_AW-1:0 ];
+    assign ping_addr = (state == S_POOL) ? pool_in_addr : pp_addr[ PING_AW-1:0 ];
     assign ping_in   = c1_relu_data;
-    assign pong_we   = 1'b0;
-    assign pong_addr = '0;
-    assign pong_in   = '0;
+    assign pong_we   = (state == S_POOL) && pool_out_we;
+    assign pong_addr = pool_out_addr;
+    assign pong_in   = pool_out_data;
+    assign pool_start = (state == S_POOL) && !pool_busy;
 
     assign busy = (state != S_IDLE) && (state != S_DONE);
     assign done = (state == S_DONE);
