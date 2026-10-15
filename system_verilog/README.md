@@ -252,6 +252,59 @@ and is not representative of hardware execution.
 kernel/reduction value per cycle. Conv1 therefore needs roughly
 `28*28*25 = 19,600` accumulation cycles plus control and pipeline overhead.
 
+## Removal of the minimum-`P` matmul stall
+
+An older `matmul_v2` scheduler forced every output-column group to remain in
+the `ISSUE` state for at least `P` cycles. Its effective group latency was:
+
+```text
+old cycles per output group = max(reduction length K, parallelism P)
+```
+
+This was incorrect for the current output-stationary MAC array. `P` is the
+number of output columns accumulated in parallel; it is not the number of
+reduction values that must be issued. Every lane receives the same activation
+and one different weight each issue cycle, so a group is complete immediately
+after its `K` reduction elements have passed through the pipeline.
+
+The old final-element control was equivalent to:
+
+```systemverilog
+if (is_last && grp_cyc < P - 1)
+    grp_cyc <= grp_cyc + 1; // issue no MAC work
+else
+    issue_reduction_element();
+```
+
+`grp_cyc` did not select a column, weight, activation or accumulator. During
+these extra cycles `s0_v` remained low, so the MAC array was disabled and no
+useful calculation occurred. The fix removed `grp_cyc` and its stall branch.
+The `ISSUE` state now emits one valid reduction element every cycle and moves
+to the next output group or row as soon as `is_last` is reached:
+
+```text
+new cycles per output group = reduction length K
+```
+
+The existing `s0 -> s1 -> s2` valid/last pipeline still drains completed work.
+Removing the scheduler stall does not remove any required pipeline latency:
+the old group's accumulated result is captured before the first element of the
+next group overwrites the output-stationary accumulators.
+
+The issue was visible in AudioCNN Conv1 (`38x98` output positions, `K=3x3x1=9`,
+eight output channels):
+
+| Configuration | Conv1 groups per position | Conv1 run cycles before | Conv1 run cycles after |
+|---|---:|---:|---:|
+| `P=8` | 1 | 37,248 | 37,248 |
+| `P=16` | 1 | 63,316 | 37,248 |
+
+With `P=16`, the old scheduler inserted `16-9=7` empty cycles at every one of
+the `38*98=3,724` positions: exactly `7*3,724=26,068` wasted cycles. After the
+fix, AudioCNN `P=16` total latency decreased from 143,714 to 117,646 cycles.
+The `matmul_v2` unit test and bit-exact AudioCNN Python/RTL regressions pass for
+both `P=8` and `P=16`.
+
 ## Future optimizations
 
 ### Reduction parallelism (`K_PAR`)

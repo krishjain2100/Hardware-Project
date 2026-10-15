@@ -50,9 +50,8 @@ module matmul_v2 #(
     logic [15:0] m_r, k_r, n_r;
     //number of A vals prcessed in the row,
     //inner loop var
-    //cycles spent on current col grp
     //base output column of curr grp
-    logic [15:0] row_len, j, grp_cyc, cb;
+    logic [15:0] row_len, j, cb;
     //base addrs -- b ka base and col grp ka base
     logic [BW-1:0] base_r, gbase;
     //base addr of current row of A, used to compute a_addr
@@ -91,7 +90,6 @@ module matmul_v2 #(
             a_row <= '0;
             a_rbase <= '0;
             j <= '0;
-            grp_cyc <= '0;
             cb <= '0;
             s0_v <= 1'b0;
             s1_v <= 1'b0;
@@ -116,41 +114,37 @@ module matmul_v2 #(
                 ROW: begin
                     row_len <= ZERO_SKIP ? a_nnz : k_r;
                     j <= '0;
-                    grp_cyc <= '0;
                     cb <= '0;
                     gbase <= base_r;
                     state <= ISSUE;
                 end
                 ISSUE: begin
-                    if (is_last && grp_cyc < P - 1) begin
-                        grp_cyc <= grp_cyc + 1'b1;
-                    end else begin
-                        s0_v <= 1'b1;
-                        s0_first <= (j == 0);
-                        s0_last <= is_last;
-                        s0_zero <= (row_len == 0);
-                        s0_k <= j;
-                        s0_gbase <= gbase;
-                        s0_cb <= cb;
-                        s0_row <= a_row;
-                        if (is_last) begin
-                            j <= '0;
-                            grp_cyc <= '0;
-                            if (cb + P >= n_r) begin
-                                if (a_row == m_r - 1'b1) state <= FLUSH;
-                                else begin
-                                    a_row <= a_row + 1'b1;
-                                    a_rbase <= a_rbase + k_r;
-                                    state <= ROW;
-                                end
-                            end else begin
-                                cb <= cb + P;
-                                gbase <= gbase + k_r;
+                    // Each ISSUE cycle consumes one reduction element. P only
+                    // controls how many output columns are accumulated in
+                    // parallel; it must not impose a minimum group duration.
+                    s0_v <= 1'b1;
+                    s0_first <= (j == 0);
+                    s0_last <= is_last;
+                    s0_zero <= (row_len == 0);
+                    s0_k <= j;
+                    s0_gbase <= gbase;
+                    s0_cb <= cb;
+                    s0_row <= a_row;
+                    if (is_last) begin
+                        j <= '0;
+                        if (cb + P >= n_r) begin
+                            if (a_row == m_r - 1'b1) state <= FLUSH;
+                            else begin
+                                a_row <= a_row + 1'b1;
+                                a_rbase <= a_rbase + k_r;
+                                state <= ROW;
                             end
                         end else begin
-                            j <= j + 1'b1;
-                            grp_cyc <= grp_cyc + 1'b1;
+                            cb <= cb + P;
+                            gbase <= gbase + k_r;
                         end
+                    end else begin
+                        j <= j + 1'b1;
                     end
                 end
                 FLUSH: if (!s0_v && !s1_v && !s2_last && !c_group_valid) begin
