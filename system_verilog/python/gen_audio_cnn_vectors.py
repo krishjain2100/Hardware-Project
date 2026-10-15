@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """Generate deterministic audioCNN weights, one WAV/input vector, and golden logits."""
 from pathlib import Path
-import sys,wave
+import argparse,sys,wave
 import numpy as np
 ROOT=Path(__file__).resolve().parents[1]; MEM=ROOT/"mem"; SAMPLE=ROOT/"preProcess"/"samples"
 sys.path.insert(0,str(ROOT/"preProcess")); from preprocess_audio import preprocess,write_packed_hex,SR
-P=16; rng=np.random.default_rng(8085)
+ap=argparse.ArgumentParser(description="Generate packed audioCNN vectors")
+ap.add_argument("wav",nargs="?",help="WAV to evaluate; default is the generated offline sample")
+ap.add_argument("-p","--parallelism",type=int,default=16,dest="p")
+args=ap.parse_args()
+P=args.p
+if P<2:
+    ap.error("P must be at least 2")
+rng=np.random.default_rng(8085)
 
 def sample_wav(path):
     t=np.arange(SR)/SR; x=.42*np.sin(2*np.pi*440*t)+.18*np.sin(2*np.pi*880*t)
@@ -50,8 +57,8 @@ def biases(path,b):
     path.write_text("\n".join(lines)+"\n")
 
 MEM.mkdir(exist_ok=True)
-if len(sys.argv)>1:
-    wav=Path(sys.argv[1])
+if args.wav:
+    wav=Path(args.wav)
 else:
     wav=SAMPLE/"synthetic_command.wav"; sample_wav(wav)
 x=preprocess(wav)[:,:,None]; write_packed_hex(x,MEM/"audio_input.hex",P)
@@ -67,6 +74,10 @@ for name,w in (("audio_fc1_weights.hex",f1w),("audio_fc2_weights.hex",f2w)):
     packed_weights(MEM/name,w)
 for name,b in (("audio_c1_bias.hex",c1b),("audio_c2_bias.hex",c2b),("audio_fc1_bias.hex",f1b),("audio_fc2_bias.hex",f2b)):
     biases(MEM/name,b)
-word=sum((int(v)&0xffffffff)<<(32*i) for i,v in enumerate(logits)); (MEM/"audio_expected.hex").write_text(f"{word:0{8*P}x}\n")
+rows=[]
+for base in range(0,len(logits),P):
+    chunk=logits[base:base+P]; word=sum((int(v)&0xffffffff)<<(32*i) for i,v in enumerate(chunk))
+    rows.append(f"{word:0{8*P}x}")
+(MEM/"audio_expected.hex").write_text("\n".join(rows)+"\n")
 np.savez(MEM/"audio_reference.npz",input=x,logits=logits)
-print("sample",wav); print("golden logits",logits.tolist()); print("class",int(np.argmax(logits)))
+print("P",P); print("sample",wav); print("golden logits",logits.tolist()); print("class",int(np.argmax(logits)))

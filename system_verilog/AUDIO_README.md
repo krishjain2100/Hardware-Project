@@ -143,12 +143,29 @@ Run with the deterministic offline WAV:
 sh system_verilog/run_audio_cnn.sh
 ```
 
+Select the packed datapath parallelism with `-p` or `--p`. The same value is
+used by the Python memory packer, RTL parameter override and testbench:
+
+```sh
+sh system_verilog/run_audio_cnn.sh --p 8
+```
+
 Run with an extracted Google Speech Commands example:
 
 ```sh
 sh system_verilog/run_audio_cnn.sh \
   system_verilog/preProcess/samples/speech_commands/yes/93ec8b84_nohash_0.wav
 ```
+
+Both options can be combined:
+
+```sh
+sh system_verilog/run_audio_cnn.sh -p 8 path/to/audio.wav
+```
+
+During simulation, the testbench prints the cycle at which every top-level FSM
+state begins. This makes the per-layer latency and the effect of changing `P`
+visible in the console output.
 
 The testbench compares every signed-int32 logit against
 `audio_expected.hex`. It also writes `audio_rtl_logits.txt`, and

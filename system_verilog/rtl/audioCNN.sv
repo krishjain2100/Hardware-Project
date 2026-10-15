@@ -7,15 +7,17 @@
 // channel count. The final fixed mask is supplied to flatten_hwc.
 module audioCNN #(
     parameter int P=16,
+    parameter int IN_GROUP_AW=(((40*100+P-1)/P)>1)?$clog2((40*100+P-1)/P):1,
+    parameter int OUT_GROUP_AW=(((10+P-1)/P)>1)?$clog2((10+P-1)/P):1,
     parameter C1_W_FILE="", C1_B_FILE="", C2_W_FILE="", C2_B_FILE="",
     parameter FC1_W_FILE="", FC1_B_FILE="", FC2_W_FILE="", FC2_B_FILE=""
 )(
     input logic clk,reset,start,
     input logic in_group_we,
-    input logic [7:0] in_group_addr,
+    input logic [IN_GROUP_AW-1:0] in_group_addr,
     input logic [P-1:0] in_group_mask,
     input logic signed [P-1:0][7:0] in_group_data,
-    input logic out_group_addr,
+    input logic [OUT_GROUP_AW-1:0] out_group_addr,
     output logic signed [P-1:0][31:0] out_group_data,
     output logic [P-1:0] out_group_mask,
     output logic busy,done
