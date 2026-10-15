@@ -1,50 +1,62 @@
+// P-lane fixed-point requantization pipeline (int32 to saturated int8).
 module post_proc #(
+    parameter int P = 16,
     parameter int NW = 16
-) (
+)(
     input logic clk,
     input logic reset,
-    input logic in_valid,
-    input logic [NW-1:0] in_n,
-    input logic signed [31:0] in_acc,
-    input logic signed [31:0] in_bias,
+    input logic in_group_valid,
+    input logic [NW-1:0] in_group_base,
+    input logic [P-1:0] in_group_mask,
+    input logic signed [P-1:0][31:0] in_group_data,
     input logic signed [16:0] mult,
     input logic [5:0] shift,
-    input logic relu,
-    output logic out_valid,
-    output logic [NW-1:0] out_n,
-    output logic signed [31:0] out_raw,
-    output logic signed [7:0] out_q,
+    output logic out_group_valid,
+    output logic [NW-1:0] out_group_base,
+    output logic [P-1:0] out_group_mask,
+    output logic signed [P-1:0][31:0] out_group_raw,
+    output logic signed [P-1:0][7:0] out_group_q,
     output logic busy
 );
-    logic a_valid;
-    logic [NW-1:0] a_n;
-    logic signed [31:0] a_sum;
-    logic signed [47:0] b_prod;
-    logic signed [47:0] rnd, rounded, shifted;
+    logic s1_valid;
+    logic [NW-1:0] s1_base;
+    logic [P-1:0] s1_mask;
+    logic signed [P-1:0][31:0] s1_data;
+    logic signed [P-1:0][47:0] s2_prod;
+    logic signed [P-1:0][7:0] q_sat;
 
     always_ff @(posedge clk) begin
         if (reset) begin
-            a_valid <= 1'b0;
-            out_valid <= 1'b0;
+            s1_valid <= 1'b0;
+            out_group_valid <= 1'b0;
         end else begin
-            a_valid <= in_valid;
-            out_valid <= a_valid;
+            s1_valid <= in_group_valid;
+            out_group_valid <= s1_valid;
         end
-        a_n <= in_n;
-        a_sum <= in_acc + in_bias;
-        out_n <= a_n;
-        out_raw <= a_sum;
-        b_prod <= a_sum * mult;
+        s1_base <= in_group_base;
+        s1_mask <= in_group_mask;
+        out_group_base <= s1_base;
+        out_group_mask <= s1_mask;
+        for (int lane = 0; lane < P; lane++) begin
+            s1_data[lane] <= in_group_data[lane];
+            s2_prod[lane] <= s1_data[lane] * mult;
+            out_group_raw[lane] <= s1_data[lane];
+        end
     end
 
     always_comb begin
-        rnd = 48'sd1 <<< (shift - 6'd1);
-        rounded = b_prod + rnd;
-        shifted = rounded >>> shift;
-        if (relu)
-            out_q = (shifted < 0) ? 8'sd0 : (shifted > 127) ? 8'sd127 : shifted[7:0];
-        else
-            out_q = (shifted < -128) ? 8'sh80 : (shifted > 127) ? 8'sd127 : shifted[7:0];
-        busy = a_valid | out_valid;
+        for (int lane = 0; lane < P; lane++) begin
+            logic signed [47:0] rounded;
+            logic signed [47:0] scaled;
+            rounded = (shift == 0) ? s2_prod[lane]
+                                   : s2_prod[lane] + (48'sd1 <<< (shift - 1'b1));
+            scaled = (shift == 0) ? rounded : (rounded >>> shift);
+            if (scaled < -128) q_sat[lane] = -8'sd128;
+            else if (scaled > 127) q_sat[lane] = 8'sd127;
+            else q_sat[lane] = scaled[7:0];
+        end
     end
+
+    assign out_group_q = q_sat;
+    assign busy = s1_valid | out_group_valid;
 endmodule

@@ -1,4 +1,4 @@
-# Configurable SystemVerilog MLP
+# Packed SystemVerilog CNN/MLP Datapath
 
 This directory is the SystemVerilog version of the two MLP/matmul approaches in the
 repository. The design uses one common matmul port contract, so changing the implementation
@@ -13,13 +13,14 @@ system_verilog/
 │   ├── bram.sv              One-cycle-latency block RAM model
 │   ├── packed_row_rom.sv    Wide ROM row exposed as an element array
 │   ├── mac_array.sv         Reusable parallel multiply-accumulate lanes
-│   ├── post_proc.sv         Bias, requantization, clamp, and ReLU
+│   ├── convBias.sv          P-lane int32 bias addition
+│   ├── post_proc.sv         P-lane requantization and saturation
 │   ├── matmul_v1.sv         Scalar/reference matmul architecture
 │   ├── matmul_v2.sv         P-lane vector matmul architecture
 │   ├── matmul.sv            Compile-time matmul selector
-│   ├── mlp_core.sv          Shared three-layer MLP controller
-│   ├── mlp_v1.sv            MLP entry point, defaults to matmul_v1
-│   └── mlp_v2.sv            MLP entry point, defaults to matmul_v2
+│   ├── mlp_core.sv          Reusable single fully-connected layer
+│   ├── mlp_v1.sv            Compatibility wrapper for mlp_core
+│   └── mlp_v2.sv            Preferred wrapper for mlp_core
 ├── tb/
 │   ├── tb_matmul.sv         Self-checking test for either matmul
 │   └── tb_mlp.sv            End-to-end test for any MLP/matmul pairing
@@ -57,6 +58,16 @@ completes with a valid class. Inputs are signed int8. Intermediate layers use Re
 Q8 right shift; final `out_data` values are signed int32 logits.
 
 ### CNN activation storage, ReLU, and max-pooling
+
+The arithmetic stages are deliberately separate. `convLayer` performs the convolution and
+always passes each packed accumulator group through `convBias`; its output remains signed int32.
+`post_proc` is an optional conversion layer that applies fixed-point multiplication, rounding,
+right shifting, and signed int8 saturation. It does not add bias or apply ReLU. `packedRelu` is
+instantiated explicitly wherever the network topology requires an activation:
+
+```text
+matmul/conv -> convBias -> optional post_proc -> optional packedRelu -> optional pool
+```
 
 The CNN datapath processes `P` signed activation elements in parallel. `reluElement.sv`
 implements the combinational signed operation `max(0, x)`. `packedRelu.sv` generates `P`
@@ -218,52 +229,18 @@ These are behavioral cycle counts, not post-place-and-route timing results. A la
 cycles almost linearly here, but may lower the achievable FPGA clock because it creates more
 parallel BRAM lanes, DSP paths, and routing.
 
-## The two MLP modules
+## Reusable fully-connected layer
 
-`mlp_v1` and `mlp_v2` are readable top-level configurations around `mlp_core`:
-
-- `mlp_v1` defaults to `MATMUL_IMPL=1`.
-- `mlp_v2` defaults to `MATMUL_IMPL=2`.
-
-They otherwise expose the same ports. `mlp_core` reuses one selected matmul engine and one
-post-processing pipeline for all three layers:
+`mlp_core` implements one parameterized fully-connected layer. Build a network by instantiating
+one core per FC layer:
 
 ```text
-input (784) -> hidden 1 (256, ReLU) -> hidden 2 (128, ReLU) -> logits (10)
+mlp_core(IN_DIM=120, OUT_DIM=84, RELU=1)
+ -> mlp_core(IN_DIM=84, OUT_DIM=10, RELU=0)
 ```
 
-Activation buffers ping-pong between A and B. The final int32 logits are stored in a separate
-RAM, and `pred_class` tracks the maximum logit.
-
-## Selecting a matmul implementation
-
-Set `MATMUL_IMPL` when instantiating either MLP. No port changes are needed:
-
-```systemverilog
-mlp_v2 #(
-    .MATMUL_IMPL(1),  // 1 = scalar, 2 = P-lane vector
-    .P(16),
-    .ZERO_SKIP(1'b1),
-    .W_FILE("../MLP/mem/weights_p16.hex"),
-    .B_FILE("../MLP/mem/bias.hex")
-) inference_engine (
-    .clk,
-    .reset,
-    .in_we,
-    .in_addr,
-    .in_data,
-    .start,
-    .busy,
-    .done,
-    .out_addr,
-    .out_data,
-    .pred_class
-);
-```
-
-`P` must match the packed weight file. For example, `P=4` uses `weights_p4.hex` and `P=16`
-uses `weights_p16.hex`. Although scalar `matmul_v1` performs one multiply at a time, it still
-reads this common packed format so it remains interchangeable with `matmul_v2`.
+Inputs and outputs use packed `P`-lane groups with a mask for the final partial group. The core
+uses `convBias`, then `post_proc`, then a separate `packedRelu` when `RELU=1`.
 
 ## Running the tests
 
@@ -273,22 +250,17 @@ directory.
 Matmul:
 
 ```sh
-./run_matmul.sh [MATMUL_IMPL] [P] [ZERO_SKIP]
-./run_matmul.sh 1 4 1
+./run_matmul.sh 2 [P] [ZERO_SKIP]
 ./run_matmul.sh 2 4 1
 ```
 
 MLP:
 
 ```sh
-./run_mlp.sh [MLP_IMPL] [MATMUL_IMPL] [P] [ZERO_SKIP] [NUM_IMAGES]
-./run_mlp.sh 1 1 16 1 1
-./run_mlp.sh 1 2 16 1 1
-./run_mlp.sh 2 1 16 1 1
-./run_mlp.sh 2 2 16 1 1
+./run_mlp.sh [P]
+./run_mlp.sh 4
 ```
 
-The final four commands demonstrate that the MLP choice and matmul choice are independent.
 The testbenches calculate or load golden outputs and terminate with a nonzero status on timeout
 or mismatch.
 

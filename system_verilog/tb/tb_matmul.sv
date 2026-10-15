@@ -34,9 +34,10 @@ module tb_matmul;
     logic [15:0] a_row;
     logic [KW+7:0] a_q;
     logic [P*8-1:0] b_q;
-    logic c_valid, busy, done;
-    logic [15:0] c_row, c_col;
-    logic signed [31:0] c_data;
+    logic c_group_valid, busy, done;
+    logic [15:0] c_group_row, c_group_base_col;
+    logic [P-1:0] c_group_mask;
+    logic signed [P-1:0][31:0] c_group_data;
 
     // These registers model the one-cycle read latency of block RAM.
     always @(posedge clk) begin
@@ -54,7 +55,8 @@ module tb_matmul;
         .a_addr, .a_data(a_q[7:0]), .a_idx(a_q[KW+7:8]),
         .a_row, .a_nnz(nonzeros[a_row]),
         .b_addr, .b_data(b_q),
-        .c_valid, .c_row, .c_col, .c_data, .busy, .done
+        .c_group_valid, .c_group_row, .c_group_base_col,
+        .c_group_mask, .c_group_data, .busy, .done
     );
 
     int i, row, k, col, group_index, lane, random_seed;
@@ -65,14 +67,20 @@ module tb_matmul;
     logic [P*8-1:0] packed_weights;
 
     always @(posedge clk) begin
-        if (c_valid) begin
-            if (c_row >= M || c_col >= N) begin
-                $error("Output index out of range: row=%0d col=%0d", c_row, c_col);
-                errors++;
-            end else begin
-                received[c_row*N + c_col] = c_data;
+        if (c_group_valid) begin
+            for (int output_lane = 0; output_lane < P; output_lane++) begin
+                if (c_group_mask[output_lane]) begin
+                    if (c_group_row >= M || c_group_base_col+output_lane >= N) begin
+                        $error("Output index out of range: row=%0d col=%0d",
+                               c_group_row, c_group_base_col+output_lane);
+                        errors++;
+                    end else begin
+                        received[c_group_row*N+c_group_base_col+output_lane]
+                            = c_group_data[output_lane];
+                    end
+                    output_count++;
+                end
             end
-            output_count++;
         end
     end
 

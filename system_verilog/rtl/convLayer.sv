@@ -19,7 +19,10 @@ module convLayer #(
     parameter int OUT_AW=(OUT_DEPTH > 1) ? $clog2(OUT_DEPTH) : 1,
     parameter int WEIGHT_ROWS=((OUT_C+P-1)/P)*KERNEL*KERNEL*IN_C,
     parameter int WEIGHT_AW=(WEIGHT_ROWS > 1) ? $clog2(WEIGHT_ROWS) : 1,
-    parameter int BIAS_AW=(OUT_C > 1) ? $clog2(OUT_C) : 1
+    parameter int BIAS_GROUPS=(OUT_C+P-1)/P,
+    parameter int BIAS_AW=(BIAS_GROUPS > 1) ? $clog2(BIAS_GROUPS) : 1,
+    parameter int OUT_GROUP_DEPTH=OUT_H*OUT_W*BIAS_GROUPS,
+    parameter int OUT_GROUP_AW=(OUT_GROUP_DEPTH > 1) ? $clog2(OUT_GROUP_DEPTH) : 1
 )(
     input logic clk,
     input logic reset,
@@ -34,11 +37,12 @@ module convLayer #(
     input logic [P-1:0][DATA_WIDTH-1:0] weight_data,
 
     output logic [BIAS_AW-1:0] bias_addr,
-    input logic signed [31:0] bias_data,
+    input logic signed [P-1:0][31:0] bias_data,
 
-    output logic out_we,
-    output logic [OUT_AW-1:0] out_addr,
-    output logic signed [31:0] out_data,
+    output logic out_group_we,
+    output logic [OUT_GROUP_AW-1:0] out_group_addr,
+    output logic [P-1:0] out_group_mask,
+    output logic signed [P-1:0][31:0] out_group_data,
 
     output logic done,
     output logic busy
@@ -59,10 +63,10 @@ module convLayer #(
     logic [MM_AW-1:0] mm_a_addr;
     logic [15:0] mm_a_row;
     logic [WEIGHT_AW-1:0] mm_b_addr;
-    logic mm_c_valid;
-    logic [15:0] mm_c_row;
-    logic [15:0] mm_c_col;
-    logic signed [31:0] mm_c_data;
+    logic mm_c_group_valid;
+    logic [15:0] mm_c_group_row, mm_c_group_base_col;
+    logic [P-1:0] mm_c_group_mask;
+    logic signed [P-1:0][31:0] mm_c_group_data;
     logic mm_busy;
     logic mm_done;
 
@@ -135,50 +139,58 @@ module convLayer #(
         .a_nnz(K_DIM_16),
         .b_addr(mm_b_addr),
         .b_data(weight_data),
-        .c_valid(mm_c_valid),
-        .c_row(mm_c_row),
-        .c_col(mm_c_col),
-        .c_data(mm_c_data),
+        .c_group_valid(mm_c_group_valid),
+        .c_group_row(mm_c_group_row),
+        .c_group_base_col(mm_c_group_base_col),
+        .c_group_mask(mm_c_group_mask),
+        .c_group_data(mm_c_group_data),
         .busy(mm_busy),
         .done(mm_done)
     );
 
-    // Matmul emits one C element at a time. Bias ROM is synchronous, so the
-    // result and its indices are delayed by one cycle to align with bias_data.
+    // Delay the packed result one cycle to align it with the synchronous bias ROM.
     logic result_valid;
-    logic [15:0] result_row;
-    logic [15:0] result_col;
-    logic signed [31:0] result_data;
+    logic [15:0] result_group_addr;
+    logic [P-1:0] result_mask;
+    logic signed [P-1:0][31:0] result_data;
+    logic mm_finished;
 
-    assign bias_addr = mm_c_col[BIAS_AW-1:0];
-    assign busy = mm_busy;
-    assign done = mm_done;
+    assign bias_addr = mm_c_group_base_col / P;
+    assign busy = mm_busy | result_valid | out_group_we | mm_finished;
     assign mm_start = start;
 
     always_ff @(posedge clk) begin
         if (reset) begin
             result_valid <= 1'b0;
-            result_row <= '0;
-            result_col <= '0;
+            result_group_addr <= '0;
+            result_mask <= '0;
             result_data <= '0;
-            out_we <= 1'b0;
-            out_addr <= '0;
-            out_data <= '0;
+            mm_finished <= 1'b0;
+            done <= 1'b0;
         end 
         else begin
-            result_valid <= mm_c_valid;
-            result_row <= mm_c_row;
-            result_col <= mm_c_col;
-            result_data <= mm_c_data;
-
-            out_we <= result_valid;
-            if (result_valid) begin
-                // C rows are output pixels and C columns are output channels,
-                // so this naturally writes the output in HWC order.
-                out_addr <= result_row*OUT_C + result_col;
-                out_data <= result_data + bias_data;
+            done <= 1'b0;
+            result_valid <= mm_c_group_valid;
+            result_group_addr <= mm_c_group_row*GROUPS + mm_c_group_base_col/P;
+            result_mask <= mm_c_group_mask;
+            result_data <= mm_c_group_data;
+            if (start) mm_finished <= 1'b0;
+            if (mm_done) mm_finished <= 1'b1;
+            if (mm_finished && !result_valid && !out_group_we) begin
+                done <= 1'b1;
+                mm_finished <= 1'b0;
             end
         end
     end
+
+    convBias #(.P(P), .AW(OUT_GROUP_AW)) u_bias_add (
+        .clk, .reset,
+        .in_group_valid(result_valid),
+        .in_group_addr(result_group_addr[OUT_GROUP_AW-1:0]),
+        .in_group_mask(result_mask),
+        .in_group_acc(result_data), .in_group_bias(bias_data),
+        .out_group_valid(out_group_we), .out_group_addr(out_group_addr),
+        .out_group_mask(out_group_mask), .out_group_data(out_group_data)
+    );
 
 endmodule

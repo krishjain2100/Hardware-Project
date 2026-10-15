@@ -33,10 +33,12 @@ module matmul_v2 #(
     //packed word from rom
     input logic [P-1:0][7:0] b_data,
 
-    output logic c_valid,
-    output logic [15:0] c_row,
-    output logic [15:0] c_col,
-    output logic signed [31:0] c_data,
+    // One completed group of up to P adjacent output columns.
+    output logic c_group_valid,
+    output logic [15:0] c_group_row,
+    output logic [15:0] c_group_base_col,
+    output logic [P-1:0] c_group_mask,
+    output logic signed [P-1:0][31:0] c_group_data,
 
     output logic busy,
     output logic done
@@ -64,9 +66,7 @@ module matmul_v2 #(
     logic signed [7:0] s1_x;
     logic s2_last;
     logic [15:0] s2_cb, s2_row;
-    logic [P*32-1:0] hold, acc_flat;
-    logic dr_active;
-    logic [15:0] dr_cnt, dr_col, dr_row;
+    logic [P*32-1:0] acc_flat;
     logic [15:0] len_m1;
     logic is_last;
 
@@ -96,9 +96,8 @@ module matmul_v2 #(
             s0_v <= 1'b0;
             s1_v <= 1'b0;
             s2_last <= 1'b0;
-            dr_active <= 1'b0;
-            dr_cnt <= '0;
-            c_valid <= 1'b0;
+            c_group_valid <= 1'b0;
+            c_group_mask <= '0;
             done <= 1'b0;
         end else begin
             s0_v <= 1'b0;
@@ -154,7 +153,7 @@ module matmul_v2 #(
                         end
                     end
                 end
-                FLUSH: if (!s0_v && !s1_v && !s2_last && !dr_active && !c_valid) begin
+                FLUSH: if (!s0_v && !s1_v && !s2_last && !c_group_valid) begin
                     done <= 1'b1;
                     state <= IDLE;
                 end
@@ -171,23 +170,14 @@ module matmul_v2 #(
             s2_cb <= s1_cb;
             s2_row <= s1_row;
 
-            c_valid <= dr_active && (dr_col < n_r);
-            if (dr_active) begin
-                c_data <= hold[31:0];
-                c_col <= dr_col;
-                c_row <= dr_row;
-            end
+            c_group_valid <= 1'b0;
             if (s2_last) begin
-                hold <= acc_flat;
-                dr_active <= 1'b1;
-                dr_cnt <= '0;
-                dr_col <= s2_cb;
-                dr_row <= s2_row;
-            end else if (dr_active) begin
-                hold <= hold >> 32;
-                dr_cnt <= dr_cnt + 1'b1;
-                dr_col <= dr_col + 1'b1;
-                if (dr_cnt == P - 1) dr_active <= 1'b0;
+                c_group_valid <= 1'b1;
+                c_group_row <= s2_row;
+                c_group_base_col <= s2_cb;
+                c_group_data <= acc_flat;
+                for (int lane = 0; lane < P; lane++)
+                    c_group_mask[lane] <= (s2_cb + lane < n_r);
             end
         end
     end

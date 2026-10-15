@@ -1,103 +1,69 @@
 `timescale 1ns/1ps
-`include "mlp_params.svh"
-
-// End-to-end testbench. MLP_IMPL and MATMUL_IMPL are independent compile-time choices.
 module tb_mlp;
-    parameter int MLP_IMPL = 2;
-    parameter int MATMUL_IMPL = 2;
-    parameter int P = 16;
-    parameter bit ZERO_SKIP = 1'b1;
-    parameter int NUM_IMAGES = 1;
-    parameter W_FILE = "../MLP/mem/weights_p16.hex";
-    parameter B_FILE = "../MLP/mem/bias.hex";
-
-    localparam int D0 = `MLP_D0;
-    localparam int D3 = `MLP_D3;
-    localparam int MAX_CYCLES = 1_000_000;
-
-    logic clk = 1'b0;
-    logic reset = 1'b1;
-    logic in_we = 1'b0;
-    logic [$clog2(D0)-1:0] in_addr = '0;
-    logic signed [7:0] in_data = '0;
-    logic start = 1'b0;
-    logic [$clog2(D3)-1:0] out_addr = '0;
-    logic busy, done;
-    logic signed [31:0] out_data;
-    logic [$clog2(D3)-1:0] pred_class;
-    always #5 clk = ~clk;
-
-    logic signed [7:0] images [0:NUM_IMAGES*D0-1];
-    logic signed [31:0] expected_logits [0:NUM_IMAGES*D3-1];
-    logic [7:0] expected_predictions [0:NUM_IMAGES-1];
-    logic signed [31:0] hardware_logits [0:D3-1];
-
-    if (MLP_IMPL == 1) begin : g_mlp_v1
-        mlp_v1 #(.MATMUL_IMPL(MATMUL_IMPL), .P(P), .ZERO_SKIP(ZERO_SKIP),
-                 .W_FILE(W_FILE), .B_FILE(B_FILE)) dut (.*);
-    end else if (MLP_IMPL == 2) begin : g_mlp_v2
-        mlp_v2 #(.MATMUL_IMPL(MATMUL_IMPL), .P(P), .ZERO_SKIP(ZERO_SKIP),
-                 .W_FILE(W_FILE), .B_FILE(B_FILE)) dut (.*);
-    end else begin : g_invalid_mlp
-        initial $fatal(1, "MLP_IMPL must be 1 or 2");
-    end
-
-    int image_index, element, cycles, errors = 0;
-
-    initial begin
-        $readmemh("../MLP/mem/inputs.hex", images);
-        $readmemh("../MLP/mem/exp_logits.hex", expected_logits);
-        $readmemh("../MLP/mem/exp_pred.hex", expected_predictions);
-
-        repeat (3) @(posedge clk);
-        @(negedge clk) reset = 1'b0;
-
-        for (image_index = 0; image_index < NUM_IMAGES; image_index++) begin
-            for (element = 0; element < D0; element++) begin
-                @(negedge clk);
-                in_we = 1'b1;
-                in_addr = element;
-                in_data = images[image_index*D0 + element];
-            end
-            @(negedge clk);
-            in_we = 1'b0;
-            start = 1'b1;
-            @(negedge clk) start = 1'b0;
-
-            cycles = 0;
-            while (!done) begin
-                @(negedge clk);
-                cycles++;
-                if (cycles > MAX_CYCLES) $fatal(1, "MLP timeout on image %0d", image_index);
-            end
-
-            // The logits BRAM has one-cycle read latency.
-            for (element = 0; element < D3; element++) begin
-                out_addr = element;
-                @(negedge clk);
-                hardware_logits[element] = out_data;
-            end
-
-            for (element = 0; element < D3; element++) begin
-                if (hardware_logits[element] !== expected_logits[image_index*D3 + element]) begin
-                    $error("Image %0d logit %0d: got %0d expected %0d", image_index, element,
-                           hardware_logits[element], expected_logits[image_index*D3 + element]);
-                    errors++;
-                end
-            end
-            if (pred_class !== expected_predictions[image_index]) begin
-                $error("Image %0d prediction: got %0d expected %0d", image_index,
-                       pred_class, expected_predictions[image_index]);
-                errors++;
-            end
-            $display("image %0d: prediction=%0d cycles=%0d", image_index, pred_class, cycles);
+    parameter int P = 4;
+    localparam int IN_DIM=11, OUT_DIM=7;
+    localparam int IG=(IN_DIM+P-1)/P, OG=(OUT_DIM+P-1)/P;
+    localparam int IAW=(IG>1)?$clog2(IG):1, OAW=(OG>1)?$clog2(OG):1;
+    logic clk=0, reset=1, start=0, in_group_we=0;
+    logic [IAW-1:0] in_group_addr;
+    logic [P-1:0] in_group_mask;
+    logic signed [P-1:0][7:0] in_group_data;
+    logic busy,done,out_group_we;
+    logic [OAW-1:0] out_group_addr;
+    logic [P-1:0] out_group_mask;
+    logic signed [P-1:0][31:0] out_group_raw;
+    logic signed [P-1:0][7:0] out_group_data;
+    logic signed [7:0] a[0:IN_DIM-1], w[0:IN_DIM*OUT_DIM-1];
+    logic signed [31:0] b[0:OUT_DIM-1], expected[0:OUT_DIM-1], received[0:OUT_DIM-1];
+    always #5 clk=~clk;
+    mlp_core #(.IN_DIM(IN_DIM),.OUT_DIM(OUT_DIM),.P(P),.RELU(1'b1)) dut(.*);
+    int errors=0, outputs=0, cycles=0;
+    integer signed golden;
+    always @(posedge clk) if(out_group_we) begin
+        for(int lane=0;lane<P;lane++) if(out_group_mask[lane]) begin
+            received[out_group_addr*P+lane]=out_group_raw[lane]; outputs++;
         end
-
-        if (errors == 0)
-            $display("PASS mlp_v%0d with matmul_v%0d (%0d image(s))",
-                     MLP_IMPL, MATMUL_IMPL, NUM_IMAGES);
-        else
-            $fatal(1, "FAIL: %0d MLP errors", errors);
+    end
+    initial begin
+        for(int i=0;i<IN_DIM;i++) a[i]=(i%7)-3;
+        for(int o=0;o<OUT_DIM;o++) begin
+            b[o]=o-2; received[o]='x;
+            for(int k=0;k<IN_DIM;k++) begin
+                w[k*OUT_DIM+o]=((k*3+o*5)%7)-3;
+            end
+            golden=b[o];
+            for(int k=0;k<IN_DIM;k++)
+                golden=golden+$signed(a[k])*$signed(w[k*OUT_DIM+o]);
+            expected[o]=golden;
+        end
+        for(int g=0;g<OG;g++) begin
+            dut.u_bias.myBram.memory[g]='0;
+            for(int lane=0;lane<P;lane++) if(g*P+lane<OUT_DIM)
+                dut.u_bias.myBram.memory[g][lane*32 +: 32]=b[g*P+lane];
+            for(int k=0;k<IN_DIM;k++) begin
+                dut.u_weights.myBram.memory[g*IN_DIM+k]='0;
+                for(int lane=0;lane<P;lane++) if(g*P+lane<OUT_DIM)
+                    dut.u_weights.myBram.memory[g*IN_DIM+k][lane*8 +: 8]
+                        =w[k*OUT_DIM+g*P+lane];
+            end
+        end
+        repeat(3) @(posedge clk); @(negedge clk) reset=0;
+        for(int g=0;g<IG;g++) begin
+            @(negedge clk); in_group_we=1; in_group_addr=g;
+            in_group_data='0; in_group_mask='0;
+            for(int lane=0;lane<P;lane++) if(g*P+lane<IN_DIM) begin
+                in_group_data[lane]=a[g*P+lane]; in_group_mask[lane]=1;
+            end
+        end
+        @(negedge clk); in_group_we=0; start=1; @(negedge clk); start=0;
+        while(!done) begin @(negedge clk); cycles++; if(cycles>10000)$fatal(1,"timeout"); end
+        repeat(2) @(posedge clk);
+        for(int o=0;o<OUT_DIM;o++) if(received[o]!==expected[o]) begin
+            $error("FC[%0d] got %0d expected %0d",o,received[o],expected[o]); errors++;
+        end
+        if(outputs!=OUT_DIM) begin $error("outputs %0d expected %0d",outputs,OUT_DIM); errors++; end
+        if(errors)$fatal(1,"FAIL %0d errors",errors);
+        $display("PASS packed FC %0d -> %0d P=%0d (%0d cycles)",IN_DIM,OUT_DIM,P,cycles);
         $finish;
     end
 endmodule
