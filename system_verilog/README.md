@@ -287,3 +287,81 @@ Reset is synchronous and active high. All BRAM reads have one clock of latency.
 | Conv3 | pong | ping |
 | FC1 | ping | pong or FC buffer |
 | FC2 | FC1 buffer | output buffer |
+## Complete LeNet validation
+
+`python/gen_lenet_golden.py` creates deterministic packed `P=16` memories for
+Conv1, Conv2, Conv3, FC1 and FC2, plus an input image and the expected ten
+signed 32-bit logits.  Padding is performed by Python; `lenet.sv` receives an
+already prepared 32x32 tensor.
+
+```bash
+python3 system_verilog/python/gen_lenet_golden.py
+```
+
+To generate the same files from an installed MNIST test set:
+
+```bash
+python3 system_verilog/python/gen_lenet_golden.py --mnist-root ./data --index 0
+```
+
+Add `--download` if torchvision may download the dataset.  MNIST pixels are
+quantized to 0..15 and zero-padded from 28x28 to 32x32 in Python.
+
+The end-to-end testbench is `tb/tb_lenet.sv`; it loads all generated memories
+and compares every one of the ten final logits against Python.
+
+Compile with `-s tb_lenet` so old unit-test modules are not launched as
+additional simulation tops:
+
+```bash
+iverilog -g2012 -s tb_lenet -I system_verilog/include -o /tmp/tb_lenet.vvp \
+  system_verilog/tb/tb_lenet.sv system_verilog/rtl/*.sv
+vvp /tmp/tb_lenet.vvp
+```
+
+## Future performance optimizations
+
+### Reduction parallelism (`K_PAR`)
+
+`P` parallelizes output channels: one activation is multiplied by as many as
+`P` output-channel weights in the same cycle.  The current convolution engine
+still consumes only one kernel/input-channel value per cycle.  A future
+`K_PAR` parameter will independently control this reduction parallelism:
+
+```systemverilog
+parameter int P     = 16; // output channels evaluated together
+parameter int K_PAR = 5;  // kernel/reduction values evaluated together
+```
+
+The approximate multiplier count is `P*K_PAR`.  For a 5x5 Conv1 kernel, the
+cycles per output position fall from 25 with `K_PAR=1` to 5 with `K_PAR=5`.
+The weight storage must be banked or widened so that `K_PAR` packed weight
+rows can be supplied every cycle.  The external/model weight format remains
+ordinary; the memory-generation script performs any implementation-specific
+packing and banking.
+
+### Line buffers and sliding-window caching
+
+Multiple multipliers are useful only if the activation path can supply
+multiple input values each cycle.  A future convolution front end should keep
+the required image rows in line buffers and maintain the active kernel window
+in registers:
+
+```text
+activation RAM -> line buffers -> sliding KxK window -> K_PAR MAC inputs
+```
+
+As the window moves horizontally, only the newest column is loaded; overlapping
+pixels are reused from the cached window.  This reduces repeated RAM reads and
+can eventually support one new output position per cycle when the kernel is
+fully unrolled.  Runtime division/modulo address decoding should also be
+replaced with nested spatial, channel, and kernel counters.
+
+Suggested implementation order:
+
+1. Add `K_PAR` to the MAC/matmul datapath.
+2. Bank the weight ROM into `K_PAR` independently readable banks.
+3. Add line buffers and a sliding-window generator to `convLayer`.
+4. Select `P` and `K_PAR` separately per layer based on available DSPs, BRAMs,
+   memory bandwidth, and timing results.
+

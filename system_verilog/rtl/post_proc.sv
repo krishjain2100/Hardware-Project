@@ -25,6 +25,7 @@ module post_proc #(
     logic s2_valid;
     logic [NW-1:0] s2_base;
     logic [P-1:0] s2_mask;
+    logic signed [P-1:0][31:0] s2_data;
     logic signed [P-1:0][47:0] s2_prod;
     logic signed [P-1:0][7:0] q_sat;
 
@@ -47,7 +48,8 @@ module post_proc #(
         for (int lane = 0; lane < P; lane++) begin
             s1_data[lane] <= in_group_data[lane];
             s2_prod[lane] <= s1_data[lane] * mult;
-            out_group_raw[lane] <= s1_data[lane];
+            s2_data[lane] <= s1_data[lane];
+            out_group_raw[lane] <= s2_data[lane];
         end
     end
 

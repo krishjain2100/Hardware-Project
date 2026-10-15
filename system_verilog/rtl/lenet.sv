@@ -14,8 +14,8 @@ module lenet #(
     parameter C2_B_FILE="",
     parameter C3_W_FILE="", 
     parameter C3_B_FILE="",
-    parameter FC_W_FILE="", 
-    parameter FC_B_FILE=""
+    parameter FC1_W_FILE="", parameter FC1_B_FILE="",
+    parameter FC2_W_FILE="", parameter FC2_B_FILE=""
 ) (
     input logic clk, reset, 
     input logic in_group_we,
@@ -67,6 +67,10 @@ module lenet #(
     localparam int C2_OUT_AW=(C2_GROUP_DEPTH>1)?$clog2(C2_GROUP_DEPTH):1;
     localparam int C2_IN_DEPTH=`CNN_P1_OUT_H*`CNN_P1_OUT_W*`CNN_P1_OUT_C;
     localparam int C2_IN_AW=(C2_IN_DEPTH>1)?$clog2(C2_IN_DEPTH):1;
+    localparam int C3_IN_DEPTH=`CNN_P2_OUT_DEPTH;
+    localparam int C3_IN_AW=(C3_IN_DEPTH>1)?$clog2(C3_IN_DEPTH):1;
+    localparam int C3_GROUP_DEPTH=`CNN_C3_OUT_H*`CNN_C3_OUT_W*((`CNN_C3_OUT_C+P-1)/P);
+    localparam int C3_OUT_AW=(C3_GROUP_DEPTH>1)?$clog2(C3_GROUP_DEPTH):1;
 
     logic signed [P-1:0][DATA_WIDTH-1:0] input_row;
     logic [(P>1?$clog2(P):1)-1:0] input_lane_q;
@@ -126,6 +130,27 @@ module lenet #(
     logic signed [P-1:0][7:0] c2_pp_q;
     //relu
     logic signed [P-1:0][7:0] c2_relu_data;
+    // Conv3 and its post-processing output directly load FC1's input RAM.
+    logic c3_start,c3_done,c3_busy,c3_we;
+    logic [C3_IN_AW-1:0] c3_in_addr;
+    logic [(P>1?$clog2(P):1)-1:0] c3_input_lane;
+    logic [C3_OUT_AW-1:0] c3_out_addr,c3_pp_addr;
+    logic signed [P-1:0][31:0] c3_odata,c3_pp_raw;
+    logic [P-1:0] c3_mask,c3_pp_mask;
+    logic c3_pp_valid,c3_pp_busy;
+    logic signed [P-1:0][7:0] c3_pp_q,c3_relu_data;
+    logic fc1_start,fc1_busy,fc1_done,fc1_we;
+    logic [2:0] fc1_addr;
+    logic [P-1:0] fc1_mask;
+    logic signed [P-1:0][31:0] fc1_raw;
+    logic signed [P-1:0][7:0] fc1_data;
+    logic fc2_start,fc2_busy,fc2_done,fc2_we;
+    logic [0:0] fc2_addr;
+    logic [P-1:0] fc2_mask;
+    logic signed [P-1:0][31:0] fc2_raw;
+    logic signed [P-1:0][7:0] fc2_data;
+    logic signed [P-1:0][31:0] logits;
+    logic [P-1:0] logits_mask;
 
     convLayer #(.DATA_WIDTH(DATA_WIDTH),.IN_H(`CNN_IN_H),.IN_W(`CNN_IN_W),.IN_C(`CNN_IN_C),
       .OUT_C(`CNN_C1_OUT_C),.KERNEL(`CNN_C1_KERNEL),.STRIDE(`CNN_C1_STRIDE),
@@ -185,20 +210,60 @@ module lenet #(
         .in_data(c2_pp_q), .out_data(c2_relu_data)
     );
 
+    convLayer #(.DATA_WIDTH(DATA_WIDTH),.IN_H(`CNN_P2_OUT_H),.IN_W(`CNN_P2_OUT_W),
+      .IN_C(`CNN_P2_OUT_C),.OUT_C(`CNN_C3_OUT_C),.KERNEL(`CNN_C3_KERNEL),
+      .STRIDE(`CNN_C3_STRIDE),.PADDING(`CNN_C3_PADDING),.P(P),
+      .W_FILE(C3_W_FILE),.B_FILE(C3_B_FILE)) conv3 (
+      .clk(clk),.reset(reset),.start(c3_start),.in_addr(c3_in_addr),
+      .in_data(pong_out[input_lane_q]),.out_group_we(c3_we),
+      .out_group_addr(c3_out_addr),.out_group_mask(c3_mask),
+      .out_group_data(c3_odata),.done(c3_done),.busy(c3_busy));
+
+    post_proc #(.P(P),.NW(C3_OUT_AW)) c3_post_proc (
+      .clk(clk),.reset(reset),.in_group_valid(c3_we),.in_group_base(c3_out_addr),
+      .in_group_mask(c3_mask),.in_group_data(c3_odata),.mult(17'sd1),.shift(6'd0),
+      .out_group_valid(c3_pp_valid),.out_group_base(c3_pp_addr),
+      .out_group_mask(c3_pp_mask),.out_group_raw(c3_pp_raw),
+      .out_group_q(c3_pp_q),.busy(c3_pp_busy));
+    packedRelu #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P)) c3_relu (
+      .in_data(c3_pp_q),.out_data(c3_relu_data));
+
+    mlp_core #(.IN_DIM(`CNN_FC1_IN),.OUT_DIM(`CNN_FC1_OUT),.P(P),.RELU(1'b1),
+      .W_FILE(FC1_W_FILE),.B_FILE(FC1_B_FILE)) fc1 (
+      .clk(clk),.reset(reset),.start(fc1_start),
+      .in_group_we(c3_pp_valid),.in_group_addr(c3_pp_addr),
+      .in_group_mask(c3_pp_mask),.in_group_data(c3_relu_data),
+      .busy(fc1_busy),.done(fc1_done),.out_group_we(fc1_we),
+      .out_group_addr(fc1_addr),.out_group_mask(fc1_mask),
+      .out_group_raw(fc1_raw),.out_group_data(fc1_data));
+
+    mlp_core #(.IN_DIM(`CNN_FC2_IN),.OUT_DIM(`CNN_FC2_OUT),.P(P),.RELU(1'b0),
+      .W_FILE(FC2_W_FILE),.B_FILE(FC2_B_FILE)) fc2 (
+      .clk(clk),.reset(reset),.start(fc2_start),
+      .in_group_we(fc1_we),.in_group_addr(fc1_addr),
+      .in_group_mask(fc1_mask),.in_group_data(fc1_data),
+      .busy(fc2_busy),.done(fc2_done),.out_group_we(fc2_we),
+      .out_group_addr(fc2_addr),.out_group_mask(fc2_mask),
+      .out_group_raw(fc2_raw),.out_group_data(fc2_data));
+
     assign c1_input_lane=c1_in_addr%P;
     assign c2_input_lane=c2_in_addr%P;
+    assign c3_input_lane=c3_in_addr%P;
     always_ff @(posedge clk) begin
         if (reset) input_lane_q <= '0;
         else if (state == S_RUN_C1) input_lane_q <= c1_input_lane;
         else if (state == S_RUN_C2) input_lane_q <= c2_input_lane;
+        else if (state == S_RUN_C3) input_lane_q <= c3_input_lane;
     end
     // During loading, expose the host address. During inference, Conv1 owns
     // the read address so its im2col requests select the correct packed row.
     assign currentCLayer = (state == S_RUN_C1) ? c1_in_addr : c2_in_addr[IN_AW-1:0];
     assign input_read_addr = busy ? (currentCLayer / P) : in_group_addr;
 
-    typedef enum logic [3:0] {S_IDLE, S_START_C1, S_RUN_C1, S_DRAIN_C1,
+    typedef enum logic [4:0] {S_IDLE, S_START_C1, S_RUN_C1, S_DRAIN_C1,
                                S_POOL,S_START_C2, S_RUN_C2, S_DRAIN_C2, S_POOL2,
+                               S_START_C3,S_RUN_C3,S_DRAIN_C3,
+                               S_START_FC1,S_RUN_FC1,S_START_FC2,S_RUN_FC2,
                                S_DONE, S_WAIT} state_t;
     state_t state, next_state;
     logic [P-1:0][DATA_WIDTH-1:0] c1_store_data;
@@ -219,7 +284,14 @@ module lenet #(
             S_START_C2: next_state = S_RUN_C2;
             S_RUN_C2: if (c2_done) next_state = S_DRAIN_C2;
             S_DRAIN_C2: if (!c2_pp_busy) next_state = S_POOL2;
-            S_POOL2: if (pool2_done) next_state = S_DONE;
+            S_POOL2: if (pool2_done) next_state = S_START_C3;
+            S_START_C3: next_state = S_RUN_C3;
+            S_RUN_C3: if (c3_done) next_state = S_DRAIN_C3;
+            S_DRAIN_C3: if (!c3_pp_busy) next_state = S_START_FC1;
+            S_START_FC1: next_state = S_RUN_FC1;
+            S_RUN_FC1: if (fc1_done) next_state = S_START_FC2;
+            S_START_FC2: next_state = S_RUN_FC2;
+            S_RUN_FC2: if (fc2_done) next_state = S_DONE;
             S_DONE: next_state = S_WAIT;
             S_WAIT: if (!start)  next_state = S_IDLE;
             default: next_state = S_IDLE;
@@ -247,16 +319,25 @@ module lenet #(
     assign pong_we   = ((state == S_POOL) && pool_out_we) ||
                        ((state == S_POOL2) && pool2_out_we);
     assign pong_addr = (state == S_RUN_C2) ? (c2_in_addr / P) :
-                       ((state == S_POOL2) ? pool2_out_addr : pool_out_addr);
+                       ((state == S_RUN_C3) ? (c3_in_addr / P) :
+                       ((state == S_POOL2) ? pool2_out_addr : pool_out_addr));
     assign pong_in   = (state == S_POOL2) ? pool2_out_data : pool_out_data;
     assign pool_start = (state == S_POOL) && !pool_busy;
     assign pool2_start = (state == S_POOL2) && !pool2_busy;
+    assign c2_start = (state == S_START_C2);
+    assign c3_start = (state == S_START_C3);
+    assign fc1_start = (state == S_START_FC1);
+    assign fc2_start = (state == S_START_FC2);
+
+    always_ff @(posedge clk) begin
+        if (reset) begin logits <= '0; logits_mask <= '0; end
+        else if (fc2_we) begin logits <= fc2_raw; logits_mask <= fc2_mask; end
+    end
 
     assign busy = (state != S_IDLE) && (state != S_DONE);
     assign done = (state == S_DONE);
-    // Output storage is connected when FC2 is added.
-    assign out_group_data = '0;
-    assign out_group_mask = '0;
+    assign out_group_data = logits;
+    assign out_group_mask = logits_mask;
     assign pred_group_addr = '0;
     assign pred_group_lane = '0;
 endmodule
