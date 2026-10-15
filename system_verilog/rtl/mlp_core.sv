@@ -107,7 +107,7 @@ module mlp_core #(
     logic signed [P-1:0][7:0] quantized_data, relu_data;
     logic pp_busy, mm_finished;
 
-    convBias #(.P(P), .AW(OUT_GAW)) u_bias_add (
+    addBias #(.P(P), .AW(OUT_GAW)) u_bias_add (
         .clk, .reset, .in_group_valid(d_valid),
         .in_group_addr(d_base[OUT_GAW-1:0]), .in_group_mask(d_mask),
         .in_group_acc(d_data), .in_group_bias(bias_data),

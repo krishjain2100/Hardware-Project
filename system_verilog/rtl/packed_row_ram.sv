@@ -1,6 +1,6 @@
 module packed_row_ram #(
     parameter int ELEMENT_WIDTH= 8,
-    parameter int P = 8,
+    parameter int P = 16,
     parameter int NUM_ROWS=8,
     parameter int ADDR_WIDTH= (NUM_ROWS > 1) ? $clog2(NUM_ROWS) : 1,
     parameter INIT_FILE= ""

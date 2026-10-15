@@ -191,7 +191,7 @@ module convLayer #(
         end
     end
 
-    convBias #(.P(P), .AW(OUT_GROUP_AW)) u_bias_add (
+    addBias #(.P(P), .AW(OUT_GROUP_AW)) u_bias_add (
         .clk, .reset,
         .in_group_valid(result_valid),
         .in_group_addr(result_group_addr[OUT_GROUP_AW-1:0]),

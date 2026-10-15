@@ -62,7 +62,7 @@ use a synchronous `clk`/`reset` and a `start`/`busy`/`done` transaction.
 | File | Inputs | Outputs / function |
 |---|---|---|
 | `rtl/convLayer.sv` | `start`, packed input-row data/address, dimensions and weight/bias file parameters | Produces one `P`-lane group of convolution accumulations per output address, with write-enable, address, lane mask, `busy` and `done`. It owns convolution weight/bias ROM access. |
-| `rtl/convBias.sv` | Convolution results and bias values | Adds the per-output-channel bias; reusable bias stage for convolution datapaths. |
+| `rtl/addBias.sv` | Convolution results and bias values | Adds the per-output-channel bias; reusable bias stage for convolution datapaths. |
 | `rtl/post_proc.sv` | Signed int32 lane results, valid and scaling parameters | Applies multiplier/shift/rounding and saturates each lane to the activation width. It does not perform ReLU. |
 | `rtl/packedRelu.sv` | One packed signed activation row and lane mask | Combinational elementwise ReLU across `P` lanes, preserving the mask. |
 | `rtl/poolWrapper.sv` | `start`, packed input RAM read data/address and output RAM write interface | Controller for a 2x2 max-pool layer; emits pooled packed rows, addresses, mask, `busy` and `done`. |
@@ -79,7 +79,7 @@ use a synchronous `clk`/`reset` and a `start`/`busy`/`done` transaction.
 | `rtl/mac_array.sv` | Multiply-accumulate array building block. |
 | `rtl/reluElement.sv` | Scalar ReLU helper; the active LeNet path uses `packedRelu.sv`. |
 | `rtl/mlp_v1.sv`, `rtl/mlp_v2.sv` | Earlier multi-layer MLP experiments; `mlp_core.sv` is the reusable single-layer interface used by LeNet. |
-| `rtl/convBias.sv` | Bias-only helper kept separate so post-processing remains conversion/scaling only. |
+| `rtl/addBias.sv` | Bias-only helper kept separate so post-processing remains conversion/scaling only. |
 
 ### Python, scripts and verification
 

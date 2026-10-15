@@ -14,6 +14,7 @@ module bram #(
     (* ram_style = "block" *)
     logic signed [DATA_WIDTH-1:0] memory [0:MEM_DEPTH-1];
 
+    //either use IP --gui on vivado
     initial begin
         if (INIT_FILE != "") $readmemh(INIT_FILE, memory);
     end

@@ -14,8 +14,10 @@ module lenet #(
     parameter C2_B_FILE="",
     parameter C3_W_FILE="", 
     parameter C3_B_FILE="",
-    parameter FC1_W_FILE="", parameter FC1_B_FILE="",
-    parameter FC2_W_FILE="", parameter FC2_B_FILE=""
+    parameter FC1_W_FILE="", 
+    parameter FC1_B_FILE="",
+    parameter FC2_W_FILE="", 
+    parameter FC2_B_FILE=""
 ) (
     input logic clk, reset, 
     input logic in_group_we,
@@ -183,13 +185,6 @@ module lenet #(
       .in_addr(pool_in_addr), .in_data(ping_out), .out_we(pool_out_we),
       .out_addr(pool_out_addr), .out_data(pool_out_data));
 
-    poolWrapper #(.DATA_WIDTH(DATA_WIDTH), .P(P), .IN_H(`CNN_C2_OUT_H),
-      .IN_W(`CNN_C2_OUT_W), .CHANNELS(`CNN_C2_OUT_C),
-      .OUT_ADDR_WIDTH(PONG_AW), .IN_ADDR_WIDTH(PING_AW)) pool2 (
-      .clk(clk), .reset(reset), .start(pool2_start), .busy(pool2_busy), .done(pool2_done),
-      .in_addr(pool2_in_addr), .in_data(ping_out), .out_we(pool2_out_we),
-      .out_addr(pool2_out_addr), .out_data(pool2_out_data));
-
     convLayer #(.DATA_WIDTH(DATA_WIDTH),.IN_H(`CNN_P1_OUT_H),.IN_W(`CNN_P1_OUT_W),.IN_C(`CNN_P1_OUT_C),
       .OUT_C(`CNN_C2_OUT_C),.KERNEL(`CNN_C2_KERNEL),.STRIDE(`CNN_C2_STRIDE),
       .PADDING(`CNN_C2_PADDING),.P(P),.W_FILE(C2_W_FILE),.B_FILE(C2_B_FILE)) 
@@ -212,6 +207,13 @@ module lenet #(
         .in_data(c2_pp_q), .out_data(c2_relu_data)
     );
 
+    poolWrapper #(.DATA_WIDTH(DATA_WIDTH), .P(P), .IN_H(`CNN_C2_OUT_H),
+      .IN_W(`CNN_C2_OUT_W), .CHANNELS(`CNN_C2_OUT_C),
+      .OUT_ADDR_WIDTH(PONG_AW), .IN_ADDR_WIDTH(PING_AW)) pool2 (
+      .clk(clk), .reset(reset), .start(pool2_start), .busy(pool2_busy), .done(pool2_done),
+      .in_addr(pool2_in_addr), .in_data(ping_out), .out_we(pool2_out_we),
+      .out_addr(pool2_out_addr), .out_data(pool2_out_data));
+
     convLayer #(.DATA_WIDTH(DATA_WIDTH),.IN_H(`CNN_P2_OUT_H),.IN_W(`CNN_P2_OUT_W),
       .IN_C(`CNN_P2_OUT_C),.OUT_C(`CNN_C3_OUT_C),.KERNEL(`CNN_C3_KERNEL),
       .STRIDE(`CNN_C3_STRIDE),.PADDING(`CNN_C3_PADDING),.P(P),
@@ -227,6 +229,7 @@ module lenet #(
       .out_group_valid(c3_pp_valid),.out_group_base(c3_pp_addr),
       .out_group_mask(c3_pp_mask),.out_group_raw(c3_pp_raw),
       .out_group_q(c3_pp_q),.busy(c3_pp_busy));
+
     packedRelu #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P)) c3_relu (
       .in_data(c3_pp_q),.out_data(c3_relu_data));
 

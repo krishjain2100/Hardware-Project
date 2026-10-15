@@ -22,7 +22,7 @@ run_conv() {
         -P tb_conv_layer.P=16 \
         -o "out/$name.vvp" \
         rtl/mac_array.sv rtl/matmul_v2.sv rtl/matmul.sv \
-        rtl/convBias.sv rtl/convLayer.sv tb/tb_conv_layer.sv
+        rtl/addBias.sv rtl/convLayer.sv tb/tb_conv_layer.sv
     vvp -n "out/$name.vvp"
 }
 

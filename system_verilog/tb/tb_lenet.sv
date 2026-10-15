@@ -36,10 +36,12 @@ module tb_lenet #(
    end
    if(cycles>3_000_000)$fatal(1,"LeNet timeout state=%0d",dut.state);
   end
+  $display("Final LeNet output logits:");
   for(int group=0;group<OG;group++)begin
    out_group_addr=group;
    #1;
    for(int lane=0;lane<P;lane++)if(group*P+lane<`CNN_CLASSES)begin
+    $display("  logit[%0d] = %0d",group*P+lane,$signed(out_group_data[lane]));
     if(out_group_data[lane]!==$signed(expected[group][lane*32+:32]))begin
      $error("logit %0d got %0d expected %0d",group*P+lane,$signed(out_group_data[lane]),$signed(expected[group][lane*32+:32]));errors++;
     end

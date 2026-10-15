@@ -1,5 +1,5 @@
 // Adds one packed bias vector to one packed accumulator vector.
-module convBias #(
+module addBias #(
     parameter int P = 16,
     parameter int AW = 16
 )(
