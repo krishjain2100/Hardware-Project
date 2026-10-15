@@ -1,5 +1,36 @@
 # SystemVerilog LeNet accelerator
 
+## Audio spectrogram CNN
+
+See [`AUDIO_README.md`](AUDIO_README.md) for the dataset, preprocessing,
+masking, generated-memory and Python-versus-RTL validation details.
+
+`rtl/audioCNN.sv` implements a second end-to-end network using the reusable
+layers in this directory:
+
+```text
+40x100x1 log-mel input -> Conv3x3x8 -> ReLU -> MaxPool2x2
+ -> Conv3x3x16 -> ReLU -> MaxPool2x2 -> HWC flatten
+ -> FC64 -> FC10
+```
+
+Run the offline deterministic regression with:
+
+```sh
+sh system_verilog/run_audio_cnn.sh
+```
+
+Pass any mono PCM WAV to validate the same Python/RTL path on real audio:
+
+```sh
+sh system_verilog/run_audio_cnn.sh path/to/sample.wav
+```
+
+`preProcess/fetch_speech_commands.py` downloads Google's mini Speech Commands
+archive and extracts a configurable small subset. The current weight files are
+deterministic verification parameters; they prove bit-exact Python/RTL
+equivalence but are not trained classifier weights.
+
 This directory contains a parameterized signed-int8 LeNet inference datapath:
 
 ```text

@@ -8,3 +8,6 @@ __pycache__/
 *.hex
 *.txt
 system_verilog/mem/
+system_verilog/preProcess/mini_speech_commands.zip
+system_verilog/preProcess/__pycache__/
+system_verilog/preProcess/samples/

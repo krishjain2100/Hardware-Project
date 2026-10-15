@@ -21,7 +21,7 @@ module flatten_hwc #(
     localparam int CW=(ELEMENTS>1)?$clog2(ELEMENTS+1):1;
     localparam int LW=(P>1)?$clog2(P):1;
 
-    typedef enum logic [1:0] {IDLE,READ,SCAN,OUTPUT} state_t;
+    typedef enum logic [2:0] {IDLE,READ,WAIT_DATA,SCAN,OUTPUT} state_t;
     state_t state;
     logic [SRC_AW-1:0] src_index;
     logic [LW-1:0] lane;
@@ -48,7 +48,10 @@ module flatten_hwc #(
             done<=0;
             case(state)
                 IDLE: if(start) begin src_index<='0; write_count<='0; lane<='0; state<=READ; end
-                READ: begin row_data<=in_data; row_mask<=in_group_mask; lane<='0; state<=SCAN; end
+                // READ presents in_addr to the synchronous source RAM;
+                // WAIT_DATA captures its output one clock later.
+                READ: state<=WAIT_DATA;
+                WAIT_DATA: begin row_data<=in_data; row_mask<=in_group_mask; lane<='0; state<=SCAN; end
                 SCAN: begin
                     if(row_mask[lane]) begin flat_mem[write_count]<=row_data[lane]; write_count<=write_count+1'b1; end
                     if(lane==P-1) begin
