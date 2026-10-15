@@ -1,4 +1,4 @@
-# Audio dataset, preprocessing, RTL and validation (verify and check once)
+# Audio dataset, preprocessing, RTL and validation (TODO: verify and check once)
 
 This flow demonstrates that the reusable CNN layers can classify image-like
 audio features. Audio feature extraction runs in Python; the RTL receives a
