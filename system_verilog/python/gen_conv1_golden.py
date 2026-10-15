@@ -43,10 +43,10 @@ with (MEM / "tb_conv1_expected.hex").open("w") as f:
                     for ky in range(K):
                         for kx in range(K):
                             total += image[(oy + ky) * W + ox + kx] * weights[ky * K + kx][oc]
-                # Match lenet post_proc: identity scaling with int8 saturation.
+                # Match lenet post_proc: identity scaling with int8 saturation,
+                # followed by packed ReLU.
                 quantized = max(-128, min(127, total))
-                out.append(quantized & 0xff)
-            # ReLU is currently bypassed in lenet for this test.
+                out.append(max(0, quantized) & 0xff)
             f.write(packed(out, 8) + "\n")
 
 print(f"generated Conv1 golden files in {MEM}")

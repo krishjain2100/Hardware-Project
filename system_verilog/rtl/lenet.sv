@@ -160,8 +160,7 @@ module lenet #(
     // its final group, so continue accepting processed groups while draining.
     assign ping_we  = ((state == S_RUN_C1) || (state == S_DRAIN_C1)) && pp_valid;
     assign ping_addr = pp_addr[ PING_AW-1:0 ];
-    // ReLU is temporarily bypassed for Conv1+post_proc verification.
-    assign ping_in   = pp_q;
+    assign ping_in   = c1_relu_data;
     assign pong_we   = 1'b0;
     assign pong_addr = '0;
     assign pong_in   = '0;
