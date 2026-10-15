@@ -7,4 +7,4 @@ __pycache__/
 *.vcd
 *.hex
 *.txt
-system_verilog/mem/*
+system_verilog/mem/
