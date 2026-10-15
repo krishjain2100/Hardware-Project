@@ -1,0 +1,176 @@
+`include "lenet_params.svh"
+
+// Structural LeNet shell.  The controller currently implements the first
+// pipeline slice (input buffer -> Conv1 -> ping buffer); later layer states
+// will extend the same FSM and ping/pong interfaces.
+module lenet #(
+    parameter int DATA_WIDTH=8, 
+    parameter int P=16,
+    parameter int MATMUL_IMPL=2, 
+    parameter bit ZERO_SKIP=1'b0,
+    parameter C1_W_FILE="", 
+    parameter C1_B_FILE="",
+    parameter C2_W_FILE="", 
+    parameter C2_B_FILE="",
+    parameter C3_W_FILE="", 
+    parameter C3_B_FILE="",
+    parameter FC_W_FILE="", 
+    parameter FC_B_FILE=""
+) (
+    input logic clk, reset, 
+    input logic in_group_we,
+    input logic [IN_GROUP_AW-1:0] in_group_addr,
+    input logic [P-1:0] in_group_mask,
+    input logic signed [P-1:0][DATA_WIDTH-1:0] in_group_data, 
+    input logic start,
+    output logic busy, done,
+    input logic [OUT_GROUP_AW-1:0] out_group_addr,
+    output logic signed [P-1:0][31:0] out_group_data,
+    output logic [P-1:0] out_group_mask,
+    output logic [OUT_GROUP_AW-1:0] pred_group_addr,
+    output logic [P-1:0] pred_group_lane
+);
+    localparam int IN_DEPTH=`CNN_IN_DEPTH;
+    localparam int IN_AW=(IN_DEPTH>1)?$clog2(IN_DEPTH):1;
+    localparam int IN_GROUPS=(IN_DEPTH+P-1)/P;
+    localparam int IN_GROUP_AW=(IN_GROUPS>1)?$clog2(IN_GROUPS):1;
+    localparam int OUT_GROUPS=(`CNN_CLASSES+P-1)/P;
+    localparam int OUT_GROUP_AW=(OUT_GROUPS>1)?$clog2(OUT_GROUPS):1;
+    // Reusable ping/pong buffers use the maximum activation capacity in the
+    // model.  Each layer occupies only the prefix needed by its tensor; this
+    // keeps the top-level architecture unchanged when layer sizes evolve.
+    // A packed row is indexed by spatial position and channel group, not by
+    // raw element count.  This distinction matters when OUT_C < P (Conv1
+    // needs 28*28 rows although it contains only 6 valid lanes per row).
+    localparam int C1_ROWS=`CNN_C1_OUT_H*`CNN_C1_OUT_W*((`CNN_C1_OUT_C+P-1)/P);
+    localparam int P1_ROWS=`CNN_P1_OUT_H*`CNN_P1_OUT_W*((`CNN_P1_OUT_C+P-1)/P);
+    localparam int C2_ROWS=`CNN_C2_OUT_H*`CNN_C2_OUT_W*((`CNN_C2_OUT_C+P-1)/P);
+    localparam int P2_ROWS=`CNN_P2_OUT_H*`CNN_P2_OUT_W*((`CNN_P2_OUT_C+P-1)/P);
+    localparam int C3_ROWS=`CNN_C3_OUT_H*`CNN_C3_OUT_W*((`CNN_C3_OUT_C+P-1)/P);
+    localparam int MAX_ACT_ROWS = (C1_ROWS > P1_ROWS && C1_ROWS > C2_ROWS &&
+                                   C1_ROWS > P2_ROWS && C1_ROWS > C3_ROWS) ? C1_ROWS :
+                                  ((C2_ROWS > P1_ROWS && C2_ROWS > P2_ROWS &&
+                                    C2_ROWS > C3_ROWS) ? C2_ROWS :
+                                  ((P1_ROWS > P2_ROWS && P1_ROWS > C3_ROWS) ? P1_ROWS :
+                                  ((P2_ROWS > C3_ROWS) ? P2_ROWS : C3_ROWS)));
+    localparam int PING_ROWS=MAX_ACT_ROWS;
+    localparam int PONG_ROWS=PING_ROWS;
+    localparam int PING_AW=(PING_ROWS>1)?$clog2(PING_ROWS):1;
+    localparam int PONG_AW=(PONG_ROWS>1)?$clog2(PONG_ROWS):1;
+    localparam int C1_GROUPS=(`CNN_C1_OUT_C+P-1)/P;
+    localparam int C1_GROUP_DEPTH=`CNN_C1_OUT_H*`CNN_C1_OUT_W*C1_GROUPS;
+    localparam int C1_OUT_AW=(C1_GROUP_DEPTH>1)?$clog2(C1_GROUP_DEPTH):1;
+    localparam int C1_WEIGHT_ROWS=C1_GROUPS*`CNN_C1_KERNEL*`CNN_C1_KERNEL*`CNN_IN_C;
+    localparam int C1_W_AW=(C1_WEIGHT_ROWS>1)?$clog2(C1_WEIGHT_ROWS):1;
+    localparam int C1_B_AW=(C1_GROUPS>1)?$clog2(C1_GROUPS):1;
+
+    logic signed [P-1:0][DATA_WIDTH-1:0] input_row;
+    logic [(P>1?$clog2(P):1)-1:0] input_lane_q;
+    logic [IN_GROUP_AW-1:0] input_read_addr;
+    packed_row_ram #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P),.NUM_ROWS(IN_GROUPS),.ADDR_WIDTH(IN_GROUP_AW))
+    input_ram(.clk(clk),.we(in_group_we&&!busy),.row_addr(input_read_addr),
+              .row_in(in_group_data),.row_out(input_row));
+
+    logic ping_we,pong_we;
+    logic [PING_AW-1:0] ping_addr;
+    logic [PONG_AW-1:0] pong_addr;
+    logic signed [P-1:0][DATA_WIDTH-1:0] ping_in,pong_in,ping_out,pong_out;
+
+    packed_row_ram #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P),.NUM_ROWS(PING_ROWS),.ADDR_WIDTH(PING_AW))
+    pingBuffer(.clk(clk),.we(ping_we),.row_addr(ping_addr),.row_in(ping_in),.row_out(ping_out));
+
+    packed_row_ram #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P),.NUM_ROWS(PONG_ROWS),.ADDR_WIDTH(PONG_AW))
+    pongBuffer(.clk(clk),.we(pong_we),.row_addr(pong_addr),.row_in(pong_in),.row_out(pong_out));
+    
+    logic c1_start,c1_done,c1_busy,c1_we;
+    logic [IN_AW-1:0] c1_in_addr;
+    logic [(P>1?$clog2(P):1)-1:0] c1_input_lane;
+    logic [C1_OUT_AW-1:0] c1_out_addr;
+    logic signed [P-1:0][31:0] c1_odata;
+    logic [P-1:0] c1_mask;
+    logic pp_valid, pp_busy;
+    logic [C1_OUT_AW-1:0] pp_addr;
+    logic [P-1:0] pp_mask;
+    logic signed [P-1:0][31:0] pp_raw;
+    logic signed [P-1:0][7:0] pp_q, c1_relu_data;
+
+    convLayer #(.DATA_WIDTH(DATA_WIDTH),.IN_H(`CNN_IN_H),.IN_W(`CNN_IN_W),.IN_C(`CNN_IN_C),
+      .OUT_C(`CNN_C1_OUT_C),.KERNEL(`CNN_C1_KERNEL),.STRIDE(`CNN_C1_STRIDE),
+      .PADDING(`CNN_C1_PADDING),.P(P),.W_FILE(C1_W_FILE),.B_FILE(C1_B_FILE)) 
+      conv1(
+      .clk(clk),.reset(reset),.start(c1_start),.in_addr(c1_in_addr),.in_data(input_row[input_lane_q]),
+      .out_group_we(c1_we),.out_group_addr(c1_out_addr),.out_group_mask(c1_mask),
+      .out_group_data(c1_odata),.done(c1_done),.busy(c1_busy));
+
+    post_proc #(.P(P), .NW(C1_OUT_AW)) c1_post_proc (
+        .clk(clk), .reset(reset),
+        .in_group_valid(c1_we), .in_group_base(c1_out_addr),
+        .in_group_mask(c1_mask), .in_group_data(c1_odata),
+        .mult(17'sd1), .shift(6'd0),
+        .out_group_valid(pp_valid), .out_group_base(pp_addr),
+        .out_group_mask(pp_mask), .out_group_raw(pp_raw),
+        .out_group_q(pp_q), .busy(pp_busy)
+    );
+
+    packedRelu #(.ELEMENT_WIDTH(DATA_WIDTH), .P(P)) c1_relu (
+        .in_data(pp_q), .out_data(c1_relu_data)
+    );
+
+    assign c1_input_lane=c1_in_addr%P;
+    always_ff @(posedge clk) begin
+        if (reset) input_lane_q <= '0;
+        else       input_lane_q <= c1_input_lane;
+    end
+    // During loading, expose the host address. During inference, Conv1 owns
+    // the read address so its im2col requests select the correct packed row.
+    assign input_read_addr = busy ? (c1_in_addr / P) : in_group_addr;
+
+    typedef enum logic [2:0] {S_IDLE, S_START_C1, S_RUN_C1, S_DRAIN_C1,
+                               S_DONE, S_WAIT} state_t;
+    state_t state, next_state;
+    logic [P-1:0][DATA_WIDTH-1:0] c1_store_data;
+    generate
+        for (genvar lane = 0; lane < P; lane++) begin : gen_c1_store_lane
+            assign c1_store_data[lane] = c1_odata[lane][DATA_WIDTH-1:0];
+        end
+    endgenerate
+
+    always_comb begin
+        next_state = state;
+        case (state)
+            S_IDLE: if (start) next_state = S_START_C1;
+            S_START_C1: next_state = S_RUN_C1;
+            S_RUN_C1:if (c1_done) next_state = S_DRAIN_C1;
+            S_DRAIN_C1: if (!pp_busy) next_state = S_DONE;
+            S_DONE: next_state = S_WAIT;
+            S_WAIT: if (!start)  next_state = S_IDLE;
+            default: next_state = S_IDLE;
+        endcase
+    end
+
+    always_ff @(posedge clk) begin
+        if (reset) state <= S_IDLE;
+        else state <= next_state;
+    end
+
+    // Conv1 receives a one-cycle start pulse in S_START_C1.  Its packed
+    // outputs are written into pingBuffer as they become valid.
+    assign c1_start = (state == S_START_C1);
+    // Conv1 can finish before the two-stage post_proc pipeline has emitted
+    // its final group, so continue accepting processed groups while draining.
+    assign ping_we  = ((state == S_RUN_C1) || (state == S_DRAIN_C1)) && pp_valid;
+    assign ping_addr = pp_addr[ PING_AW-1:0 ];
+    // ReLU is temporarily bypassed for Conv1+post_proc verification.
+    assign ping_in   = pp_q;
+    assign pong_we   = 1'b0;
+    assign pong_addr = '0;
+    assign pong_in   = '0;
+
+    assign busy = (state != S_IDLE) && (state != S_DONE);
+    assign done = (state == S_DONE);
+    // Output storage is connected when FC2 is added.
+    assign out_group_data = '0;
+    assign out_group_mask = '0;
+    assign pred_group_addr = '0;
+    assign pred_group_lane = '0;
+endmodule

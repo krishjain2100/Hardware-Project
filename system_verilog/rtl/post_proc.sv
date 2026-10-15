@@ -22,21 +22,28 @@ module post_proc #(
     logic [NW-1:0] s1_base;
     logic [P-1:0] s1_mask;
     logic signed [P-1:0][31:0] s1_data;
+    logic s2_valid;
+    logic [NW-1:0] s2_base;
+    logic [P-1:0] s2_mask;
     logic signed [P-1:0][47:0] s2_prod;
     logic signed [P-1:0][7:0] q_sat;
 
     always_ff @(posedge clk) begin
         if (reset) begin
             s1_valid <= 1'b0;
+            s2_valid <= 1'b0;
             out_group_valid <= 1'b0;
         end else begin
             s1_valid <= in_group_valid;
-            out_group_valid <= s1_valid;
+            s2_valid <= s1_valid;
+            out_group_valid <= s2_valid;
         end
         s1_base <= in_group_base;
         s1_mask <= in_group_mask;
-        out_group_base <= s1_base;
-        out_group_mask <= s1_mask;
+        s2_base <= s1_base;
+        s2_mask <= s1_mask;
+        out_group_base <= s2_base;
+        out_group_mask <= s2_mask;
         for (int lane = 0; lane < P; lane++) begin
             s1_data[lane] <= in_group_data[lane];
             s2_prod[lane] <= s1_data[lane] * mult;
@@ -44,7 +51,7 @@ module post_proc #(
         end
     end
 
-    always_comb begin
+    always @* begin
         for (int lane = 0; lane < P; lane++) begin
             logic signed [47:0] rounded;
             logic signed [47:0] scaled;
@@ -58,5 +65,5 @@ module post_proc #(
     end
 
     assign out_group_q = q_sat;
-    assign busy = s1_valid | out_group_valid;
+    assign busy = s1_valid | s2_valid | out_group_valid;
 endmodule

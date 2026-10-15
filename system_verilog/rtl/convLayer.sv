@@ -32,13 +32,6 @@ module convLayer #(
     output logic [IN_AW-1:0] in_addr,
     input logic signed [DATA_WIDTH-1:0] in_data,
 
-    // Weight ROM: one address contains P weights, one per output channel.
-    output logic [WEIGHT_AW-1:0] weight_addr,
-    input logic [P-1:0][DATA_WIDTH-1:0] weight_data,
-
-    output logic [BIAS_AW-1:0] bias_addr,
-    input logic signed [P-1:0][31:0] bias_data,
-
     output logic out_group_we,
     output logic [OUT_GROUP_AW-1:0] out_group_addr,
     output logic [P-1:0] out_group_mask,
@@ -67,6 +60,9 @@ module convLayer #(
     logic [15:0] mm_c_group_row, mm_c_group_base_col;
     logic [P-1:0] mm_c_group_mask;
     logic signed [P-1:0][31:0] mm_c_group_data;
+    logic [P-1:0][DATA_WIDTH-1:0] weight_data;
+    logic signed [P-1:0][31:0] bias_data;
+    logic [BIAS_AW-1:0] bias_rom_addr;
     logic mm_busy;
     logic mm_done;
 
@@ -115,7 +111,20 @@ module convLayer #(
 
     // B has shape K_DIM x OUT_C. Each ROM row stores P adjacent output
     // channels, matching the packed input expected by matmul_v2.
-    assign weight_addr = mm_b_addr;
+    packed_row_rom #(
+        .ELEMENT_WIDTH(DATA_WIDTH), .ELEMENTS_PER_ROW(P),
+        .NUM_ROWS(WEIGHT_ROWS), .ADDR_WIDTH(WEIGHT_AW), .INIT_FILE(W_FILE)
+    ) u_weights (
+        .clk(clk), .row_addr(mm_b_addr), .row_data(weight_data)
+    );
+
+    packed_row_rom #(
+        .ELEMENT_WIDTH(32), .ELEMENTS_PER_ROW(P),
+        .NUM_ROWS(BIAS_GROUPS), .ADDR_WIDTH(BIAS_AW), .INIT_FILE(B_FILE)
+    ) u_biases (
+        .clk(clk), .row_addr(bias_rom_addr), .row_data(bias_data)
+    );
+    assign bias_rom_addr = mm_c_group_base_col / P;
 
     matmul #(
         .MATMUL_IMPL(2),
@@ -155,7 +164,6 @@ module convLayer #(
     logic signed [P-1:0][31:0] result_data;
     logic mm_finished;
 
-    assign bias_addr = mm_c_group_base_col / P;
     assign busy = mm_busy | result_valid | out_group_we | mm_finished;
     assign mm_start = start;
 
