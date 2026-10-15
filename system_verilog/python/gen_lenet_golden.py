@@ -25,14 +25,18 @@ def make_weights(name, kdim, out_c, seed):
     for group in range((out_c + P - 1) // P):
         for k in range(kdim):
             rows.append([matrix[k][group*P+l] if group*P+l < out_c else 0 for l in range(P)])
-    (MEM / f"{name}_weights_p16.hex").write_text("\n".join(pack(r, 8) for r in rows) + "\n")
+    text = "\n".join(pack(r, 8) for r in rows) + "\n"
+    (MEM / f"{name}_weights_p{P}.hex").write_text(text)
+    (MEM / f"tb_{name}_weights.hex").write_text(text)
     return matrix
 
 def make_bias(name, out_c, seed):
     values = [((i * 7 + seed) % 9) - 4 for i in range(out_c)]
     rows = []
     for base in range(0, out_c, P): rows.append(values[base:base+P] + [0] * (P-len(values[base:base+P])))
-    (MEM / f"{name}_bias_p16.hex").write_text("\n".join(pack(r, 32) for r in rows) + "\n")
+    text = "\n".join(pack(r, 32) for r in rows) + "\n"
+    (MEM / f"{name}_bias_p{P}.hex").write_text(text)
+    (MEM / f"tb_{name}_bias.hex").write_text(text)
     return values
 
 def conv(inp, h, w, cin, cout, kernel, weights, bias):
@@ -86,10 +90,12 @@ def input_image(args):
     return [((i*3) % 17)-8 for i in range(32*32)]
 
 ap=argparse.ArgumentParser()
+ap.add_argument("--p",type=int,default=16)
 ap.add_argument("--mnist-root",type=Path)
 ap.add_argument("--index",type=int,default=0)
 ap.add_argument("--download",action="store_true")
 args=ap.parse_args()
+P = args.p
 image = input_image(args)
 (MEM / "tb_lenet_input.hex").write_text("\n".join(
     pack(image[b:b+P] + [0]*(P-len(image[b:b+P])), 8) for b in range(0,len(image),P)) + "\n")
@@ -107,6 +113,10 @@ x,h,w=pool(x,h,w,16)
 x,h,w=(*conv(x,h,w,16,120,5,c3w,c3b),)
 fc1=fc(x,84,f1w,f1b,True)
 logits=fc(fc1,10,f2w,f2b,False)
-(MEM / "tb_lenet_expected_logits.hex").write_text(pack(logits+[0]*(P-len(logits)),32)+"\n")
+logit_rows=[]
+for base in range(0,len(logits),P):
+    row=logits[base:base+P]
+    logit_rows.append(pack(row+[0]*(P-len(row)),32))
+(MEM / "tb_lenet_expected_logits.hex").write_text("\n".join(logit_rows)+"\n")
 (MEM / "tb_lenet_expected_class.txt").write_text(str(max(range(10),key=logits.__getitem__))+"\n")
 print("logits:", " ".join(map(str,logits)))

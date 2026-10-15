@@ -71,6 +71,8 @@ module lenet #(
     localparam int C3_IN_AW=(C3_IN_DEPTH>1)?$clog2(C3_IN_DEPTH):1;
     localparam int C3_GROUP_DEPTH=`CNN_C3_OUT_H*`CNN_C3_OUT_W*((`CNN_C3_OUT_C+P-1)/P);
     localparam int C3_OUT_AW=(C3_GROUP_DEPTH>1)?$clog2(C3_GROUP_DEPTH):1;
+    localparam int FC1_OUT_GROUPS=(`CNN_FC1_OUT+P-1)/P;
+    localparam int FC1_OUT_GAW=(FC1_OUT_GROUPS>1)?$clog2(FC1_OUT_GROUPS):1;
 
     logic signed [P-1:0][DATA_WIDTH-1:0] input_row;
     logic [(P>1?$clog2(P):1)-1:0] input_lane_q;
@@ -140,17 +142,17 @@ module lenet #(
     logic c3_pp_valid,c3_pp_busy;
     logic signed [P-1:0][7:0] c3_pp_q,c3_relu_data;
     logic fc1_start,fc1_busy,fc1_done,fc1_we;
-    logic [2:0] fc1_addr;
+    logic [FC1_OUT_GAW-1:0] fc1_addr;
     logic [P-1:0] fc1_mask;
     logic signed [P-1:0][31:0] fc1_raw;
     logic signed [P-1:0][7:0] fc1_data;
     logic fc2_start,fc2_busy,fc2_done,fc2_we;
-    logic [0:0] fc2_addr;
+    logic [OUT_GROUP_AW-1:0] fc2_addr;
     logic [P-1:0] fc2_mask;
     logic signed [P-1:0][31:0] fc2_raw;
     logic signed [P-1:0][7:0] fc2_data;
-    logic signed [P-1:0][31:0] logits;
-    logic [P-1:0] logits_mask;
+    logic signed [P-1:0][31:0] logits [0:OUT_GROUPS-1];
+    logic [P-1:0] logits_mask [0:OUT_GROUPS-1];
 
     convLayer #(.DATA_WIDTH(DATA_WIDTH),.IN_H(`CNN_IN_H),.IN_W(`CNN_IN_W),.IN_C(`CNN_IN_C),
       .OUT_C(`CNN_C1_OUT_C),.KERNEL(`CNN_C1_KERNEL),.STRIDE(`CNN_C1_STRIDE),
@@ -330,14 +332,21 @@ module lenet #(
     assign fc2_start = (state == S_START_FC2);
 
     always_ff @(posedge clk) begin
-        if (reset) begin logits <= '0; logits_mask <= '0; end
-        else if (fc2_we) begin logits <= fc2_raw; logits_mask <= fc2_mask; end
+        if (reset) begin
+            for (int group=0; group<OUT_GROUPS; group++) begin
+                logits[group] <= '0;
+                logits_mask[group] <= '0;
+            end
+        end else if (fc2_we) begin
+            logits[fc2_addr] <= fc2_raw;
+            logits_mask[fc2_addr] <= fc2_mask;
+        end
     end
 
     assign busy = (state != S_IDLE) && (state != S_DONE);
     assign done = (state == S_DONE);
-    assign out_group_data = logits;
-    assign out_group_mask = logits_mask;
+    assign out_group_data = logits[out_group_addr];
+    assign out_group_mask = logits_mask[out_group_addr];
     assign pred_group_addr = '0;
     assign pred_group_lane = '0;
 endmodule

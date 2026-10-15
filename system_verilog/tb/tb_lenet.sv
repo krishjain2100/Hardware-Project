@@ -1,23 +1,24 @@
 `timescale 1ns/1ps
 `include "lenet_params.svh"
 module tb_lenet;
- localparam int P=16,DW=8,IG=(`CNN_IN_DEPTH+P-1)/P,IAW=(IG>1)?$clog2(IG):1;
+ localparam int P=8,DW=8,IG=(`CNN_IN_DEPTH+P-1)/P,IAW=(IG>1)?$clog2(IG):1;
+ localparam int OG=(`CNN_CLASSES+P-1)/P,OAW=(OG>1)?$clog2(OG):1;
  logic clk=0,reset=1,start=0,in_group_we=0; always #5 clk=~clk;
  logic [IAW-1:0] in_group_addr; logic [P-1:0] in_group_mask;
  logic signed [P-1:0][DW-1:0] in_group_data; logic busy,done;
- logic [0:0] out_group_addr,pred_group_addr;
+ logic [OAW-1:0] out_group_addr,pred_group_addr;
  logic signed [P-1:0][31:0] out_group_data;
  logic [P-1:0] out_group_mask,pred_group_lane;
  logic [P*DW-1:0] image [0:IG-1];
- logic [P*32-1:0] expected [0:0];
+ logic [P*32-1:0] expected [0:OG-1];
  integer errors=0,cycles=0;
  logic [4:0] last_state;
  lenet #(.P(P),
-  .C1_W_FILE("system_verilog/mem/c1_weights_p16.hex"),.C1_B_FILE("system_verilog/mem/c1_bias_p16.hex"),
-  .C2_W_FILE("system_verilog/mem/c2_weights_p16.hex"),.C2_B_FILE("system_verilog/mem/c2_bias_p16.hex"),
-  .C3_W_FILE("system_verilog/mem/c3_weights_p16.hex"),.C3_B_FILE("system_verilog/mem/c3_bias_p16.hex"),
-  .FC1_W_FILE("system_verilog/mem/fc1_weights_p16.hex"),.FC1_B_FILE("system_verilog/mem/fc1_bias_p16.hex"),
-  .FC2_W_FILE("system_verilog/mem/fc2_weights_p16.hex"),.FC2_B_FILE("system_verilog/mem/fc2_bias_p16.hex")) dut(.*);
+  .C1_W_FILE("system_verilog/mem/tb_c1_weights.hex"),.C1_B_FILE("system_verilog/mem/tb_c1_bias.hex"),
+  .C2_W_FILE("system_verilog/mem/tb_c2_weights.hex"),.C2_B_FILE("system_verilog/mem/tb_c2_bias.hex"),
+  .C3_W_FILE("system_verilog/mem/tb_c3_weights.hex"),.C3_B_FILE("system_verilog/mem/tb_c3_bias.hex"),
+  .FC1_W_FILE("system_verilog/mem/tb_fc1_weights.hex"),.FC1_B_FILE("system_verilog/mem/tb_fc1_bias.hex"),
+  .FC2_W_FILE("system_verilog/mem/tb_fc2_weights.hex"),.FC2_B_FILE("system_verilog/mem/tb_fc2_bias.hex")) dut(.*);
  initial begin
   $readmemh("system_verilog/mem/tb_lenet_input.hex",image);
   $readmemh("system_verilog/mem/tb_lenet_expected_logits.hex",expected);
@@ -33,9 +34,13 @@ module tb_lenet;
    end
    if(cycles>3_000_000)$fatal(1,"LeNet timeout state=%0d",dut.state);
   end
-  for(int lane=0;lane<`CNN_CLASSES;lane++)begin
-   if(out_group_data[lane]!==$signed(expected[0][lane*32+:32]))begin
-    $error("logit %0d got %0d expected %0d",lane,$signed(out_group_data[lane]),$signed(expected[0][lane*32+:32]));errors++;
+  for(int group=0;group<OG;group++)begin
+   out_group_addr=group;
+   #1;
+   for(int lane=0;lane<P;lane++)if(group*P+lane<`CNN_CLASSES)begin
+    if(out_group_data[lane]!==$signed(expected[group][lane*32+:32]))begin
+     $error("logit %0d got %0d expected %0d",group*P+lane,$signed(out_group_data[lane]),$signed(expected[group][lane*32+:32]));errors++;
+    end
    end
   end
   if(errors)$fatal(1,"LeNet failed: %0d logit errors",errors);
