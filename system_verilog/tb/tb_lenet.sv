@@ -1,7 +1,9 @@
 `timescale 1ns/1ps
 `include "lenet_params.svh"
-module tb_lenet;
- localparam int P=8,DW=8,IG=(`CNN_IN_DEPTH+P-1)/P,IAW=(IG>1)?$clog2(IG):1;
+module tb_lenet #(
+ parameter int P=16
+);
+ localparam int DW=8,IG=(`CNN_IN_DEPTH+P-1)/P,IAW=(IG>1)?$clog2(IG):1;
  localparam int OG=(`CNN_CLASSES+P-1)/P,OAW=(OG>1)?$clog2(OG):1;
  logic clk=0,reset=1,start=0,in_group_we=0; always #5 clk=~clk;
  logic [IAW-1:0] in_group_addr; logic [P-1:0] in_group_mask;

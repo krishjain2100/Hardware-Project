@@ -5,3 +5,6 @@ MLP_v2/out/
 __pycache__/
 *.vvp
 *.vcd
+*.hex
+*.txt
+system_verilog/mem/*
