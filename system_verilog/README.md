@@ -43,6 +43,57 @@ Current limitations:
 - `cnn.sv`, `tb_cnn.sv`, `make_cnn_mem.py` and `run_cnn.sh` form an older,
   separate demonstration flow.
 
+## File-by-file reference
+
+The files below are the active LeNet path. Unless noted otherwise, interfaces
+use a synchronous `clk`/`reset` and a `start`/`busy`/`done` transaction.
+
+### Parameters and memories
+
+| File | Inputs | Outputs / function |
+|---|---|---|
+| `include/lenet_params.svh` | None | Compile-time dimensions, channel counts, kernel sizes, strides and quantization constants for LeNet. |
+| `rtl/packed_row_ram.sv` | Clock, write enable, row address and one `P`-lane row | Synchronous read/write activation RAM row. |
+| `rtl/packed_row_rom.sv` | Clock and row address | Synchronous read-only `P`-lane weight ROM; contents are loaded from a hex file. |
+| `rtl/bram.sv` | Clock, address, write controls and data | Generic synchronous block-RAM-style primitive used by older examples; it is not required by the current top-level path. |
+
+### Active layer datapath
+
+| File | Inputs | Outputs / function |
+|---|---|---|
+| `rtl/convLayer.sv` | `start`, packed input-row data/address, dimensions and weight/bias file parameters | Produces one `P`-lane group of convolution accumulations per output address, with write-enable, address, lane mask, `busy` and `done`. It owns convolution weight/bias ROM access. |
+| `rtl/convBias.sv` | Convolution results and bias values | Adds the per-output-channel bias; reusable bias stage for convolution datapaths. |
+| `rtl/post_proc.sv` | Signed int32 lane results, valid and scaling parameters | Applies multiplier/shift/rounding and saturates each lane to the activation width. It does not perform ReLU. |
+| `rtl/packedRelu.sv` | One packed signed activation row and lane mask | Combinational elementwise ReLU across `P` lanes, preserving the mask. |
+| `rtl/poolWrapper.sv` | `start`, packed input RAM read data/address and output RAM write interface | Controller for a 2x2 max-pool layer; emits pooled packed rows, addresses, mask, `busy` and `done`. |
+| `rtl/packedMaxPool.sv` | Four packed rows belonging to a 2x2 window | Combinational per-lane maximum; used inside `poolWrapper`. |
+| `rtl/maxPoolElement.sv` | Scalar values for one pooling window | Scalar maximum helper used by legacy/smaller pooling logic. |
+| `rtl/lenet.sv` | Blocked input writes, `start`, grouped output read address | Complete FSM: input RAM, Conv1/Pool1, Conv2/Pool2, Conv3, FC1 and FC2, with ping/pong activation buffers. Returns grouped ten-logit output and `done`. |
+| `rtl/mlp_core.sv` | `P`-lane grouped input, `start`, weight/bias ROM files | One reusable fully-connected layer; emits grouped output rows with `busy`/`done`. |
+
+### Datapath building blocks and compatibility modules
+
+| File | Role |
+|---|---|
+| `rtl/matmul_v2.sv`, `rtl/matmul.sv`, `rtl/matmul_v1.sv` | Matrix-multiply implementations used by MLP experiments and layer internals. `matmul_v2` is the packed/batched implementation. |
+| `rtl/mac_array.sv` | Multiply-accumulate array building block. |
+| `rtl/reluElement.sv` | Scalar ReLU helper; the active LeNet path uses `packedRelu.sv`. |
+| `rtl/mlp_v1.sv`, `rtl/mlp_v2.sv` | Earlier multi-layer MLP experiments; `mlp_core.sv` is the reusable single-layer interface used by LeNet. |
+| `rtl/convBias.sv` | Bias-only helper kept separate so post-processing remains conversion/scaling only. |
+
+### Python, scripts and verification
+
+| File | Purpose |
+|---|---|
+| `python/gen_lenet_golden.py` | Generates deterministic layer weights, packed ROM hex files, a prepared input image and golden final logits; supports `--p` and optional MNIST loading. |
+| `python/gen_conv1_golden.py` | Generates the standalone Conv1 reference vectors. |
+| `python/make_cnn_mem.py` | Legacy CNN memory-file generator. |
+| `tb/tb_lenet.sv` | Authoritative end-to-end testbench; loads generated files and compares every final logit. |
+| `tb/tb_lenet_stages.sv` | Stage-level LeNet/ping-pong diagnostic testbench. |
+| `tb/tb_lenet_conv1.sv` | Conv1-only integration testbench. |
+| `tb/tb_conv_layer.sv`, `tb/tb_poolWrapper.sv`, `tb/tb_mlp.sv`, `tb/tb_matmul.sv`, `tb/tb_packed_activations.sv` | Unit tests for individual layers and datapath helpers. |
+| `run_*.sh` | Convenience compile/run scripts for the corresponding legacy or unit test. |
+
 ## Data layout and memories
 
 Activations use HWC order with channels grouped into `P` lanes:
@@ -203,3 +254,23 @@ Suggested implementation order:
 2. Bank or widen weight ROMs for `K_PAR` reads per cycle.
 3. Add line buffers and a sliding-window generator to `convLayer`.
 4. Select `P` and `K_PAR` per layer using DSP, BRAM and timing results.
+
+### Streaming buffers and pipeline overlap
+
+Replace full-layer ping/pong memory transfers with streaming or tiled buffers:
+
+```text
+producer -> line/tile buffer -> consumer
+```
+
+This allows a layer to begin consuming a tile while the preceding layer is
+still producing the next tile, reducing storage traffic and idle bubbles.
+Double-buffered tiles can preserve safe producer/consumer ownership while
+supporting back-pressure between layers.
+
+Pipeline the MAC, accumulation, post-processing and ReLU stages so that a new
+window or output group is accepted every cycle after pipeline fill. The FSM
+must then track pipeline latency and drain cycles explicitly, and buffer
+capacity must cover the in-flight rows. Streaming buffers and arithmetic
+pipelining should be evaluated together with `P` and `K_PAR` because they
+trade BRAM/DSP usage, routing, latency and clock frequency.
