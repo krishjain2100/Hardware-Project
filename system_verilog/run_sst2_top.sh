@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# run_sst2_top.sh
+# End-to-end simulation runner for sst2_transformer_top.sv and tb_sst2_top.sv
+
+set -e
+cd "$(dirname "$0")"
+
+VOCAB_SIZE=${1:-2048}
+SEQ_LEN=${2:-32}
+D_MODEL=${3:-64}
+NUM_HEADS=${4:-4}
+D_FF=${5:-256}
+P=${6:-16}
+OUTDIR=/tmp/sst2_top
+
+echo "================================================================================"
+echo "==> 1. Generating SST-2 Top Weights, Embeddings & Classifier Biases"
+echo "================================================================================"
+python3 python/gen_sst2_top_weights.py \
+    --vocab-size "$VOCAB_SIZE" \
+    --seq-len "$SEQ_LEN" \
+    --d-model "$D_MODEL" \
+    --num-heads "$NUM_HEADS" \
+    --d-ff "$D_FF" \
+    --p "$P" \
+    --outdir "$OUTDIR"
+
+echo "================================================================================"
+echo "==> 2. Compiling SST-2 Top-Level RTL & Verification Testbench with Icarus Verilog"
+echo "================================================================================"
+iverilog -g2012 -I include -s tb_sst2_top \
+    -Ptb_sst2_top.VOCAB_SIZE="$VOCAB_SIZE" \
+    -Ptb_sst2_top.SEQ_LEN="$SEQ_LEN" \
+    -Ptb_sst2_top.D_MODEL="$D_MODEL" \
+    -Ptb_sst2_top.NUM_HEADS="$NUM_HEADS" \
+    -Ptb_sst2_top.D_FF="$D_FF" \
+    -Ptb_sst2_top.P="$P" \
+    "-Ptb_sst2_top.MEM_DIR=\"$OUTDIR\"" \
+    -o /tmp/tb_sst2_top.vvp \
+    tb/tb_sst2_top.sv \
+    rtl/*.sv
+
+echo "================================================================================"
+echo "==> 3. Running SST-2 Top Simulation"
+echo "================================================================================"
+vvp /tmp/tb_sst2_top.vvp

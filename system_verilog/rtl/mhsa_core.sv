@@ -1,0 +1,327 @@
+// ============================================================================
+// mhsa_core.sv
+//
+// Multi-Head Self-Attention (MHSA) Core for INT8 Transformer Encoder.
+//
+// Complete Datapath:
+//   1. Multi-Head Q, K, V Projections:
+//      Computes Q_h, K_h, V_h for each head h in [0, NUM_HEADS-1].
+//   2. Scaled Dot-Product Attention & Softmax per head:
+//      S_h = (Q_h · K_hᵀ) >> SCALE_SHIFT
+//      A_h = softmax(S_h)
+//   3. Attention-Value Multiplication per head:
+//      O_h = A_h · V_h
+//   4. Concatenation:
+//      O_concat = [O_0, O_1, ..., O_{H-1}] (shape SEQ_LEN × D_MODEL)
+//   5. Output Projection Linear Layer:
+//      Y = O_concat · W_O
+//      Routed through post_proc for INT8 requantization and saturation.
+//
+// Synthesizable, pure SystemVerilog without external IP dependencies.
+// ============================================================================
+`timescale 1ns / 1ps
+
+module mhsa_core #(
+    parameter int SEQ_LEN         = 16,  // Sequence length T
+    parameter int D_MODEL         = 16,  // Embedding hidden dimension
+    parameter int NUM_HEADS       = 2,   // Number of attention heads
+    parameter int D_K             = D_MODEL / NUM_HEADS, // Per-head key/query dim
+    parameter int D_V             = D_MODEL / NUM_HEADS, // Per-head value dim
+    parameter int P               = 16,  // Output channel parallelism (must be power of 2)
+    // Projection & attention scaling parameters
+    parameter logic signed [16:0] PROJ_MULT  = 17'sd1,
+    parameter logic        [5:0]  PROJ_SHIFT = 6'd0,
+    parameter int SCALE_SHIFT     = (D_K >= 64) ? 3 : ((D_K >= 16) ? 2 : 1),
+    // Output projection (W_O) requantization parameters
+    parameter logic signed [16:0] WO_MULT    = 17'sd1,
+    parameter logic        [5:0]  WO_SHIFT   = 6'd0,
+    // Weight files
+    parameter WQ_FILE             = "",
+    parameter WK_FILE             = "",
+    parameter WV_FILE             = "",
+    parameter WO_FILE             = ""
+) (
+    input  logic clk,
+    input  logic reset,
+    input  logic start,
+    input  logic is_last_layer,
+
+    // ── Input: write X (SEQ_LEN × D_MODEL, signed int8) ───────────────────
+    input  logic        x_we,
+    input  logic [15:0] x_waddr,
+    input  logic signed [7:0] x_wdata,
+
+    // ── Output: final projected encoder representation Y (SEQ_LEN × D_MODEL) ──
+    output logic                      out_valid,
+    output logic [15:0]               out_row,
+    output logic [15:0]               out_base_col,
+    output logic [P-1:0]              out_mask,
+    output logic signed [P-1:0][31:0] out_data,
+    output logic signed [P-1:0][7:0]  out_data_q,
+
+    output logic busy,
+    output logic done
+);
+
+// ─── Derived constants ────────────────────────────────────────────────────────
+localparam int LP         = $clog2(P);
+localparam int DM_GROUPS  = (D_MODEL + P - 1) / P;
+localparam int DV_GROUPS  = (D_V + P - 1) / P;
+localparam int SEQ_GROUPS = (SEQ_LEN + P - 1) / P;
+
+localparam int X_DEPTH    = SEQ_LEN * D_MODEL;
+localparam int WO_DEPTH   = DM_GROUPS * D_MODEL;
+localparam int CONCAT_DEPTH = SEQ_LEN * DM_GROUPS;
+localparam int AW         = 16;
+
+// ─── FSM States ───────────────────────────────────────────────────────────────
+typedef enum logic [1:0] {
+    IDLE,
+    ATTN_HEADS,
+    PROJ_WO,
+    FINISH
+} state_t;
+
+state_t state;
+
+// ─── Attention Heads Instantiation ───────────────────────────────────────────
+logic [NUM_HEADS-1:0] head_start;
+logic [NUM_HEADS-1:0] head_out_valid;
+logic [15:0]          head_out_row      [NUM_HEADS-1:0];
+logic [15:0]          head_out_base_col [NUM_HEADS-1:0];
+logic [P-1:0]         head_out_mask     [NUM_HEADS-1:0];
+logic signed [P-1:0][31:0] head_out_data [NUM_HEADS-1:0];
+logic signed [P-1:0][7:0]  head_out_data_q [NUM_HEADS-1:0];
+logic [NUM_HEADS-1:0] head_busy;
+logic [NUM_HEADS-1:0] head_done;
+logic [NUM_HEADS-1:0] head_done_latched;
+
+generate
+    for (genvar h = 0; h < NUM_HEADS; h++) begin : gen_heads
+        attention_core #(
+            .SEQ_LEN(SEQ_LEN),
+            .D_MODEL(D_MODEL),
+            .D_K(D_K),
+            .D_V(D_V),
+            .P(P),
+            .PROJ_MULT(PROJ_MULT),
+            .PROJ_SHIFT(PROJ_SHIFT),
+            .SCALE_SHIFT(SCALE_SHIFT),
+            .ATTN_MULT(17'sd1),
+            .ATTN_SHIFT(6'd7),
+            .WQ_FILE(WQ_FILE),
+            .WK_FILE(WK_FILE),
+            .WV_FILE(WV_FILE)
+        ) u_head (
+            .clk(clk),
+            .reset(reset),
+            .start(head_start[h]),
+            .is_last_layer(is_last_layer),
+            .x_we(x_we && (state == IDLE)),
+            .x_waddr(x_waddr),
+            .x_wdata(x_wdata),
+            .out_valid(head_out_valid[h]),
+            .out_row(head_out_row[h]),
+            .out_base_col(head_out_base_col[h]),
+            .out_mask(head_out_mask[h]),
+            .out_data(head_out_data[h]),
+            .out_data_q(head_out_data_q[h]),
+            .busy(head_busy[h]),
+            .done(head_done[h])
+        );
+    end
+endgenerate
+
+// ─── Concatenation Buffer (stores concatenated heads O_concat) ────────────────
+// Stores SEQ_LEN rows of D_MODEL elements (INT8).
+logic [AW-1:0] concat_raddr;
+logic signed [P-1:0][7:0] concat_rdata;
+logic [15:0] concat_col_idx;
+logic [AW-1:0] mm_wo_a_addr;
+logic [15:0]   mm_wo_a_row;
+
+assign concat_col_idx = mm_wo_a_addr - mm_wo_a_row * D_MODEL;
+assign concat_raddr   = (state == PROJ_WO) ? AW'(mm_wo_a_row * DM_GROUPS + (concat_col_idx >> LP)) : '0;
+
+logic [LP-1:0] concat_lane_r;
+always_ff @(posedge clk) concat_lane_r <= concat_col_idx[LP-1:0];
+
+// Memory write mux for each head
+logic [AW-1:0] concat_waddr;
+logic [P-1:0]  concat_we;
+logic signed [P-1:0][7:0] concat_wdata;
+
+packed_row_ram #(
+    .ELEMENT_WIDTH(8), .P(P), .NUM_ROWS(CONCAT_DEPTH), .ADDR_WIDTH(AW)
+) u_concat_ram (
+    .clk(clk),
+    .we(|concat_we),
+    .row_addr((|concat_we) ? concat_waddr : concat_raddr),
+    .row_in(concat_wdata),
+    .row_out(concat_rdata)
+);
+
+// Collect head outputs into concat RAM
+always_comb begin
+    concat_we    = '0;
+    concat_waddr = AW'(head_out_row[0]);
+    concat_wdata = '0;
+    if (head_out_valid[0]) begin
+        concat_we = '1;
+        for (int h = 0; h < NUM_HEADS; h++) begin
+            for (int l = 0; l < D_V; l++) begin
+                if (h * D_V + l < P) begin
+                    concat_wdata[h * D_V + l] = head_out_data_q[h][l];
+                end
+            end
+        end
+    end
+end
+
+// ─── W_O Output Projection Matrix Multiplication ──────────────────────────────
+logic         wo_start, wo_busy, wo_done;
+logic [AW-1:0] wo_b_addr;
+logic [P-1:0][7:0] wo_rdata;
+logic         wo_c_valid;
+logic [15:0]  wo_c_row, wo_c_base;
+logic [P-1:0] wo_c_mask;
+logic signed [P-1:0][31:0] wo_c_data;
+
+packed_row_rom #(
+    .ELEMENT_WIDTH(8), .ELEMENTS_PER_ROW(P),
+    .NUM_ROWS(WO_DEPTH), .ADDR_WIDTH(AW), .INIT_FILE(WO_FILE)
+) u_wo_rom (
+    .clk(clk),
+    .row_addr(wo_b_addr),
+    .row_data(wo_rdata)
+);
+
+matmul_v2 #(.P(P), .ZERO_SKIP(1'b0), .AW(AW), .BW(AW), .KW(1)) u_matmul_wo (
+    .clk(clk),
+    .reset(reset),
+    .start(wo_start),
+    .m_dim(is_last_layer ? 16'd1 : 16'(SEQ_LEN)),
+    .k_dim(16'(D_MODEL)),
+    .n_dim(16'(D_MODEL)),
+    .a_addr(mm_wo_a_addr),
+    .a_data(concat_rdata[concat_lane_r]),
+    .a_idx('0),
+    .a_row(mm_wo_a_row),
+    .a_nnz('0),
+    .b_base('0),
+    .b_addr(wo_b_addr),
+    .b_data(wo_rdata),
+    .c_group_valid(wo_c_valid),
+    .c_group_row(wo_c_row),
+    .c_group_base_col(wo_c_base),
+    .c_group_mask(wo_c_mask),
+    .c_group_data(wo_c_data),
+    .busy(wo_busy),
+    .done(wo_done)
+);
+
+// ─── post_proc for Output Projection (W_O) ───────────────────────────────────
+logic pp_wo_in_valid;
+logic [AW-1:0] pp_wo_in_base;
+logic [P-1:0] pp_wo_in_mask;
+logic signed [P-1:0][31:0] pp_wo_in_data;
+logic pp_wo_out_valid, pp_wo_busy;
+logic [AW-1:0] pp_wo_out_base;
+logic [P-1:0] pp_wo_out_mask;
+logic signed [P-1:0][31:0] pp_wo_out_raw;
+logic signed [P-1:0][7:0]  pp_wo_out_q;
+
+assign pp_wo_in_valid = wo_c_valid && (state == PROJ_WO);
+assign pp_wo_in_base  = AW'(wo_c_row * DM_GROUPS + (wo_c_base >> LP));
+assign pp_wo_in_mask  = wo_c_mask;
+assign pp_wo_in_data  = wo_c_data;
+
+post_proc #(.P(P), .NW(AW)) u_post_wo (
+    .clk(clk),
+    .reset(reset),
+    .in_group_valid(pp_wo_in_valid),
+    .in_group_base(pp_wo_in_base),
+    .in_group_mask(pp_wo_in_mask),
+    .in_group_data(pp_wo_in_data),
+    .mult(WO_MULT),
+    .shift(WO_SHIFT),
+    .out_group_valid(pp_wo_out_valid),
+    .out_group_base(pp_wo_out_base),
+    .out_group_mask(pp_wo_out_mask),
+    .out_group_raw(pp_wo_out_raw),
+    .out_group_q(pp_wo_out_q),
+    .busy(pp_wo_busy)
+);
+
+// ─── Final Output Wiring ──────────────────────────────────────────────────────
+assign out_valid    = pp_wo_out_valid;
+assign out_row      = (DM_GROUPS > 1) ? 16'(pp_wo_out_base / DM_GROUPS) : pp_wo_out_base;
+assign out_base_col = (DM_GROUPS > 1) ? 16'((pp_wo_out_base % DM_GROUPS) * P) : 16'd0;
+assign out_mask     = pp_wo_out_mask;
+assign out_data     = pp_wo_out_raw;
+assign out_data_q   = pp_wo_out_q;
+assign busy         = (state != IDLE);
+
+// ─── Main Control FSM ─────────────────────────────────────────────────────────
+logic wo_started, wo_finished;
+
+always_ff @(posedge clk) begin
+    if (reset) begin
+        state             <= IDLE;
+        head_start        <= '0;
+        head_done_latched <= '0;
+        wo_start          <= 1'b0;
+        wo_started        <= 1'b0;
+        wo_finished       <= 1'b0;
+        done              <= 1'b0;
+    end else begin
+        head_start <= '0;
+        wo_start   <= 1'b0;
+        done       <= 1'b0;
+
+        case (state)
+            IDLE: if (start) begin
+                state             <= ATTN_HEADS;
+                head_start        <= '1; // Launch all attention heads
+                head_done_latched <= '0;
+                wo_started        <= 1'b0;
+                wo_finished       <= 1'b0;
+            end
+
+            ATTN_HEADS: begin
+                // Track completions of all heads
+                for (int h = 0; h < NUM_HEADS; h++) begin
+                    if (head_done[h]) head_done_latched[h] <= 1'b1;
+                end
+
+                // Transition to output projection when all heads complete
+                if ((&head_done_latched) || (&(head_done_latched | head_done))) begin
+                    state       <= PROJ_WO;
+                    wo_started  <= 1'b0;
+                    wo_finished <= 1'b0;
+                end
+            end
+
+            PROJ_WO: begin
+                // Execute linear output projection Y = O_concat · W_O
+                if (!wo_started) begin
+                    wo_start   <= 1'b1;
+                    wo_started <= 1'b1;
+                end
+                if (wo_done) wo_finished <= 1'b1;
+                if (wo_finished && !pp_wo_busy) begin
+                    state <= FINISH;
+                end
+            end
+
+            FINISH: begin
+                done  <= 1'b1;
+                state <= IDLE;
+            end
+
+            default: state <= IDLE;
+        endcase
+    end
+end
+
+endmodule

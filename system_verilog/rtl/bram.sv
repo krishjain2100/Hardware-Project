@@ -16,6 +16,7 @@ module bram #(
 
     //either use IP --gui on vivado
     initial begin
+        for (int i = 0; i < MEM_DEPTH; i++) memory[i] = '0;
         if (INIT_FILE != "") $readmemh(INIT_FILE, memory);
     end
 

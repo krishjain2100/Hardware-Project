@@ -47,7 +47,7 @@ module post_proc #(
         out_group_mask <= s2_mask;
         for (int lane = 0; lane < P; lane++) begin
             s1_data[lane] <= in_group_data[lane];
-            s2_prod[lane] <= s1_data[lane] * mult;
+            s2_prod[lane] <= $signed(s1_data[lane]) * $signed(mult);
             s2_data[lane] <= s1_data[lane];
             out_group_raw[lane] <= s2_data[lane];
         end
@@ -57,11 +57,11 @@ module post_proc #(
         for (int lane = 0; lane < P; lane++) begin
             logic signed [47:0] rounded;
             logic signed [47:0] scaled;
-            rounded = (shift == 0) ? s2_prod[lane]
-                                   : s2_prod[lane] + (48'sd1 <<< (shift - 1'b1));
+            rounded = (shift == 0) ? $signed(s2_prod[lane])
+                                   : $signed(s2_prod[lane]) + (48'sd1 <<< (shift - 1'b1));
             scaled = (shift == 0) ? rounded : (rounded >>> shift);
-            if (scaled < -128) q_sat[lane] = -8'sd128;
-            else if (scaled > 127) q_sat[lane] = 8'sd127;
+            if ($signed(scaled) < -128) q_sat[lane] = -8'sd128;
+            else if ($signed(scaled) > 127) q_sat[lane] = 8'sd127;
             else q_sat[lane] = scaled[7:0];
         end
     end

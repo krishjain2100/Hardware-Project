@@ -1,4 +1,23 @@
-# SystemVerilog LeNet accelerator
+# SystemVerilog Deep Learning Accelerators
+
+## INT8 SST-2 Sentiment Analysis Transformer
+
+See [`TRANSFORMER_README.md`](TRANSFORMER_README.md) for full architectural specifications, mathematical formulations, `[CLS]` last-layer optimization benchmarks, and RTL datapath details.
+
+`rtl/sst2_transformer_top.sv` implements an end-to-end INT8 Transformer classifier:
+
+```text
+32 Token IDs -> embedding_layer (Token+Pos ROM + LayerNorm) -> BUF_A
+ -> encoder_block (Layer 0, full 32 tokens) -> BUF_B
+ -> encoder_block (Layer 1, [CLS] row 0 optimization: 91.4% cycle reduction) -> BUF_A[0]
+ -> classifier_head (dual INT32 dot products) -> {logit_neg, logit_pos, prediction}
+```
+
+Run the end-to-end simulation with:
+
+```sh
+sh system_verilog/run_sst2_top.sh
+```
 
 ## Audio spectrogram CNN
 

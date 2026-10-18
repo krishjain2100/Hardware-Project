@@ -1,0 +1,586 @@
+// ============================================================================
+// attention_core.sv
+//
+// Scaled Dot-Product Attention Core for INT8 Transformer.
+//
+// Computes the complete attention pipeline:
+//   1. Q = X · W_Q                    (PROJ_Q: int32 projection -> int8)
+//   2. K = X · W_K                    (PROJ_K: int32 projection -> int8)
+//   3. V = X · W_V                    (PROJ_V: int32 projection -> int8)
+//   4. Kᵀ = transpose(K)              (TRANSP_K: row-packed K -> col-packed KT)
+//   5. S = Q · Kᵀ                     (SCORES: raw attention logits)
+//   6. A = softmax(S >> SCALE_SHIFT)  (SOFTMAX: max-sub, exp ROM, division)
+//   7. O = A · V                      (ATTN_V: attention-value multiplication)
+//
+// Outputs the final context vector O = A · V through post_proc.
+// ============================================================================
+`timescale 1ns / 1ps
+
+module attention_core #(
+    parameter int SEQ_LEN         = 16,  // sequence length T
+    parameter int D_MODEL         = 16,  // input embedding dim
+    parameter int D_K             = 16,  // query/key projection dim
+    parameter int D_V             = 16,  // value projection dim
+    parameter int P               = 16,  // parallelism (power of 2)
+    // Requantisation for Q, K, V projections (int32 -> int8)
+    parameter logic signed [16:0] PROJ_MULT  = 17'sd1,
+    parameter logic        [5:0]  PROJ_SHIFT = 6'd0,
+    // Score scaling: shift down by sqrt(D_K) (e.g. sqrt(16)=4 -> shift by 2)
+    parameter int SCALE_SHIFT     = (D_K >= 64) ? 3 : ((D_K >= 16) ? 2 : 1),
+    // Requantisation for context vector O = A · V (scales 1.0=127 back to INT8)
+    parameter logic signed [16:0] ATTN_MULT  = 17'sd1,
+    parameter logic        [5:0]  ATTN_SHIFT = 6'd7,
+    // Weight ROM files
+    parameter WQ_FILE             = "",
+    parameter WK_FILE             = "",
+    parameter WV_FILE             = ""
+) (
+    input  logic clk,
+    input  logic reset,
+    input  logic start,
+    input  logic is_last_layer,
+
+    // ── Input: write X (SEQ_LEN × D_MODEL, int8) before asserting start ──
+    input  logic        x_we,
+    input  logic [15:0] x_waddr,
+    input  logic signed [7:0] x_wdata,
+
+    // ── Output: context matrix O = A · V ─────────────────────────────────
+    output logic                      out_valid,
+    output logic [15:0]               out_row,
+    output logic [15:0]               out_base_col,
+    output logic [P-1:0]              out_mask,
+    output logic signed [P-1:0][31:0] out_data,
+    output logic signed [P-1:0][7:0]  out_data_q,
+
+    output logic busy,
+    output logic done
+);
+
+// ─── Derived constants ────────────────────────────────────────────────────────
+localparam int LP         = $clog2(P);
+localparam int DK_GROUPS  = (D_K + P - 1) / P;
+localparam int DV_GROUPS  = (D_V + P - 1) / P;
+localparam int SEQ_GROUPS = (SEQ_LEN + P - 1) / P;
+
+localparam int X_DEPTH    = SEQ_LEN * D_MODEL;
+localparam int WQ_DEPTH   = DK_GROUPS * D_MODEL;
+localparam int WK_DEPTH   = DK_GROUPS * D_MODEL;
+localparam int WV_DEPTH   = DV_GROUPS * D_MODEL;
+localparam int QK_DEPTH   = SEQ_LEN * DK_GROUPS;
+localparam int KT_DEPTH   = SEQ_GROUPS * D_K;
+localparam int V_DEPTH    = DV_GROUPS * SEQ_LEN;
+localparam int S_DEPTH    = SEQ_LEN * SEQ_GROUPS;
+localparam int A_DEPTH    = SEQ_LEN * SEQ_GROUPS;
+localparam int AW         = 16;
+
+// ─── FSM ──────────────────────────────────────────────────────────────────────
+typedef enum logic [3:0] {
+    IDLE,
+    PROJ_Q,
+    PROJ_K,
+    PROJ_V,
+    TRANSP_K,
+    SCORES,
+    SOFTMAX_STAGE,
+    ATTN_V,
+    FINISH
+} state_t;
+
+state_t state;
+logic mm_started, mm_finished;
+
+// ─── Shared matmul_v2 ─────────────────────────────────────────────────────────
+logic         mm_start, mm_busy, mm_done;
+logic [15:0]  mm_m, mm_k_dim, mm_n;
+logic [AW-1:0] mm_a_addr;
+logic signed [7:0] mm_a_data;
+logic [AW-1:0] mm_b_addr;
+logic [P-1:0][7:0] mm_b_data;
+logic         mm_c_valid;
+logic [15:0]  mm_c_row, mm_c_base;
+logic [P-1:0] mm_c_mask;
+logic signed [P-1:0][31:0] mm_c_data;
+logic [15:0]  mm_a_row;
+
+matmul_v2 #(.P(P), .ZERO_SKIP(1'b0), .AW(AW), .BW(AW), .KW(1)) u_matmul (
+    .clk, .reset, .start(mm_start),
+    .m_dim(mm_m), .k_dim(mm_k_dim), .n_dim(mm_n),
+    .a_addr(mm_a_addr), .a_data(mm_a_data),
+    .a_idx('0), .a_row(mm_a_row), .a_nnz('0),
+    .b_base('0), .b_addr(mm_b_addr), .b_data(mm_b_data),
+    .c_group_valid(mm_c_valid), .c_group_row(mm_c_row),
+    .c_group_base_col(mm_c_base), .c_group_mask(mm_c_mask),
+    .c_group_data(mm_c_data),
+    .busy(mm_busy), .done(mm_done)
+);
+
+// Dimension mux
+always_comb begin
+    case (state)
+        SCORES: begin
+            mm_m     = is_last_layer ? 16'd1 : 16'(SEQ_LEN);
+            mm_k_dim = 16'(D_K);
+            mm_n     = 16'(SEQ_LEN);
+        end
+        ATTN_V: begin
+            mm_m     = is_last_layer ? 16'd1 : 16'(SEQ_LEN);
+            mm_k_dim = 16'(SEQ_LEN);
+            mm_n     = 16'(D_V);
+        end
+        default: begin // PROJ_Q, PROJ_K, PROJ_V
+            mm_m     = (state == PROJ_Q && is_last_layer) ? 16'd1 : 16'(SEQ_LEN);
+            mm_k_dim = 16'(D_MODEL);
+            mm_n     = (state == PROJ_V) ? 16'(D_V) : 16'(D_K);
+        end
+    endcase
+end
+
+// ─── X flat RAM ───────────────────────────────────────────────────────────────
+logic signed [7:0] x_rdata;
+
+bram #(.DATA_WIDTH(8), .MEM_DEPTH(X_DEPTH), .ADDR_WIDTH(AW)) u_x (
+    .clk,
+    .we      (x_we && (state == IDLE)),
+    .addr    ((state == IDLE && x_we) ? x_waddr : mm_a_addr),
+    .data_in (x_wdata),
+    .data_out(x_rdata)
+);
+
+// ─── W_Q / W_K / W_V packed ROMs ─────────────────────────────────────────────
+logic [P-1:0][7:0] wq_rdata, wk_rdata, wv_rdata;
+
+packed_row_rom #(
+    .ELEMENT_WIDTH(8), .ELEMENTS_PER_ROW(P),
+    .NUM_ROWS(WQ_DEPTH), .ADDR_WIDTH(AW), .INIT_FILE(WQ_FILE)
+) u_wq (.clk, .row_addr(mm_b_addr), .row_data(wq_rdata));
+
+packed_row_rom #(
+    .ELEMENT_WIDTH(8), .ELEMENTS_PER_ROW(P),
+    .NUM_ROWS(WK_DEPTH), .ADDR_WIDTH(AW), .INIT_FILE(WK_FILE)
+) u_wk (.clk, .row_addr(mm_b_addr), .row_data(wk_rdata));
+
+packed_row_rom #(
+    .ELEMENT_WIDTH(8), .ELEMENTS_PER_ROW(P),
+    .NUM_ROWS(WV_DEPTH), .ADDR_WIDTH(AW), .INIT_FILE(WV_FILE)
+) u_wv (.clk, .row_addr(mm_b_addr), .row_data(wv_rdata));
+
+// ─── post_proc: projection & context requantization ──────────────────────────
+logic pp_in_valid;
+logic [AW-1:0] pp_in_base;
+logic [P-1:0] pp_in_mask;
+logic signed [P-1:0][31:0] pp_in_data;
+logic pp_out_valid, pp_busy;
+logic [AW-1:0] pp_out_base;
+logic [P-1:0] pp_out_mask;
+logic signed [P-1:0][31:0] pp_out_raw;
+logic signed [P-1:0][7:0]  pp_out_q;
+
+logic signed [16:0] pp_mult;
+logic [5:0]         pp_shift;
+
+assign pp_mult  = (state == ATTN_V) ? ATTN_MULT  : PROJ_MULT;
+assign pp_shift = (state == ATTN_V) ? ATTN_SHIFT : PROJ_SHIFT;
+
+assign pp_in_valid = mm_c_valid && (state == PROJ_Q || state == PROJ_K || state == PROJ_V || state == ATTN_V);
+
+always_comb begin
+    if (state == PROJ_V)
+        // Col-packed write address: g * SEQ_LEN + row
+        pp_in_base = AW'((mm_c_base >> LP) * SEQ_LEN + mm_c_row);
+    else if (state == ATTN_V)
+        pp_in_base = AW'(mm_c_row * DV_GROUPS + (mm_c_base >> LP));
+    else
+        pp_in_base = AW'(mm_c_row * DK_GROUPS + (mm_c_base >> LP));
+end
+
+assign pp_in_mask  = mm_c_mask;
+assign pp_in_data  = mm_c_data;
+
+post_proc #(.P(P), .NW(AW)) u_post (
+    .clk, .reset,
+    .in_group_valid(pp_in_valid), .in_group_base(pp_in_base),
+    .in_group_mask(pp_in_mask),   .in_group_data(pp_in_data),
+    .mult(pp_mult), .shift(pp_shift),
+    .out_group_valid(pp_out_valid), .out_group_base(pp_out_base),
+    .out_group_mask(pp_out_mask),   .out_group_raw(pp_out_raw),
+    .out_group_q(pp_out_q),         .busy(pp_busy)
+);
+
+// ─── Q packed RAM (row-packed int8) ───────────────────────────────────────────
+logic [P-1:0][7:0] q_pack_rdata;
+logic [AW-1:0] q_pack_raddr;
+logic [15:0]   q_col_idx;
+assign q_col_idx    = mm_a_addr - mm_a_row * D_K;
+assign q_pack_raddr = (state == SCORES) ? AW'(mm_a_row * DK_GROUPS + (q_col_idx >> LP)) : '0;
+
+packed_row_ram #(
+    .ELEMENT_WIDTH(8), .P(P), .NUM_ROWS(QK_DEPTH), .ADDR_WIDTH(AW)
+) u_q (
+    .clk,
+    .we      (pp_out_valid && (state == PROJ_Q)),
+    .row_addr(pp_out_valid && (state == PROJ_Q) ? pp_out_base : q_pack_raddr),
+    .row_in  (pp_out_q),
+    .row_out (q_pack_rdata)
+);
+
+logic [LP-1:0] q_lane_r;
+always_ff @(posedge clk) q_lane_r <= q_col_idx[LP-1:0];
+
+// ─── K packed RAM (row-packed int8) ───────────────────────────────────────────
+logic [P-1:0][7:0] k_pack_rdata;
+logic [AW-1:0] k_transp_raddr;
+
+packed_row_ram #(
+    .ELEMENT_WIDTH(8), .P(P), .NUM_ROWS(QK_DEPTH), .ADDR_WIDTH(AW)
+) u_k (
+    .clk,
+    .we      (pp_out_valid && (state == PROJ_K)),
+    .row_addr(pp_out_valid && (state == PROJ_K) ? pp_out_base : k_transp_raddr),
+    .row_in  (pp_out_q),
+    .row_out (k_pack_rdata)
+);
+
+// ─── KT packed RAM (col-packed int8 – Kᵀ format for SCORES B matrix) ──────────
+logic kt_we_comb;
+logic [AW-1:0] kt_waddr_comb;
+logic signed [P-1:0][7:0] kt_wdata_comb;
+logic [P-1:0][7:0] kt_rdata;
+
+packed_row_ram #(
+    .ELEMENT_WIDTH(8), .P(P), .NUM_ROWS(KT_DEPTH), .ADDR_WIDTH(AW)
+) u_kt (
+    .clk,
+    .we      (kt_we_comb),
+    .row_addr(kt_we_comb ? kt_waddr_comb : mm_b_addr),
+    .row_in  (kt_wdata_comb),
+    .row_out (kt_rdata)
+);
+
+// ─── V packed RAM (col-packed int8 – V format for ATTN_V B matrix) ────────────
+logic [P-1:0][7:0] v_pack_rdata;
+
+packed_row_ram #(
+    .ELEMENT_WIDTH(8), .P(P), .NUM_ROWS(V_DEPTH), .ADDR_WIDTH(AW)
+) u_v (
+    .clk,
+    .we      (pp_out_valid && (state == PROJ_V)),
+    .row_addr(pp_out_valid && (state == PROJ_V) ? pp_out_base : mm_b_addr),
+    .row_in  (pp_out_q),
+    .row_out (v_pack_rdata)
+);
+
+// ─── Score RAM (stores raw pre-softmax INT32 scores) ──────────────────────────
+logic [AW-1:0] score_raddr;
+logic signed [P-1:0][31:0] score_rdata;
+logic score_we;
+logic [AW-1:0] score_waddr;
+
+assign score_we    = mm_c_valid && (state == SCORES);
+assign score_waddr = AW'(mm_c_row * SEQ_GROUPS + (mm_c_base >> LP));
+
+packed_row_ram #(
+    .ELEMENT_WIDTH(32), .P(P), .NUM_ROWS(S_DEPTH), .ADDR_WIDTH(AW)
+) u_score_ram (
+    .clk,
+    .we      (score_we),
+    .row_addr(score_we ? score_waddr : score_raddr),
+    .row_in  (mm_c_data),
+    .row_out (score_rdata)
+);
+
+// ─── A packed RAM (stores post-softmax probabilities A for ATTN_V) ────────────
+logic [P-1:0][7:0] a_pack_rdata;
+logic [AW-1:0]     a_pack_raddr;
+logic [15:0]       a_col_idx;
+logic              a_we;
+logic [AW-1:0]     a_waddr;
+logic signed [P-1:0][7:0] a_wdata;
+
+assign a_col_idx    = mm_a_addr - mm_a_row * SEQ_LEN;
+assign a_pack_raddr = (state == ATTN_V) ? AW'(mm_a_row * SEQ_GROUPS + (a_col_idx >> LP)) : '0;
+
+packed_row_ram #(
+    .ELEMENT_WIDTH(8), .P(P), .NUM_ROWS(A_DEPTH), .ADDR_WIDTH(AW)
+) u_a (
+    .clk,
+    .we      (a_we),
+    .row_addr(a_we ? a_waddr : a_pack_raddr),
+    .row_in  (a_wdata),
+    .row_out (a_pack_rdata)
+);
+
+logic [LP-1:0] a_lane_r;
+always_ff @(posedge clk) a_lane_r <= a_col_idx[LP-1:0];
+
+// ─── Softmax Module Integration ───────────────────────────────────────────────
+logic                      sm_start, sm_busy, sm_done, sm_out_valid;
+logic signed [P-1:0][31:0] sm_in_scores;
+logic [P-1:0]              sm_in_mask;
+logic [P-1:0]              sm_out_mask;
+logic signed [P-1:0][7:0]  sm_out_data;
+logic signed [P-1:0][31:0] sm_out_raw;
+
+softmax #(
+    .P(P),
+    .SCORE_WIDTH(32),
+    .EXP_ROM_DEPTH(256),
+    .DIV_SCALE_BITS(15),
+    .MULT(17'sd127),
+    .SHIFT(6'd15)
+) u_softmax (
+    .clk,
+    .reset,
+    .start   (sm_start),
+    .in_data (sm_in_scores),
+    .in_mask (sm_in_mask),
+    .out_valid(sm_out_valid),
+    .out_mask (sm_out_mask),
+    .out_data (sm_out_data),
+    .out_raw  (sm_out_raw),
+    .busy    (sm_busy),
+    .done    (sm_done)
+);
+
+// ─── A / B data muxes ─────────────────────────────────────────────────────────
+always_comb begin
+    case (state)
+        SCORES:  mm_a_data = q_pack_rdata[q_lane_r];
+        ATTN_V:  mm_a_data = a_pack_rdata[a_lane_r];
+        default: mm_a_data = x_rdata;
+    endcase
+
+    case (state)
+        PROJ_Q:  mm_b_data = wq_rdata;
+        PROJ_K:  mm_b_data = wk_rdata;
+        PROJ_V:  mm_b_data = wv_rdata;
+        SCORES:  mm_b_data = kt_rdata;
+        ATTN_V:  mm_b_data = v_pack_rdata;
+        default: mm_b_data = '0;
+    endcase
+end
+
+// ─── TRANSP_K FSM state variables ─────────────────────────────────────────────
+logic [15:0] tk_g, tk_k_cnt, tk_p_cnt;
+logic signed [P-2:0][7:0] tk_gather;
+logic [15:0] tk_k_grp, tk_k_ln;
+assign tk_k_grp = tk_k_cnt >> LP;
+assign tk_k_ln  = tk_k_cnt & 16'(P - 1);
+
+logic [15:0] tk_seq_idx;
+assign tk_seq_idx = tk_g * P + tk_p_cnt;
+assign k_transp_raddr = (tk_seq_idx < SEQ_LEN) ? AW'(tk_seq_idx * DK_GROUPS + tk_k_grp) : '0;
+
+assign kt_we_comb    = (state == TRANSP_K) && (tk_p_cnt == P);
+assign kt_waddr_comb = AW'(tk_g * D_K) + AW'(tk_k_cnt);
+always_comb begin
+    for (int l = 0; l < P-1; l++) kt_wdata_comb[l] = tk_gather[l];
+    kt_wdata_comb[P-1] = (tk_g * P + (P - 1) < SEQ_LEN) ? $signed(k_pack_rdata[tk_k_ln]) : 8'sd0;
+end
+
+// ─── Softmax sequencing registers ─────────────────────────────────────────────
+logic [15:0] sm_row;
+logic [1:0]  sm_substate;
+
+// ─── Output assignment ────────────────────────────────────────────────────────
+// Directly emits the context vector O = A · V
+assign out_valid    = pp_out_valid && (state == ATTN_V);
+assign out_row      = (DV_GROUPS > 1) ? 16'(pp_out_base / DV_GROUPS) : pp_out_base;
+assign out_base_col = (DV_GROUPS > 1) ? 16'((pp_out_base % DV_GROUPS) * P) : 16'd0;
+assign out_mask     = pp_out_mask;
+assign out_data     = pp_out_raw;
+assign out_data_q   = pp_out_q;
+assign busy         = (state != IDLE);
+
+// ─── Main Sequencing FSM ──────────────────────────────────────────────────────
+always_ff @(posedge clk) begin
+    if (reset) begin
+        state          <= IDLE;
+        mm_start       <= 1'b0;
+        mm_started     <= 1'b0;
+        mm_finished    <= 1'b0;
+        done           <= 1'b0;
+        tk_g           <= '0;
+        tk_k_cnt       <= '0;
+        tk_p_cnt       <= '0;
+        tk_gather      <= '0;
+        score_raddr    <= '0;
+        sm_start       <= 1'b0;
+        sm_row         <= '0;
+        sm_substate    <= '0;
+        sm_in_scores   <= '0;
+        sm_in_mask     <= '0;
+        a_we           <= 1'b0;
+        a_waddr        <= '0;
+        a_wdata        <= '0;
+    end else begin
+        mm_start      <= 1'b0;
+        done          <= 1'b0;
+        a_we          <= 1'b0;
+
+        case (state)
+
+            // ── IDLE ──────────────────────────────────────────────────────
+            IDLE: if (start) begin
+                state       <= PROJ_Q;
+                mm_started  <= 1'b0;
+                mm_finished <= 1'b0;
+                tk_g        <= '0;
+                tk_k_cnt    <= '0;
+                tk_p_cnt    <= '0;
+                tk_gather   <= '0;
+            end
+
+            // ── PROJ_Q : Q = X · W_Q ──────────────────────────────────────
+            PROJ_Q: begin
+                if (!mm_started) begin
+                    mm_start   <= 1'b1;
+                    mm_started <= 1'b1;
+                end
+                if (mm_done) mm_finished <= 1'b1;
+                if (mm_finished && !pp_busy) begin
+                    state       <= PROJ_K;
+                    mm_started  <= 1'b0;
+                    mm_finished <= 1'b0;
+                end
+            end
+
+            // ── PROJ_K : K = X · W_K ──────────────────────────────────────
+            PROJ_K: begin
+                if (!mm_started) begin
+                    mm_start   <= 1'b1;
+                    mm_started <= 1'b1;
+                end
+                if (mm_done) mm_finished <= 1'b1;
+                if (mm_finished && !pp_busy) begin
+                    state       <= PROJ_V;
+                    mm_started  <= 1'b0;
+                    mm_finished <= 1'b0;
+                end
+            end
+
+            // ── PROJ_V : V = X · W_V ──────────────────────────────────────
+            PROJ_V: begin
+                if (!mm_started) begin
+                    mm_start   <= 1'b1;
+                    mm_started <= 1'b1;
+                end
+                if (mm_done) mm_finished <= 1'b1;
+                if (mm_finished && !pp_busy) begin
+                    state       <= TRANSP_K;
+                    mm_started  <= 1'b0;
+                    mm_finished <= 1'b0;
+                    tk_g        <= '0;
+                    tk_k_cnt    <= '0;
+                    tk_p_cnt    <= '0;
+                    tk_gather   <= '0;
+                end
+            end
+
+            // ── TRANSP_K : K (row-packed) → KT (col-packed) ───────────────
+            TRANSP_K: begin
+                if (tk_p_cnt < P) begin
+                    if (tk_p_cnt > 0) begin
+                        if (tk_g * P + (tk_p_cnt - 1) < SEQ_LEN)
+                            tk_gather[tk_p_cnt - 1] <= $signed(k_pack_rdata[tk_k_ln]);
+                        else
+                            tk_gather[tk_p_cnt - 1] <= 8'sd0;
+                    end
+                    tk_p_cnt <= tk_p_cnt + 1'b1;
+                end else begin
+                    tk_p_cnt <= '0;
+                    if (tk_k_cnt == 16'(D_K - 1)) begin
+                        tk_k_cnt <= '0;
+                        if (tk_g == 16'(SEQ_GROUPS - 1))
+                            state <= SCORES;
+                        else
+                            tk_g <= tk_g + 1'b1;
+                    end else begin
+                        tk_k_cnt <= tk_k_cnt + 1'b1;
+                    end
+                end
+            end
+
+            // ── SCORES : S = Q · Kᵀ ───────────────────────────────────────
+            SCORES: begin
+                if (!mm_started) begin
+                    mm_start   <= 1'b1;
+                    mm_started <= 1'b1;
+                end
+                if (mm_done) begin
+                    mm_started  <= 1'b0;
+                    state       <= SOFTMAX_STAGE;
+                    sm_row      <= '0;
+                    sm_substate <= 2'd0;
+                end
+            end
+
+            // ── SOFTMAX_STAGE : A = softmax(S >> SCALE_SHIFT) ─────────────
+            SOFTMAX_STAGE: begin
+                case (sm_substate)
+                    2'd0: begin
+                        // Request row from score RAM
+                        score_raddr <= AW'(sm_row * SEQ_GROUPS);
+                        sm_substate <= 2'd1;
+                    end
+                    2'd1: begin
+                        // 1-cycle wait for synchronous BRAM read latency
+                        sm_substate <= 2'd2;
+                    end
+                    2'd2: begin
+                        // score_rdata is now valid: latch row and apply sqrt(d_k) shift
+                        for (int lane = 0; lane < P; lane++) begin
+                            sm_in_scores[lane] <= $signed(score_rdata[lane]) >>> SCALE_SHIFT;
+                        end
+                        sm_in_mask  <= (SEQ_LEN < P) ? (P'((1 << SEQ_LEN) - 1)) : '1;
+                        sm_start    <= 1'b1;
+                        sm_substate <= 2'd3;
+                    end
+                    2'd3: begin
+                        sm_start <= 1'b0;
+                        if (sm_done) begin
+                            // Store normalized probabilities into A RAM
+                            a_we    <= 1'b1;
+                            a_waddr <= AW'(sm_row * SEQ_GROUPS);
+                            a_wdata <= sm_out_data;
+
+                            if (sm_row == (is_last_layer ? 16'd0 : 16'(SEQ_LEN - 1))) begin
+                                state       <= ATTN_V;
+                                mm_started  <= 1'b0;
+                                mm_finished <= 1'b0;
+                            end else begin
+                                sm_row      <= sm_row + 1'b1;
+                                sm_substate <= 2'd0;
+                            end
+                        end
+                    end
+                    default: sm_substate <= 2'd0;
+                endcase
+            end
+
+            // ── ATTN_V : O = A · V ────────────────────────────────────────
+            ATTN_V: begin
+                if (!mm_started) begin
+                    mm_start   <= 1'b1;
+                    mm_started <= 1'b1;
+                end
+                if (mm_done) mm_finished <= 1'b1;
+                if (mm_finished && !pp_busy) begin
+                    state       <= FINISH;
+                    mm_started  <= 1'b0;
+                    mm_finished <= 1'b0;
+                end
+            end
+
+            // ── FINISH ────────────────────────────────────────────────────
+            FINISH: begin
+                done  <= 1'b1;
+                state <= IDLE;
+            end
+
+            default: state <= IDLE;
+        endcase
+    end
+end
+
+endmodule
