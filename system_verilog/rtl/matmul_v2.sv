@@ -76,15 +76,13 @@ module matmul_v2 #(
 
     if (ZERO_SKIP) begin : g_sparse_addr
         assign b_addr = s0_gbase + (s0_zero ? '0 : a_idx);
-        mac_array #(.P(P), .WIDTH_IN(8), .WIDTH_ACC(32)) u_mac (
-            .clk, .en(s1_v), .first(s1_first), .x(s1_x), .w(b_data), .acc_flat
-        );
     end else begin : g_dense_addr
-        assign b_addr = gbase + j;
-        mac_array #(.P(P), .WIDTH_IN(8), .WIDTH_ACC(32)) u_mac (
-            .clk, .en(s1_v), .first(s1_first), .x(a_data), .w(b_data), .acc_flat
-        );
+        assign b_addr = s0_gbase + s0_k;
     end
+
+    mac_array #(.P(P), .WIDTH_IN(8), .WIDTH_ACC(32)) u_mac (
+        .clk, .en(s1_v), .first(s1_first), .x(s1_x), .w(b_data), .acc_flat
+    );
 
     always_ff @(posedge clk) begin
         if (reset) begin

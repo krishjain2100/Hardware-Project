@@ -81,8 +81,10 @@ module classifier_head #(
     always_ff @(posedge clk) begin
         if (x_we && (x_waddr < D_MODEL)) begin
             x_cls_reg[x_waddr] <= x_wdata;
-        end else if (in_valid || start) begin
-            x_cls_reg <= in_valid ? in_data : cls_vec;
+        end else if (in_valid) begin
+            x_cls_reg <= in_data;
+        end else if (start && (^cls_vec !== 1'bx)) begin
+            x_cls_reg <= cls_vec;
         end
     end
 

@@ -44,7 +44,7 @@ module mhsa_core #(
     input  logic clk,
     input  logic reset,
     input  logic start,
-    input  logic is_last_layer,
+    input  logic is_last_layer = 1'b0,
 
     // ── Input: write X (SEQ_LEN × D_MODEL, signed int8) ───────────────────
     input  logic        x_we,
@@ -161,19 +161,70 @@ packed_row_ram #(
     .row_out(concat_rdata)
 );
 
-// Collect head outputs into concat RAM
+// Collect head outputs into concat RAM across all DM_GROUPS
+logic signed [D_MODEL-1:0][7:0] full_concat_comb;
+logic signed [D_MODEL-1:0][7:0] full_concat_reg;
+logic [15:0]                    concat_row_reg;
+logic [15:0]                    concat_grp_cnt;
+logic                           concat_draining;
+logic                           head0_valid;
+logic [15:0]                    head0_row;
+
+assign head0_valid = head_out_valid[0];
+assign head0_row   = head_out_row[0];
+
+always_comb begin
+    full_concat_comb = '0;
+    for (int h = 0; h < NUM_HEADS; h++) begin
+        for (int l = 0; l < D_V; l++) begin
+            if (h * D_V + l < D_MODEL) begin
+                full_concat_comb[h * D_V + l] = head_out_data_q[h][l];
+            end
+        end
+    end
+end
+
 always_comb begin
     concat_we    = '0;
-    concat_waddr = AW'(head_out_row[0]);
+    concat_waddr = '0;
     concat_wdata = '0;
-    if (head_out_valid[0]) begin
-        concat_we = '1;
-        for (int h = 0; h < NUM_HEADS; h++) begin
-            for (int l = 0; l < D_V; l++) begin
-                if (h * D_V + l < P) begin
-                    concat_wdata[h * D_V + l] = head_out_data_q[h][l];
-                end
-            end
+    if (head0_valid) begin
+        concat_we    = '1;
+        concat_waddr = AW'(head0_row * DM_GROUPS);
+        for (int l = 0; l < P; l++) begin
+            if (l < D_MODEL) concat_wdata[l] = full_concat_comb[l];
+        end
+    end else if (concat_draining) begin
+        concat_we    = '1;
+        concat_waddr = AW'(concat_row_reg * DM_GROUPS + concat_grp_cnt);
+        for (int l = 0; l < P; l++) begin
+            if (concat_grp_cnt * P + l < D_MODEL)
+                concat_wdata[l] = full_concat_reg[concat_grp_cnt * P + l];
+        end
+    end
+end
+
+always_ff @(posedge clk) begin
+    if (reset) begin
+        full_concat_reg <= '0;
+        concat_row_reg  <= '0;
+        concat_grp_cnt  <= '0;
+        concat_draining <= 1'b0;
+    end else if (head0_valid) begin
+        if (DM_GROUPS > 1) begin
+            full_concat_reg <= full_concat_comb;
+            concat_row_reg  <= head0_row;
+            concat_grp_cnt  <= 16'd1;
+            concat_draining <= 1'b1;
+        end else begin
+            concat_draining <= 1'b0;
+        end
+    end else if (concat_draining) begin
+        if (concat_grp_cnt + 1 < DM_GROUPS) begin
+            concat_grp_cnt <= concat_grp_cnt + 1'b1;
+        end else begin
+            concat_grp_cnt  <= '0;
+            concat_draining <= 1'b0;
         end
     end
 end
@@ -294,8 +345,8 @@ always_ff @(posedge clk) begin
                     if (head_done[h]) head_done_latched[h] <= 1'b1;
                 end
 
-                // Transition to output projection when all heads complete
-                if ((&head_done_latched) || (&(head_done_latched | head_done))) begin
+                // Transition to output projection when all heads complete and concat buffer drains
+                if ((&head_done_latched) && !concat_draining && !head0_valid) begin
                     state       <= PROJ_WO;
                     wo_started  <= 1'b0;
                     wo_finished <= 1'b0;

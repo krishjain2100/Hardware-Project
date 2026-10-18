@@ -4,29 +4,23 @@ gen_mhsa_weights.py
 
 Generates weights, input activations, and bit-exact golden reference outputs
 for Multi-Head Self-Attention (mhsa_core.sv).
-
-Datapath:
-  1. Q_h = clamp8(X · WQ_h)
-  2. K_h = clamp8(X · WK_h)
-  3. V_h = clamp8(X · WV_h)
-  4. S_h = (Q_h · K_hᵀ) >> SCALE_SHIFT
-  5. A_h = softmax(S_h)
-  6. O_h = clamp8((A_h · V_h + 64) >> 7)
-  7. O_concat = [O_0, O_1, ..., O_{H-1}]
-  8. Y = clamp8(O_concat · W_O)
 """
 
 import os
 import math
+import random
 import argparse
-import numpy as np
+
+
+def clamp8(val):
+    return max(-128, min(127, int(val)))
 
 
 def post_proc(val, mult=1, shift=0):
-    prod = val * mult
+    prod = int(val) * mult
     round_offset = 0 if shift == 0 else (1 << (shift - 1))
     shifted = (prod + round_offset) >> shift
-    return int(np.clip(shifted, -128, 127))
+    return clamp8(shifted)
 
 
 def exp_lut(diff_mag, scale=127.0):
@@ -42,55 +36,62 @@ def softmax_row(s_row):
     for e in exp_vals:
         if exp_sum > 0:
             quot = (e << 15) // exp_sum
-            q = post_proc(quot, mult=127, shift=15)
-            out.append(q)
+            out.append(post_proc(quot, mult=127, shift=15))
         else:
             out.append(0)
-    return np.array(out, dtype=np.int8)
+    return out
+
+
+def matmul_int32(A, B):
+    M, K, N = len(A), len(A[0]), len(B[0])
+    return [[sum(A[m][k] * B[k][n] for k in range(K)) for n in range(N)] for m in range(M)]
+
+
+def transpose_2d(M):
+    return [list(col) for col in zip(*M)]
 
 
 def write_packed_hex(path, matrix, P):
     """Writes (K, N) matrix packed along N dimension in rows of P elements."""
-    K, N = matrix.shape
+    K = len(matrix)
+    N = len(matrix[0])
     cols_padded = ((N + P - 1) // P) * P
-    padded = np.zeros((K, cols_padded), dtype=matrix.dtype)
-    padded[:, :N] = matrix
 
     with open(path, "w") as f:
         for g in range(cols_padded // P):
             for k in range(K):
-                chunk = padded[k, g * P : (g + 1) * P]
+                chunk = [matrix[k][g * P + l] if (g * P + l) < N else 0 for l in range(P)]
                 hex_str = "".join(f"{int(val) & 0xFF:02x}" for val in reversed(chunk))
                 f.write(hex_str + "\n")
 
 
 def compute_mhsa_golden(X, Wq, Wk, Wv, Wo, proj_mult=1, proj_shift=1, scale_shift=7, wo_mult=1, wo_shift=3):
-    T, DM = X.shape
-    _, DK = Wq.shape
-    _, DV = Wv.shape
+    T = len(X)
+    DM = len(X[0])
+    DV = len(Wv[0])
     H = DM // DV
 
-    # Q, K, V projections with PROJ_MULT and PROJ_SHIFT
-    Q0 = np.array([[post_proc(int(v), proj_mult, proj_shift) for v in row] for row in (X.astype(np.int32) @ Wq.astype(np.int32))], dtype=np.int8)
-    K0 = np.array([[post_proc(int(v), proj_mult, proj_shift) for v in row] for row in (X.astype(np.int32) @ Wk.astype(np.int32))], dtype=np.int8)
-    V0 = np.array([[post_proc(int(v), proj_mult, proj_shift) for v in row] for row in (X.astype(np.int32) @ Wv.astype(np.int32))], dtype=np.int8)
+    Q0 = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wq)]
+    K0 = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wk)]
+    V0 = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wv)]
 
-    # Scores S = (Q · K^T) >> scale_shift
-    S0 = (Q0.astype(np.int32) @ K0.astype(np.int32).T) >> scale_shift
+    S0 = [[v >> scale_shift for v in row] for row in matmul_int32(Q0, transpose_2d(K0))]
+    A0 = [softmax_row(row) for row in S0]
+    O0 = [[post_proc(v, 1, 7) for v in row] for row in matmul_int32(A0, V0)]
 
-    # Softmax probabilities A (scale 1.0 = 127)
-    A0 = np.array([softmax_row(row) for row in S0], dtype=np.int8)
+    O_concat = []
+    for r in range(T):
+        row_concat = []
+        for _ in range(H):
+            row_concat.extend(O0[r])
+        O_concat.append(row_concat)
 
-    # Context vector O = A · V (ATTN_MULT=1, ATTN_SHIFT=7)
-    O0 = np.array([[post_proc(int(v), 1, 7) for v in row] for row in (A0.astype(np.int32) @ V0.astype(np.int32))], dtype=np.int8)
-
-    # Concatenate across H identical heads
-    heads_O = [O0 for _ in range(H)]
-    O_concat = np.hstack(heads_O)
-
-    # Output projection Y = O_concat · W_O with WO_MULT and WO_SHIFT
-    Y = np.array([[post_proc(int(v), wo_mult, wo_shift) for v in row] for row in (O_concat.astype(np.int32) @ Wo.astype(np.int32))], dtype=np.int8)
+    Y = [[post_proc(v, wo_mult, wo_shift) for v in row] for row in matmul_int32(O_concat, Wo)]
     return Y, O_concat, A0
+
+
+def rand_mat(rng, rows, cols, low, high):
+    return [[rng.randint(low, high) for _ in range(cols)] for _ in range(rows)]
 
 
 def main():
@@ -115,14 +116,14 @@ def main():
     D_V = DM // H
     P = args.p
 
-    rng = np.random.default_rng(args.seed)
+    rng = random.Random(args.seed)
     scale = max(1, int(math.sqrt(DM)))
 
-    X = rng.integers(-scale, scale + 1, size=(T, DM), dtype=np.int8)
-    Wq = rng.integers(-scale, scale + 1, size=(DM, D_K), dtype=np.int8)
-    Wk = rng.integers(-scale, scale + 1, size=(DM, D_K), dtype=np.int8)
-    Wv = rng.integers(-scale, scale + 1, size=(DM, D_V), dtype=np.int8)
-    Wo = rng.integers(-scale, scale + 1, size=(DM, DM), dtype=np.int8)
+    X  = rand_mat(rng, T, DM, -scale, scale)
+    Wq = rand_mat(rng, DM, D_K, -scale, scale)
+    Wk = rand_mat(rng, DM, D_K, -scale, scale)
+    Wv = rand_mat(rng, DM, D_V, -scale, scale)
+    Wo = rand_mat(rng, DM, DM, -scale, scale)
 
     os.makedirs(args.outdir, exist_ok=True)
 
@@ -140,8 +141,9 @@ def main():
     write_packed_hex(wo_path, Wo, P)
 
     with open(x_path, "w") as f:
-        for val in X.flatten():
-            f.write(f"{int(val) & 0xFF:02x}\n")
+        for row in X:
+            for val in row:
+                f.write(f"{int(val) & 0xFF:02x}\n")
 
     Y, O_concat, A0 = compute_mhsa_golden(
         X, Wq, Wk, Wv, Wo,
@@ -153,8 +155,9 @@ def main():
     )
 
     with open(y_hex_path, "w") as f:
-        for val in Y.flatten():
-            f.write(f"{int(val) & 0xFF:02x}\n")
+        for row in Y:
+            for val in row:
+                f.write(f"{int(val) & 0xFF:02x}\n")
 
     with open(y_txt_path, "w") as f:
         f.write(f"// Golden MHSA Output Y shape ({T}, {DM})\n")
@@ -162,9 +165,10 @@ def main():
             row_str = " ".join(f"{int(v):5d}" for v in Y[i])
             f.write(f"// row {i:2d}: {row_str}\n")
 
+    flat_y = [v for row in Y for v in row]
     print(f"Generated MHSA hex and golden reference files in {args.outdir}")
-    print(f"Golden Y[0]: {Y[0].tolist()}")
-    print(f"Golden Y min/max: {Y.min()} to {Y.max()}")
+    print(f"Golden Y[0]: {Y[0]}")
+    print(f"Golden Y min/max: {min(flat_y)} to {max(flat_y)}")
 
 
 if __name__ == "__main__":

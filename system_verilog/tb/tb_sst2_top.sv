@@ -242,6 +242,48 @@ module tb_sst2_top #(
         $display("  Logit Pos (Class 1): %0d", logit_pos);
         $display("  Predicted Class:     %0d -> %s",
                  prediction, (prediction ? "POSITIVE SENTIMENT (1)" : "NEGATIVE SENTIMENT (0)"));
+        $display("--------------------------------------------------------------------------------");
+
+        // Bit-Exact Golden Reference Verification
+        begin
+            logic signed [7:0]  expected_cls_vec [0:D_MODEL-1];
+            logic signed [31:0] expected_logits  [0:1];
+            logic               expected_pred;
+            int                 cls_errors;
+
+            cls_errors = 0;
+            $readmemh({MEM_DIR, "/expected_cls_vec.mem"}, expected_cls_vec);
+            $readmemh({MEM_DIR, "/expected_logits.mem"},  expected_logits);
+            expected_pred = (expected_logits[1] > expected_logits[0]) ? 1'b1 : 1'b0;
+
+            for (int i = 0; i < D_MODEL; i++) begin
+                if ($signed(dut.cls_vec[i]) !== expected_cls_vec[i]) begin
+                    $display("[MISMATCH] cls_vec[%0d]: got %0d, expected %0d",
+                             i, $signed(dut.cls_vec[i]), expected_cls_vec[i]);
+                    cls_errors++;
+                end
+            end
+
+            if (logit_neg !== expected_logits[0]) begin
+                $display("[MISMATCH] logit_neg: got %0d, expected %0d", logit_neg, expected_logits[0]);
+                cls_errors++;
+            end
+            if (logit_pos !== expected_logits[1]) begin
+                $display("[MISMATCH] logit_pos: got %0d, expected %0d", logit_pos, expected_logits[1]);
+                cls_errors++;
+            end
+            if (prediction !== expected_pred) begin
+                $display("[MISMATCH] prediction: got %0d, expected %0d", prediction, expected_pred);
+                cls_errors++;
+            end
+
+            if (cls_errors != 0) begin
+                $fatal(1, "[FAIL] %0d bit-exact golden verification mismatches in sst2_transformer_top!", cls_errors);
+            end else begin
+                $display("  [VERIFIED] All %0d [CLS] features and both final logits bit-exact with Python golden model!", D_MODEL);
+            end
+        end
+
         $display("================================================================================");
         $display(">>> PASS: FULL SST-2 TRANSFORMER TOP SIMULATION SUCCESSFUL! <<<");
         $display("================================================================================");

@@ -115,37 +115,8 @@ module sst2_transformer_top #(
     assign ap_ready = (state == S_DONE);
     assign ap_done  = (state == S_DONE);
 
-    // ─── Ping-Pong Buffers (BUF_A & BUF_B) ──────────────────────────────────
-    // Each buffer stores SEQ_LEN rows of D_MODEL elements (INT8)
-    logic [AW-1:0]     buf_a_raddr, buf_a_waddr;
-    logic              buf_a_we;
-    logic [P-1:0][7:0] buf_a_wdata, buf_a_rdata;
-
-    packed_row_ram #(
-        .ELEMENT_WIDTH(8), .P(P), .NUM_ROWS(BUF_DEPTH), .ADDR_WIDTH(AW)
-    ) u_buf_a (
-        .clk,
-        .we      (buf_a_we),
-        .row_addr(buf_a_we ? buf_a_waddr : buf_a_raddr),
-        .row_in  (buf_a_wdata),
-        .row_out (buf_a_rdata)
-    );
-
-    logic [AW-1:0]     buf_b_raddr, buf_b_waddr;
-    logic              buf_b_we;
-    logic [P-1:0][7:0] buf_b_wdata, buf_b_rdata;
-
-    packed_row_ram #(
-        .ELEMENT_WIDTH(8), .P(P), .NUM_ROWS(BUF_DEPTH), .ADDR_WIDTH(AW)
-    ) u_buf_b (
-        .clk,
-        .we      (buf_b_we),
-        .row_addr(buf_b_we ? buf_b_waddr : buf_b_raddr),
-        .row_in  (buf_b_wdata),
-        .row_out (buf_b_rdata)
-    );
-
-    // Flat byte memories for single-cycle flat loading into encoder_block
+    // ─── Ping-Pong Activation Buffers (BUF_A & BUF_B) ───────────────────────
+    // Each buffer stores SEQ_LEN rows of D_MODEL elements (signed INT8)
     logic signed [7:0] buf_a_flat_mem [0:TOTAL_ELEMENTS-1];
     logic signed [7:0] buf_b_flat_mem [0:TOTAL_ELEMENTS-1];
 

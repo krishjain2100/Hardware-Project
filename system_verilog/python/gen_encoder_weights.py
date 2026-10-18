@@ -2,28 +2,24 @@
 """
 gen_encoder_weights.py
 
-Bit-exact golden model and vector generator for the complete Transformer Encoder Block:
-  1. Multi-Head Self-Attention: Att(X) = MHSA(X)
-  2. First Residual Addition: Res1 = clip(X + Att(X), -128, 127)
-  3. First LayerNorm: X_mid = LayerNorm(Res1, gamma1, beta1)
-  4. Feed-Forward Network:
-       H = ReLU(post_proc(X_mid · W1 + b1))
-       FFN(X_mid) = post_proc(H · W2 + b2)
-  5. Second Residual Addition: Res2 = clip(X_mid + FFN(X_mid), -128, 127)
-  6. Second LayerNorm: Y = LayerNorm(Res2, gamma2, beta2)
+Bit-exact golden model and vector generator for the complete Transformer Encoder Block.
 """
 
 import os
 import math
+import random
 import argparse
-import numpy as np
+
+
+def clamp8(val):
+    return max(-128, min(127, int(val)))
 
 
 def post_proc(val_int32, mult=1, shift=0):
     prod = int(val_int32) * mult
     round_offset = 0 if shift == 0 else (1 << (shift - 1))
     shifted = (prod + round_offset) >> shift
-    return int(np.clip(shifted, -128, 127))
+    return clamp8(shifted)
 
 
 def exp_lut(diff_mag, scale=127.0):
@@ -31,19 +27,17 @@ def exp_lut(diff_mag, scale=127.0):
 
 
 def softmax_row(scores, div_scale_bits=15):
-    scores = np.array(scores, dtype=np.int32)
     s_max = max(scores)
-    exp_vals = [exp_lut(s_max - s) for s in scores]
+    exp_vals = [exp_lut(min(int(s_max - s), 255)) for s in scores]
     exp_sum = sum(exp_vals)
     out = []
     for e in exp_vals:
         if exp_sum > 0:
             quot = (e << div_scale_bits) // exp_sum
-            q = post_proc(quot, mult=127, shift=div_scale_bits)
-            out.append(q)
+            out.append(post_proc(quot, mult=127, shift=div_scale_bits))
         else:
             out.append(0)
-    return np.array(out, dtype=np.int8)
+    return out
 
 
 def rsqrt_q88(variance, epsilon=1):
@@ -51,44 +45,53 @@ def rsqrt_q88(variance, epsilon=1):
     return int(round(val))
 
 
+def c_div(num, den):
+    return int(float(num) / float(den))
+
+
 def layernorm_row(row, gamma, beta, epsilon=1, mult=1, shift=8):
-    row = np.array(row, dtype=np.int32)
     d = len(row)
-    mean = int(np.sum(row) / d)
-    diff = row - mean
-    var_val = int(np.sum(diff * diff) / d)
-    rsqrt = rsqrt_q88(var_val, epsilon=epsilon)
-    norm = diff * rsqrt
-    scaled = (norm * gamma) + beta
-    out = [post_proc(int(s), mult=mult, shift=shift) for s in scaled]
-    return np.array(out, dtype=np.int8)
+    mean = c_div(sum(row), d)
+    diff = [x - mean for x in row]
+    var_val = c_div(sum(df * df for df in diff), d)
+    rsqrt = rsqrt_q88(min(var_val, 1023), epsilon=epsilon)
+    out = []
+    for i in range(d):
+        norm = diff[i] * rsqrt
+        scaled = (norm * gamma[i]) + beta[i]
+        out.append(post_proc(scaled, mult=mult, shift=shift))
+    return out
+
+
+def matmul_int32(A, B):
+    M, K, N = len(A), len(A[0]), len(B[0])
+    return [[sum(A[m][k] * B[k][n] for k in range(K)) for n in range(N)] for m in range(M)]
+
+
+def transpose_2d(M):
+    return [list(col) for col in zip(*M)]
 
 
 def write_packed_hex(path, matrix, P):
-    """Writes (K, N) matrix packed along N dimension in rows of P elements."""
-    K, N = matrix.shape
+    K = len(matrix)
+    N = len(matrix[0])
     cols_padded = ((N + P - 1) // P) * P
-    padded = np.zeros((K, cols_padded), dtype=matrix.dtype)
-    padded[:, :N] = matrix
 
     with open(path, "w") as f:
         for g in range(cols_padded // P):
             for k in range(K):
-                chunk = padded[k, g * P : (g + 1) * P]
+                chunk = [matrix[k][g * P + l] if (g * P + l) < N else 0 for l in range(P)]
                 hex_str = "".join(f"{int(val) & 0xFF:02x}" for val in reversed(chunk))
                 f.write(hex_str + "\n")
 
 
 def write_packed_bias(path, bias_vec, P):
-    """Writes 1D bias vector (length N) packed in rows of P 32-bit words."""
     N = len(bias_vec)
     padded_len = ((N + P - 1) // P) * P
-    padded = np.zeros(padded_len, dtype=np.int32)
-    padded[:N] = bias_vec
 
     with open(path, "w") as f:
         for g in range(padded_len // P):
-            chunk = padded[g * P : (g + 1) * P]
+            chunk = [bias_vec[g * P + l] if (g * P + l) < N else 0 for l in range(P)]
             hex_str = "".join(f"{int(val) & 0xFFFFFFFF:08x}" for val in reversed(chunk))
             f.write(hex_str + "\n")
 
@@ -103,46 +106,49 @@ def compute_encoder_golden(
     fc1_mult=1, fc1_shift=3, fc2_mult=1, fc2_shift=3,
     ln2_mult=1, ln2_shift=8
 ):
-    T, DM = X.shape
-    _, DK = Wq.shape
-    _, DV = Wv.shape
+    T = len(X)
+    DM = len(X[0])
+    DV = len(Wv[0])
     H = DM // DV
 
-    # 1. MHSA
-    Q0 = np.array([[post_proc(int(v), proj_mult, proj_shift) for v in row] for row in (X.astype(np.int32) @ Wq.astype(np.int32))], dtype=np.int8)
-    K0 = np.array([[post_proc(int(v), proj_mult, proj_shift) for v in row] for row in (X.astype(np.int32) @ Wk.astype(np.int32))], dtype=np.int8)
-    V0 = np.array([[post_proc(int(v), proj_mult, proj_shift) for v in row] for row in (X.astype(np.int32) @ Wv.astype(np.int32))], dtype=np.int8)
+    Q0 = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wq)]
+    K0 = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wk)]
+    V0 = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wv)]
 
-    S0 = (Q0.astype(np.int32) @ K0.astype(np.int32).T) >> scale_shift
-    A0 = np.array([softmax_row(row) for row in S0], dtype=np.int8)
-    O0 = np.array([[post_proc(int(v), 1, 7) for v in row] for row in (A0.astype(np.int32) @ V0.astype(np.int32))], dtype=np.int8)
+    S0 = [[v >> scale_shift for v in row] for row in matmul_int32(Q0, transpose_2d(K0))]
+    A0 = [softmax_row(row) for row in S0]
+    O0 = [[post_proc(v, 1, 7) for v in row] for row in matmul_int32(A0, V0)]
 
-    O_concat = np.hstack([O0 for _ in range(H)])
-    Att_X = np.array([[post_proc(int(v), wo_mult, wo_shift) for v in row] for row in (O_concat.astype(np.int32) @ Wo.astype(np.int32))], dtype=np.int8)
+    O_concat = []
+    for r in range(T):
+        row_concat = []
+        for _ in range(H):
+            row_concat.extend(O0[r])
+        O_concat.append(row_concat)
 
-    # 2. First Residual Addition: Res1 = clip(X + Att(X), -128, 127)
-    Res1 = np.clip(X.astype(np.int32) + Att_X.astype(np.int32), -128, 127).astype(np.int8)
+    Att_X = [[post_proc(v, wo_mult, wo_shift) for v in row] for row in matmul_int32(O_concat, Wo)]
 
-    # 3. First LayerNorm: X_mid = LN1(Res1)
-    X_mid = np.array([layernorm_row(row, gamma1, beta1, epsilon=1, mult=ln1_mult, shift=ln1_shift) for row in Res1], dtype=np.int8)
+    Res1 = [[clamp8(X[r][c] + Att_X[r][c]) for c in range(DM)] for r in range(T)]
+    X_mid = [layernorm_row(row, gamma1, beta1, epsilon=1, mult=ln1_mult, shift=ln1_shift) for row in Res1]
 
-    # 4. FFN
-    # Linear 1: H = ReLU(post_proc(X_mid · W1 + b1))
-    H_lin = X_mid.astype(np.int32) @ W1.astype(np.int32) + b1.astype(np.int32)
-    H_quant = np.array([[post_proc(int(v), fc1_mult, fc1_shift) for v in row] for row in H_lin], dtype=np.int8)
-    H_relu = np.maximum(H_quant, 0).astype(np.int8)
+    H_lin = matmul_int32(X_mid, W1)
+    H_relu = [[max(0, post_proc(H_lin[r][c] + b1[c], fc1_mult, fc1_shift)) for c in range(len(b1))] for r in range(T)]
 
-    # Linear 2: FFN(X_mid) = post_proc(H · W2 + b2)
-    FFN_lin = H_relu.astype(np.int32) @ W2.astype(np.int32) + b2.astype(np.int32)
-    FFN_X = np.array([[post_proc(int(v), fc2_mult, fc2_shift) for v in row] for row in FFN_lin], dtype=np.int8)
+    FFN_lin = matmul_int32(H_relu, W2)
+    FFN_X = [[post_proc(FFN_lin[r][c] + b2[c], fc2_mult, fc2_shift) for c in range(DM)] for r in range(T)]
 
-    # 5. Second Residual Addition: Res2 = clip(X_mid + FFN(X_mid), -128, 127)
-    Res2 = np.clip(X_mid.astype(np.int32) + FFN_X.astype(np.int32), -128, 127).astype(np.int8)
-
-    # 6. Second LayerNorm: Y = LN2(Res2)
-    Y = np.array([layernorm_row(row, gamma2, beta2, epsilon=1, mult=ln2_mult, shift=ln2_shift) for row in Res2], dtype=np.int8)
+    Res2 = [[clamp8(X_mid[r][c] + FFN_X[r][c]) for c in range(DM)] for r in range(T)]
+    Y = [layernorm_row(row, gamma2, beta2, epsilon=1, mult=ln2_mult, shift=ln2_shift) for row in Res2]
 
     return Y, Att_X, Res1, X_mid, FFN_X, Res2
+
+
+def rand_mat(rng, rows, cols, low, high):
+    return [[rng.randint(low, high) for _ in range(cols)] for _ in range(rows)]
+
+
+def rand_vec(rng, length, low, high):
+    return [rng.randint(low, high) for _ in range(length)]
 
 
 def main():
@@ -169,40 +175,38 @@ def main():
     DFF = args.d_ff
     P = args.p
 
-    rng = np.random.default_rng(args.seed)
+    rng = random.Random(args.seed)
     scale = max(1, int(math.sqrt(DM)))
 
-    X = rng.integers(-scale, scale + 1, size=(T, DM), dtype=np.int8)
-    Wq = rng.integers(-scale, scale + 1, size=(DM, DK), dtype=np.int8)
-    Wk = rng.integers(-scale, scale + 1, size=(DM, DK), dtype=np.int8)
-    Wv = rng.integers(-scale, scale + 1, size=(DM, DV), dtype=np.int8)
-    Wo = rng.integers(-scale, scale + 1, size=(DM, DM), dtype=np.int8)
+    X  = rand_mat(rng, T, DM, -scale, scale)
+    Wq = rand_mat(rng, DM, DK, -scale, scale)
+    Wk = rand_mat(rng, DM, DK, -scale, scale)
+    Wv = rand_mat(rng, DM, DV, -scale, scale)
+    Wo = rand_mat(rng, DM, DM, -scale, scale)
 
-    gamma1 = np.ones(DM, dtype=np.int32)
-    beta1  = np.zeros(DM, dtype=np.int32)
+    gamma1 = [1] * DM
+    beta1  = [0] * DM
 
-    W1 = rng.integers(-scale, scale + 1, size=(DM, DFF), dtype=np.int8)
-    b1 = rng.integers(-scale * 2, scale * 2 + 1, size=(DFF,), dtype=np.int32)
-    W2 = rng.integers(-scale, scale + 1, size=(DFF, DM), dtype=np.int8)
-    b2 = rng.integers(-scale * 2, scale * 2 + 1, size=(DM,), dtype=np.int32)
+    W1 = rand_mat(rng, DM, DFF, -scale, scale)
+    b1 = rand_vec(rng, DFF, -scale * 2, scale * 2)
+    W2 = rand_mat(rng, DFF, DM, -scale, scale)
+    b2 = rand_vec(rng, DM, -scale * 2, scale * 2)
 
-    gamma2 = np.ones(DM, dtype=np.int32)
-    beta2  = np.zeros(DM, dtype=np.int32)
+    gamma2 = [1] * DM
+    beta2  = [0] * DM
 
     os.makedirs(args.outdir, exist_ok=True)
 
-    # Write input X
     with open(os.path.join(args.outdir, "encoder_x.hex"), "w") as f:
-        for val in X.flatten():
-            f.write(f"{int(val) & 0xFF:02x}\n")
+        for row in X:
+            for val in row:
+                f.write(f"{int(val) & 0xFF:02x}\n")
 
-    # Write MHSA weights
     write_packed_hex(os.path.join(args.outdir, "encoder_wq.hex"), Wq, P)
     write_packed_hex(os.path.join(args.outdir, "encoder_wk.hex"), Wk, P)
     write_packed_hex(os.path.join(args.outdir, "encoder_wv.hex"), Wv, P)
     write_packed_hex(os.path.join(args.outdir, "encoder_wo.hex"), Wo, P)
 
-    # Write LN1 parameters
     with open(os.path.join(args.outdir, "encoder_ln1_gamma.hex"), "w") as f:
         for val in gamma1:
             f.write(f"{int(val) & 0xFF:02x}\n")
@@ -210,13 +214,11 @@ def main():
         for val in beta1:
             f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
 
-    # Write FFN weights & biases
     write_packed_hex(os.path.join(args.outdir, "encoder_w1.hex"), W1, P)
     write_packed_bias(os.path.join(args.outdir, "encoder_b1.hex"), b1, P)
     write_packed_hex(os.path.join(args.outdir, "encoder_w2.hex"), W2, P)
     write_packed_bias(os.path.join(args.outdir, "encoder_b2.hex"), b2, P)
 
-    # Write LN2 parameters
     with open(os.path.join(args.outdir, "encoder_ln2_gamma.hex"), "w") as f:
         for val in gamma2:
             f.write(f"{int(val) & 0xFF:02x}\n")
@@ -224,7 +226,6 @@ def main():
         for val in beta2:
             f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
 
-    # Compute golden reference
     Y, Att_X, Res1, X_mid, FFN_X, Res2 = compute_encoder_golden(
         X, Wq, Wk, Wv, Wo,
         gamma1, beta1,
@@ -239,12 +240,14 @@ def main():
 
     y_hex_path = os.path.join(args.outdir, "encoder_y_golden.hex")
     with open(y_hex_path, "w") as f:
-        for val in Y.flatten():
-            f.write(f"{int(val) & 0xFF:02x}\n")
+        for row in Y:
+            for val in row:
+                f.write(f"{int(val) & 0xFF:02x}\n")
 
+    flat_y = [v for row in Y for v in row]
     print(f"Generated Encoder hex and golden reference files in {args.outdir}")
-    print(f"Golden Y[0]: {Y[0].tolist()}")
-    print(f"Golden Y min/max: {Y.min()} to {Y.max()}")
+    print(f"Golden Y[0]: {Y[0]}")
+    print(f"Golden Y min/max: {min(flat_y)} to {max(flat_y)}")
 
 
 if __name__ == "__main__":

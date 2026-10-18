@@ -42,7 +42,7 @@ module ffn_core #(
     input  logic                      clk,
     input  logic                      reset,
     input  logic                      start,
-    input  logic                      is_last_layer,
+    input  logic                      is_last_layer = 1'b0,
 
     // ── Input: write X_mid in packed rows (SEQ_LEN × DM_GROUPS, signed int8)
     input  logic                      in_row_we,

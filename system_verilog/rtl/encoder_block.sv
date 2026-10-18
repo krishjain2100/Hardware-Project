@@ -63,8 +63,8 @@ module encoder_block #(
     input  logic                      clk,
     input  logic                      reset,
     input  logic                      start,
-    input  logic                      layer_id,
-    input  logic                      is_last_layer,
+    input  logic                      layer_id = 1'b0,
+    input  logic                      is_last_layer = 1'b0,
 
     // ── Input: write X (SEQ_LEN × D_MODEL, signed int8) ───────────────────
     input  logic                      x_we,
