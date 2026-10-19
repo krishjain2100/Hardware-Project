@@ -25,7 +25,7 @@ module tb_sst2_top #(
     parameter int D_FF             = 256,
     parameter int P                = 16,
     parameter int VOCAB_AW         = (VOCAB_SIZE > 1) ? $clog2(VOCAB_SIZE) : 1, // 11
-    parameter MEM_DIR              = "/tmp/sst2_top"
+    parameter MEM_DIR              = "mem/sst2"
 );
 
     logic clk = 0;
@@ -64,6 +64,8 @@ module tb_sst2_top #(
         .WO_FILE         ({MEM_DIR, "/top_wo.mem"}),
         .LN1_GAMMA_FILE  ({MEM_DIR, "/top_ln1_gamma.mem"}),
         .LN1_BETA_FILE   ({MEM_DIR, "/top_ln1_beta.mem"}),
+        .EMBED_LN_GAMMA_FILE({MEM_DIR, "/top_embed_ln_gamma.mem"}),
+        .EMBED_LN_BETA_FILE ({MEM_DIR, "/top_embed_ln_beta.mem"}),
         .W1_FILE         ({MEM_DIR, "/top_w1.mem"}),
         .B1_FILE         ({MEM_DIR, "/top_b1.mem"}),
         .W2_FILE         ({MEM_DIR, "/top_w2.mem"}),

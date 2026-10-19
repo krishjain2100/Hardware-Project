@@ -148,3 +148,47 @@ FINAL SENTIMENT PREDICTION:
 ================================================================================
 ```
 The `[CLS]` optimization achieves a **91.4% cycle reduction** on Layer 1, cutting total inference time by nearly half.
+
+---
+
+## 7. PyTorch Model Training & Hardware-Aligned Weight Export
+
+The repository contains an in-tree PyTorch training pipeline directly aligned with our synthesizable hardware RTL:
+* **Script:** [`python/train_sst2.py`](python/train_sst2.py)
+* **Launcher:** [`train_sst2.sh`](train_sst2.sh)
+
+### 7.1 Running Model Training
+To train the model on the official GLUE SST-2 dataset (downloads automatically to `data/SST-2`):
+```bash
+cd system_verilog
+./train_sst2.sh --epochs 2 --outdir /tmp/sst2_top
+```
+Optional flags:
+* `--epochs N`: Number of training epochs (default: 3).
+* `--batch-size B`: Batch size (default: 64 or 128).
+* `--max-train-samples K`: Limit training samples for rapid testing (e.g., `--max-train-samples 10000`).
+* `--export-only`: Skip retraining and re-export weights from an existing checkpoint (`best_sst2_model.pt`).
+
+### 7.2 Hardware Weight Quantization & Packaging
+Upon training completion, `train_sst2.py` automatically:
+1. Quantizes all float weights to signed INT8 $[-127, 127]$ and biases to INT32.
+2. Packages weights into row-packed format (`token_embed.mem`, `pos_embed.mem`) and group-major format (`top_wq.mem`, `top_wk.mem`, `top_wv.mem`, `top_wo.mem`, `top_w1.mem`, `top_w2.mem`).
+3. Computes bit-exact integer golden reference outputs (`expected_cls_vec.mem`, `expected_logits.mem`) for the active test sentence.
+
+### 7.3 Simulating Trained Weights in RTL
+To simulate the trained weights in SystemVerilog:
+```bash
+./run_sst2_top.sh --trained
+```
+Example simulation output using trained weights on `"a great movie for the whole family ."`:
+```text
+FINAL SENTIMENT PREDICTION:
+  Logit Neg (Class 0): -2330
+  Logit Pos (Class 1): 1056
+  Predicted Class:     1 -> POSITIVE SENTIMENT (1)
+--------------------------------------------------------------------------------
+  [VERIFIED] All 64 [CLS] features and both final logits bit-exact with Python golden model!
+================================================================================
+>>> PASS: FULL SST-2 TRANSFORMER TOP SIMULATION SUCCESSFUL! <<<
+```
+

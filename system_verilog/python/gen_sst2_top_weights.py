@@ -219,7 +219,7 @@ def main():
     ap.add_argument("--num-layers", type=int, default=2)
     ap.add_argument("--p", type=int, default=16)
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--outdir", type=str, default="/tmp/sst2_top")
+    ap.add_argument("--outdir", type=str, default="mem/sst2")
     args = ap.parse_args()
 
     V = args.vocab_size
@@ -268,6 +268,11 @@ def main():
 
     gamma = [1] * DM
     beta  = [0] * DM
+
+    with open(os.path.join(args.outdir, "top_embed_ln_gamma.mem"), "w") as f:
+        for val in gamma: f.write(f"{int(val) & 0xFF:02x}\n")
+    with open(os.path.join(args.outdir, "top_embed_ln_beta.mem"), "w") as f:
+        for val in beta: f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
 
     with open(os.path.join(args.outdir, "top_ln1_gamma.mem"), "w") as f:
         for _ in range(L):

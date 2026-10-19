@@ -5,13 +5,18 @@
 set -e
 cd "$(dirname "$0")"
 
+if [ "${1:-}" = "--trained" ]; then
+    USE_TRAINED_MODEL=1
+    shift
+fi
+
 VOCAB_SIZE=${1:-2048}
 SEQ_LEN=${2:-32}
 D_MODEL=${3:-64}
 NUM_HEADS=${4:-4}
 D_FF=${5:-256}
 P=${6:-16}
-OUTDIR=/tmp/sst2_top
+OUTDIR=${OUTDIR:-mem/sst2}
 
 mkdir -p "$OUTDIR"
 
@@ -29,14 +34,18 @@ fi
 echo "================================================================================"
 echo "==> 2. Generating SST-2 Top Weights, Embeddings & Classifier Biases"
 echo "================================================================================"
-python3 python/gen_sst2_top_weights.py \
-    --vocab-size "$VOCAB_SIZE" \
-    --seq-len "$SEQ_LEN" \
-    --d-model "$D_MODEL" \
-    --num-heads "$NUM_HEADS" \
-    --d-ff "$D_FF" \
-    --p "$P" \
-    --outdir "$OUTDIR"
+if [ "${USE_TRAINED_MODEL:-0}" = "1" ] || [ "${1:-}" = "--trained" ]; then
+    echo "Using existing PyTorch-trained model weights in $OUTDIR"
+else
+    python3 python/gen_sst2_top_weights.py \
+        --vocab-size "$VOCAB_SIZE" \
+        --seq-len "$SEQ_LEN" \
+        --d-model "$D_MODEL" \
+        --num-heads "$NUM_HEADS" \
+        --d-ff "$D_FF" \
+        --p "$P" \
+        --outdir "$OUTDIR"
+fi
 
 echo "================================================================================"
 echo "==> 3. Compiling SST-2 Top-Level RTL & Verification Testbench with Icarus Verilog"

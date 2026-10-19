@@ -65,6 +65,8 @@ module sst2_transformer_top #(
     parameter B1_FILE              = "",
     parameter W2_FILE              = "",
     parameter B2_FILE              = "",
+    parameter EMBED_LN_GAMMA_FILE = "",
+    parameter EMBED_LN_BETA_FILE  = "",
     parameter LN2_GAMMA_FILE       = "",
     parameter LN2_BETA_FILE        = ""
 )(
@@ -136,8 +138,8 @@ module sst2_transformer_top #(
         .LN_SHIFT(LN1_SHIFT),
         .TOKEN_EMBED_FILE(TOKEN_EMBED_FILE),
         .POS_EMBED_FILE(POS_EMBED_FILE),
-        .LN_GAMMA_FILE(LN1_GAMMA_FILE),
-        .LN_BETA_FILE(LN1_BETA_FILE)
+        .LN_GAMMA_FILE(EMBED_LN_GAMMA_FILE != "" ? EMBED_LN_GAMMA_FILE : LN1_GAMMA_FILE),
+        .LN_BETA_FILE(EMBED_LN_BETA_FILE != "" ? EMBED_LN_BETA_FILE : LN1_BETA_FILE)
     ) u_embed (
         .clk, .reset, .start(embed_start),
         .token_ids(token_ids),
