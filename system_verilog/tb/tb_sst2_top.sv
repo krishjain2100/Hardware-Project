@@ -179,6 +179,15 @@ module tb_sst2_top #(
         token_ids[9]  = 11'd102;  // [SEP]
         for (int i = 10; i < SEQ_LEN; i++) token_ids[i] = 11'd0; // [PAD]
 
+        begin
+            int tf;
+            tf = $fopen({MEM_DIR, "/input_tokens.mem"}, "r");
+            if (tf != 0) begin
+                $fclose(tf);
+                $readmemh({MEM_DIR, "/input_tokens.mem"}, token_ids);
+            end
+        end
+
         repeat (5) @(posedge clk);
         reset = 1'b0;
         repeat (3) @(posedge clk);

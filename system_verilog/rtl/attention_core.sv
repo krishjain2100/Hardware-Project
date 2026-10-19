@@ -12,7 +12,9 @@
 //   6. A = softmax(S >> SCALE_SHIFT)  (SOFTMAX: max-sub, exp ROM, division)
 //   7. O = A · V                      (ATTN_V: attention-value multiplication)
 //
-// Outputs the final context vector O = A · V through post_proc.
+// Supports distinct per-head and per-layer weight slices via matmul_v2 b_base:
+//   slot_idx = layer_id * NUM_HEADS + HEAD_IDX
+//   b_base   = slot_idx * (DK_GROUPS * D_MODEL)
 // ============================================================================
 `timescale 1ns / 1ps
 
@@ -22,6 +24,9 @@ module attention_core #(
     parameter int D_K             = 16,  // query/key projection dim
     parameter int D_V             = 16,  // value projection dim
     parameter int P               = 16,  // parallelism (power of 2)
+    parameter int NUM_LAYERS      = 1,   // number of logical encoder layers sharing ROM
+    parameter int NUM_HEADS       = 1,   // total attention heads per layer
+    parameter int HEAD_IDX        = 0,   // index of this head [0 .. NUM_HEADS-1]
     // Requantisation for Q, K, V projections (int32 -> int8)
     parameter logic signed [16:0] PROJ_MULT  = 17'sd1,
     parameter logic        [5:0]  PROJ_SHIFT = 6'd0,
@@ -38,6 +43,7 @@ module attention_core #(
     input  logic clk,
     input  logic reset,
     input  logic start,
+    input  logic layer_id      = 1'b0,
     input  logic is_last_layer = 1'b0,
 
     // ── Input: write X (SEQ_LEN × D_MODEL, int8) before asserting start ──
@@ -58,22 +64,26 @@ module attention_core #(
 );
 
 // ─── Derived constants ────────────────────────────────────────────────────────
-localparam int LP         = $clog2(P);
-localparam int DK_GROUPS  = (D_K + P - 1) / P;
-localparam int DV_GROUPS  = (D_V + P - 1) / P;
-localparam int SEQ_GROUPS = (SEQ_LEN + P - 1) / P;
-localparam int SM_LANES   = SEQ_GROUPS * P;
+localparam int LP          = $clog2(P);
+localparam int DK_GROUPS   = (D_K + P - 1) / P;
+localparam int DV_GROUPS   = (D_V + P - 1) / P;
+localparam int SEQ_GROUPS  = (SEQ_LEN + P - 1) / P;
+localparam int SM_LANES    = SEQ_GROUPS * P;
+localparam int TOTAL_SLOTS = NUM_LAYERS * NUM_HEADS;
 
-localparam int X_DEPTH    = SEQ_LEN * D_MODEL;
-localparam int WQ_DEPTH   = DK_GROUPS * D_MODEL;
-localparam int WK_DEPTH   = DK_GROUPS * D_MODEL;
-localparam int WV_DEPTH   = DV_GROUPS * D_MODEL;
-localparam int QK_DEPTH   = SEQ_LEN * DK_GROUPS;
-localparam int KT_DEPTH   = SEQ_GROUPS * D_K;
-localparam int V_DEPTH    = DV_GROUPS * SEQ_LEN;
-localparam int S_DEPTH    = SEQ_LEN * SEQ_GROUPS;
-localparam int A_DEPTH    = SEQ_LEN * SEQ_GROUPS;
-localparam int AW         = 16;
+localparam int X_DEPTH     = SEQ_LEN * D_MODEL;
+localparam int WQ_SLICE    = DK_GROUPS * D_MODEL;
+localparam int WK_SLICE    = DK_GROUPS * D_MODEL;
+localparam int WV_SLICE    = DV_GROUPS * D_MODEL;
+localparam int WQ_DEPTH    = TOTAL_SLOTS * WQ_SLICE;
+localparam int WK_DEPTH    = TOTAL_SLOTS * WK_SLICE;
+localparam int WV_DEPTH    = TOTAL_SLOTS * WV_SLICE;
+localparam int QK_DEPTH    = SEQ_LEN * DK_GROUPS;
+localparam int KT_DEPTH    = SEQ_GROUPS * D_K;
+localparam int V_DEPTH     = DV_GROUPS * SEQ_LEN;
+localparam int S_DEPTH     = SEQ_LEN * SEQ_GROUPS;
+localparam int A_DEPTH     = SEQ_LEN * SEQ_GROUPS;
+localparam int AW          = 16;
 
 // ─── FSM ──────────────────────────────────────────────────────────────────────
 typedef enum logic [3:0] {
@@ -90,6 +100,23 @@ typedef enum logic [3:0] {
 
 state_t state;
 logic mm_started, mm_finished;
+
+// ─── Per-Head / Per-Layer b_base Offset ───────────────────────────────────────
+logic [15:0]   slot_idx;
+logic [AW-1:0] mm_b_base;
+
+assign slot_idx = ((layer_id === 1'b1) && (NUM_LAYERS > 1))
+                ? 16'(NUM_HEADS + HEAD_IDX)
+                : 16'(HEAD_IDX);
+
+always_comb begin
+    case (state)
+        PROJ_Q:  mm_b_base = AW'(slot_idx * WQ_SLICE);
+        PROJ_K:  mm_b_base = AW'(slot_idx * WK_SLICE);
+        PROJ_V:  mm_b_base = AW'(slot_idx * WV_SLICE);
+        default: mm_b_base = '0;
+    endcase
+end
 
 // ─── Shared matmul_v2 ─────────────────────────────────────────────────────────
 logic         mm_start, mm_busy, mm_done;
@@ -109,7 +136,7 @@ matmul_v2 #(.P(P), .ZERO_SKIP(1'b0), .AW(AW), .BW(AW), .KW(1)) u_matmul (
     .m_dim(mm_m), .k_dim(mm_k_dim), .n_dim(mm_n),
     .a_addr(mm_a_addr), .a_data(mm_a_data),
     .a_idx('0), .a_row(mm_a_row), .a_nnz('0),
-    .b_base('0), .b_addr(mm_b_addr), .b_data(mm_b_data),
+    .b_base(mm_b_base), .b_addr(mm_b_addr), .b_data(mm_b_data),
     .c_group_valid(mm_c_valid), .c_group_row(mm_c_row),
     .c_group_base_col(mm_c_base), .c_group_mask(mm_c_mask),
     .c_group_data(mm_c_data),

@@ -5,7 +5,8 @@
 //
 // Complete Datapath:
 //   1. Multi-Head Q, K, V Projections:
-//      Computes Q_h, K_h, V_h for each head h in [0, NUM_HEADS-1].
+//      Computes Q_h, K_h, V_h for each head h in [0, NUM_HEADS-1] using
+//      per-head/per-layer b_base offsets.
 //   2. Scaled Dot-Product Attention & Softmax per head:
 //      S_h = (Q_h · K_hᵀ) >> SCALE_SHIFT
 //      A_h = softmax(S_h)
@@ -14,10 +15,8 @@
 //   4. Concatenation:
 //      O_concat = [O_0, O_1, ..., O_{H-1}] (shape SEQ_LEN × D_MODEL)
 //   5. Output Projection Linear Layer:
-//      Y = O_concat · W_O
+//      Y = O_concat · W_O^(layer_id)
 //      Routed through post_proc for INT8 requantization and saturation.
-//
-// Synthesizable, pure SystemVerilog without external IP dependencies.
 // ============================================================================
 `timescale 1ns / 1ps
 
@@ -28,6 +27,7 @@ module mhsa_core #(
     parameter int D_K             = D_MODEL / NUM_HEADS, // Per-head key/query dim
     parameter int D_V             = D_MODEL / NUM_HEADS, // Per-head value dim
     parameter int P               = 16,  // Output channel parallelism (must be power of 2)
+    parameter int NUM_LAYERS      = 1,   // Number of logical encoder layers sharing ROM
     // Projection & attention scaling parameters
     parameter logic signed [16:0] PROJ_MULT  = 17'sd1,
     parameter logic        [5:0]  PROJ_SHIFT = 6'd0,
@@ -44,6 +44,7 @@ module mhsa_core #(
     input  logic clk,
     input  logic reset,
     input  logic start,
+    input  logic layer_id      = 1'b0,
     input  logic is_last_layer = 1'b0,
 
     // ── Input: write X (SEQ_LEN × D_MODEL, signed int8) ───────────────────
@@ -64,15 +65,16 @@ module mhsa_core #(
 );
 
 // ─── Derived constants ────────────────────────────────────────────────────────
-localparam int LP         = $clog2(P);
-localparam int DM_GROUPS  = (D_MODEL + P - 1) / P;
-localparam int DV_GROUPS  = (D_V + P - 1) / P;
-localparam int SEQ_GROUPS = (SEQ_LEN + P - 1) / P;
+localparam int LP           = $clog2(P);
+localparam int DM_GROUPS    = (D_MODEL + P - 1) / P;
+localparam int DV_GROUPS    = (D_V + P - 1) / P;
+localparam int SEQ_GROUPS   = (SEQ_LEN + P - 1) / P;
 
-localparam int X_DEPTH    = SEQ_LEN * D_MODEL;
-localparam int WO_DEPTH   = DM_GROUPS * D_MODEL;
+localparam int X_DEPTH      = SEQ_LEN * D_MODEL;
+localparam int WO_SLICE     = DM_GROUPS * D_MODEL;
+localparam int WO_DEPTH     = NUM_LAYERS * WO_SLICE;
 localparam int CONCAT_DEPTH = SEQ_LEN * DM_GROUPS;
-localparam int AW         = 16;
+localparam int AW           = 16;
 
 // ─── FSM States ───────────────────────────────────────────────────────────────
 typedef enum logic [1:0] {
@@ -104,6 +106,9 @@ generate
             .D_K(D_K),
             .D_V(D_V),
             .P(P),
+            .NUM_LAYERS(NUM_LAYERS),
+            .NUM_HEADS(NUM_HEADS),
+            .HEAD_IDX(h),
             .PROJ_MULT(PROJ_MULT),
             .PROJ_SHIFT(PROJ_SHIFT),
             .SCALE_SHIFT(SCALE_SHIFT),
@@ -116,6 +121,7 @@ generate
             .clk(clk),
             .reset(reset),
             .start(head_start[h]),
+            .layer_id(layer_id),
             .is_last_layer(is_last_layer),
             .x_we(x_we && (state == IDLE)),
             .x_waddr(x_waddr),
@@ -133,7 +139,6 @@ generate
 endgenerate
 
 // ─── Concatenation Buffer (stores concatenated heads O_concat) ────────────────
-// Stores SEQ_LEN rows of D_MODEL elements (INT8).
 logic [AW-1:0] concat_raddr;
 logic signed [P-1:0][7:0] concat_rdata;
 logic [15:0] concat_col_idx;
@@ -146,7 +151,6 @@ assign concat_raddr   = (state == PROJ_WO) ? AW'(mm_wo_a_row * DM_GROUPS + (conc
 logic [LP-1:0] concat_lane_r;
 always_ff @(posedge clk) concat_lane_r <= concat_col_idx[LP-1:0];
 
-// Memory write mux for each head
 logic [AW-1:0] concat_waddr;
 logic [P-1:0]  concat_we;
 logic signed [P-1:0][7:0] concat_wdata;
@@ -231,12 +235,14 @@ end
 
 // ─── W_O Output Projection Matrix Multiplication ──────────────────────────────
 logic         wo_start, wo_busy, wo_done;
-logic [AW-1:0] wo_b_addr;
+logic [AW-1:0] wo_b_base, wo_b_addr;
 logic [P-1:0][7:0] wo_rdata;
 logic         wo_c_valid;
 logic [15:0]  wo_c_row, wo_c_base;
 logic [P-1:0] wo_c_mask;
 logic signed [P-1:0][31:0] wo_c_data;
+
+assign wo_b_base = ((layer_id === 1'b1) && (NUM_LAYERS > 1)) ? AW'(WO_SLICE) : '0;
 
 packed_row_rom #(
     .ELEMENT_WIDTH(8), .ELEMENTS_PER_ROW(P),
@@ -259,7 +265,7 @@ matmul_v2 #(.P(P), .ZERO_SKIP(1'b0), .AW(AW), .BW(AW), .KW(1)) u_matmul_wo (
     .a_idx('0),
     .a_row(mm_wo_a_row),
     .a_nnz('0),
-    .b_base('0),
+    .b_base(wo_b_base),
     .b_addr(wo_b_addr),
     .b_data(wo_rdata),
     .c_group_valid(wo_c_valid),

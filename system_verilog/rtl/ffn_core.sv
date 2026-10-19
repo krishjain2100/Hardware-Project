@@ -5,21 +5,14 @@
 //
 // Complete Datapath:
 //   1. Linear Layer 1 (Expansion):
-//      H_unbiased = X_mid · W1 (shape: SEQ_LEN × D_FF, where D_FF = 4 * D_MODEL)
-//      H_biased   = H_unbiased + b1 (via addBias.sv)
+//      H_unbiased = X_mid · W1^(layer_id)
+//      H_biased   = H_unbiased + b1^(layer_id)
 //      H_quant    = post_proc(H_biased, FC1_MULT, FC1_SHIFT)
-//      H          = ReLU(H_quant) (via packedRelu.sv)
+//      H          = ReLU(H_quant)
 //   2. Linear Layer 2 (Contraction):
-//      Y_unbiased = H · W2 (shape: SEQ_LEN × D_MODEL)
-//      Y_biased   = Y_unbiased + b2 (via addBias.sv)
+//      Y_unbiased = H · W2^(layer_id)
+//      Y_biased   = Y_unbiased + b2^(layer_id)
 //      Y_ffn      = post_proc(Y_biased, FC2_MULT, FC2_SHIFT)
-//
-// Leverages existing modules:
-//   - matmul_v2.sv (P-lane matrix multiplier)
-//   - addBias.sv   (32-bit bias addition)
-//   - post_proc.sv (round-half-up, right-shift, INT8 saturation)
-//   - packedRelu.sv (vector ReLU activation)
-//   - bram.sv, packed_row_ram.sv, packed_row_rom.sv
 // ============================================================================
 `timescale 1ns / 1ps
 
@@ -28,6 +21,7 @@ module ffn_core #(
     parameter int D_MODEL         = 16,     // Hidden dimension d
     parameter int D_FF            = 64,     // Intermediate FFN dimension (4 * d)
     parameter int P               = 16,     // Output lane parallelism
+    parameter int NUM_LAYERS      = 1,      // Number of logical encoder layers sharing ROM
     // Requantization parameters
     parameter logic signed [16:0] FC1_MULT  = 17'sd1,
     parameter logic        [5:0]  FC1_SHIFT = 6'd3,
@@ -42,6 +36,7 @@ module ffn_core #(
     input  logic                      clk,
     input  logic                      reset,
     input  logic                      start,
+    input  logic                      layer_id      = 1'b0,
     input  logic                      is_last_layer = 1'b0,
 
     // ── Input: write X_mid in packed rows (SEQ_LEN × DM_GROUPS, signed int8)
@@ -66,8 +61,12 @@ module ffn_core #(
     localparam int DFF_GROUPS   = (D_FF + P - 1) / P;
     localparam int X_DEPTH      = SEQ_LEN * DM_GROUPS;
     localparam int H_DEPTH      = SEQ_LEN * DFF_GROUPS;
-    localparam int W1_DEPTH     = DFF_GROUPS * D_MODEL;
-    localparam int W2_DEPTH     = DM_GROUPS * D_FF;
+    localparam int W1_SLICE     = DFF_GROUPS * D_MODEL;
+    localparam int W2_SLICE     = DM_GROUPS * D_FF;
+    localparam int W1_DEPTH     = NUM_LAYERS * W1_SLICE;
+    localparam int W2_DEPTH     = NUM_LAYERS * W2_SLICE;
+    localparam int B1_DEPTH     = NUM_LAYERS * DFF_GROUPS;
+    localparam int B2_DEPTH     = NUM_LAYERS * DM_GROUPS;
     localparam int AW           = 16;
 
     // ─── FSM States ─────────────────────────────────────────────────────────
@@ -112,22 +111,22 @@ module ffn_core #(
         .clk, .row_addr(w_raddr), .row_data(w2_rdata)
     );
 
-    // Biases: 32-bit packed rows
+    // Biases: 32-bit packed rows indexed by layer_id
     logic signed [P-1:0][31:0] b1_rdata, b2_rdata;
-    logic [AW-1:0]             b_raddr;
+    logic [AW-1:0]             b1_raddr, b2_raddr;
 
     packed_row_ram #(
-        .ELEMENT_WIDTH(32), .P(P), .NUM_ROWS(DFF_GROUPS),
+        .ELEMENT_WIDTH(32), .P(P), .NUM_ROWS(B1_DEPTH),
         .ADDR_WIDTH(AW), .INIT_FILE(B1_FILE)
     ) u_b1 (
-        .clk, .we(1'b0), .row_addr(b_raddr), .row_in('0), .row_out(b1_rdata)
+        .clk, .we(1'b0), .row_addr(b1_raddr), .row_in('0), .row_out(b1_rdata)
     );
 
     packed_row_ram #(
-        .ELEMENT_WIDTH(32), .P(P), .NUM_ROWS(DM_GROUPS),
+        .ELEMENT_WIDTH(32), .P(P), .NUM_ROWS(B2_DEPTH),
         .ADDR_WIDTH(AW), .INIT_FILE(B2_FILE)
     ) u_b2 (
-        .clk, .we(1'b0), .row_addr(b_raddr), .row_in('0), .row_out(b2_rdata)
+        .clk, .we(1'b0), .row_addr(b2_raddr), .row_in('0), .row_out(b2_rdata)
     );
 
     // ─── Intermediate H Buffer (packed rows of INT8, SEQ_LEN * DFF_GROUPS) ───
@@ -152,7 +151,7 @@ module ffn_core #(
     logic [15:0]  mm_m, mm_k_dim, mm_n;
     logic [AW-1:0] mm_a_addr;
     logic signed [7:0] mm_a_data;
-    logic [AW-1:0] mm_b_addr;
+    logic [AW-1:0] mm_b_base, mm_b_addr;
     logic [P-1:0][7:0] mm_b_data;
     logic         mm_c_valid;
     logic [15:0]  mm_c_row, mm_c_base;
@@ -160,12 +159,20 @@ module ffn_core #(
     logic signed [P-1:0][31:0] mm_c_data;
     logic [15:0]  mm_a_row;
 
+    always_comb begin
+        if ((layer_id === 1'b1) && (NUM_LAYERS > 1)) begin
+            mm_b_base = (state == FC1_STAGE) ? AW'(W1_SLICE) : AW'(W2_SLICE);
+        end else begin
+            mm_b_base = '0;
+        end
+    end
+
     matmul_v2 #(.P(P), .ZERO_SKIP(1'b0), .AW(AW), .BW(AW), .KW(1)) u_matmul (
         .clk, .reset, .start(mm_start),
         .m_dim(mm_m), .k_dim(mm_k_dim), .n_dim(mm_n),
         .a_addr(mm_a_addr), .a_data(mm_a_data),
         .a_idx('0), .a_row(mm_a_row), .a_nnz('0),
-        .b_base('0), .b_addr(mm_b_addr), .b_data(mm_b_data),
+        .b_base(mm_b_base), .b_addr(mm_b_addr), .b_data(mm_b_data),
         .c_group_valid(mm_c_valid), .c_group_row(mm_c_row),
         .c_group_base_col(mm_c_base), .c_group_mask(mm_c_mask),
         .c_group_data(mm_c_data),
@@ -210,8 +217,8 @@ module ffn_core #(
     assign mm_b_data = (state == FC1_STAGE) ? w1_rdata : w2_rdata;
 
     // ─── Bias Addition Pipeline ─────────────────────────────────────────────
-    // Synchronous BRAM read for bias aligned with matmul output
-    assign b_raddr = AW'(mm_c_base >> LP);
+    assign b1_raddr = (((layer_id === 1'b1) && (NUM_LAYERS > 1)) ? AW'(DFF_GROUPS) : '0) + AW'(mm_c_base >> LP);
+    assign b2_raddr = (((layer_id === 1'b1) && (NUM_LAYERS > 1)) ? AW'(DM_GROUPS)  : '0) + AW'(mm_c_base >> LP);
 
     logic        d_valid;
     logic [15:0] d_row;
@@ -329,7 +336,6 @@ module ffn_core #(
                 FC1_STAGE: begin
                     if (mm_start) mm_started <= 1'b1;
                     if (mm_done)  mm_finished <= 1'b1;
-                    // Wait for matmul to finish and post_proc pipeline to flush
                     if (mm_finished && !mm_busy && !d_valid && !bias_valid && !pp_busy) begin
                         state       <= FC2_STAGE;
                         mm_start    <= 1'b1;
@@ -341,7 +347,6 @@ module ffn_core #(
                 FC2_STAGE: begin
                     if (mm_start) mm_started <= 1'b1;
                     if (mm_done)  mm_finished <= 1'b1;
-                    // Wait for matmul to finish and post_proc pipeline to flush
                     if (mm_finished && !mm_busy && !d_valid && !bias_valid && !pp_busy) begin
                         state <= FINISH;
                     end

@@ -13,8 +13,21 @@ D_FF=${5:-256}
 P=${6:-16}
 OUTDIR=/tmp/sst2_top
 
+mkdir -p "$OUTDIR"
+
 echo "================================================================================"
-echo "==> 1. Generating SST-2 Top Weights, Embeddings & Classifier Biases"
+echo "==> 1. Preprocessing Input Review Text into Token Sequence"
+echo "================================================================================"
+if [ -n "${INPUT_TEXT:-}" ]; then
+    python3 preProcess/preprocess_text.py --text "$INPUT_TEXT" --seq-len "$SEQ_LEN" --vocab-size "$VOCAB_SIZE" --out-dir "$OUTDIR"
+elif [ -n "${INPUT_FILE:-}" ]; then
+    python3 preProcess/preprocess_text.py --file "$INPUT_FILE" --seq-len "$SEQ_LEN" --vocab-size "$VOCAB_SIZE" --out-dir "$OUTDIR"
+else
+    python3 preProcess/preprocess_text.py --file "preProcess/samples/positive_review.txt" --seq-len "$SEQ_LEN" --vocab-size "$VOCAB_SIZE" --out-dir "$OUTDIR"
+fi
+
+echo "================================================================================"
+echo "==> 2. Generating SST-2 Top Weights, Embeddings & Classifier Biases"
 echo "================================================================================"
 python3 python/gen_sst2_top_weights.py \
     --vocab-size "$VOCAB_SIZE" \
@@ -26,7 +39,7 @@ python3 python/gen_sst2_top_weights.py \
     --outdir "$OUTDIR"
 
 echo "================================================================================"
-echo "==> 2. Compiling SST-2 Top-Level RTL & Verification Testbench with Icarus Verilog"
+echo "==> 3. Compiling SST-2 Top-Level RTL & Verification Testbench with Icarus Verilog"
 echo "================================================================================"
 iverilog -g2012 -I include -s tb_sst2_top \
     -Ptb_sst2_top.VOCAB_SIZE="$VOCAB_SIZE" \
@@ -41,6 +54,6 @@ iverilog -g2012 -I include -s tb_sst2_top \
     rtl/*.sv
 
 echo "================================================================================"
-echo "==> 3. Running SST-2 Top Simulation"
+echo "==> 4. Running SST-2 Top Simulation"
 echo "================================================================================"
 vvp /tmp/tb_sst2_top.vvp

@@ -11,18 +11,13 @@
 //   5. scaled   = (norm * gamma) + beta
 //   6. post_proc: round-half-up, arithmetic right-shift (default >> 8),
 //                 saturation to signed INT8 [-128, 127].
-//
-// Follows all strict specifications:
-//   - Inputs/Outputs: signed INT8 (logic signed [7:0], range [-128, 127])
-//   - Intermediates, means, variances, sums: INT32 (logic signed [31:0])
-//   - Routes through post_proc.sv for requantization and saturation.
-//   - Pure, synthesizable SystemVerilog without external IP dependencies.
 // ============================================================================
 `timescale 1ns / 1ps
 
 module layernorm #(
     parameter int D          = 16,     // Hidden dimension d
     parameter int P          = 16,     // Parallel lanes (must equal D or <= D)
+    parameter int NUM_LAYERS = 1,      // Number of logical layers sharing gamma/beta ROM
     parameter int EPSILON    = 1,      // Epsilon added to variance
     parameter int ROM_DEPTH  = 1024,   // Reciprocal square root ROM depth
     // Requantization parameters for post_proc:
@@ -36,13 +31,13 @@ module layernorm #(
     input  logic                      clk,
     input  logic                      reset,
     input  logic                      start,
+    input  logic                      layer_id = 1'b0,
 
     // Token input vector: D signed INT8 elements
     input  logic signed [P-1:0][7:0]  in_data,
     input  logic [P-1:0]              in_mask,
 
     // Optional dynamic gamma (gain) and beta (bias) overrides
-    // If not driven / unused, internal defaults (gamma=1, beta=0) apply.
     input  logic                      weights_override,
     input  logic signed [P-1:0][7:0]  gamma_in,
     input  logic signed [P-1:0][31:0] beta_in,
@@ -59,30 +54,37 @@ module layernorm #(
 
     localparam int ROM_AW = (ROM_DEPTH > 1) ? $clog2(ROM_DEPTH) : 1;
 
-    // ─── Learnable parameters ROM / Registers ────────────────────────────────
-    logic signed [7:0]  gamma_mem [0:P-1];
-    logic signed [31:0] beta_mem  [0:P-1];
-    logic signed [P-1:0][7:0]  gamma_rom;
-    logic signed [P-1:0][31:0] beta_rom;
+    // ─── Learnable parameters ROM / Registers (supports NUM_LAYERS slices) ───
+    logic signed [7:0]  gamma_mem [0:NUM_LAYERS*P-1];
+    logic signed [31:0] beta_mem  [0:NUM_LAYERS*P-1];
+    logic signed [P-1:0][7:0]  gamma_rom [0:NUM_LAYERS-1];
+    logic signed [P-1:0][31:0] beta_rom  [0:NUM_LAYERS-1];
 
     initial begin
-        for (int i = 0; i < P; i++) begin
-            gamma_mem[i] = 8'sd1;   // Default identity scaling
-            beta_mem[i]  = 32'sd0;  // Default zero bias
+        for (int l = 0; l < NUM_LAYERS; l++) begin
+            for (int i = 0; i < P; i++) begin
+                gamma_mem[l * P + i] = 8'sd1;   // Default identity scaling
+                beta_mem[l * P + i]  = 32'sd0;  // Default zero bias
+            end
         end
-        if (GAMMA_FILE != "") $readmemh(GAMMA_FILE, gamma_mem);
-        if (BETA_FILE != "")  $readmemh(BETA_FILE,  beta_mem);
-        for (int i = 0; i < P; i++) begin
-            gamma_rom[i] = gamma_mem[i];
-            beta_rom[i]  = beta_mem[i];
+        if (GAMMA_FILE != "") $readmemh(GAMMA_FILE, gamma_mem, 0, NUM_LAYERS * P - 1);
+        if (BETA_FILE != "")  $readmemh(BETA_FILE,  beta_mem,  0, NUM_LAYERS * P - 1);
+        for (int l = 0; l < NUM_LAYERS; l++) begin
+            for (int i = 0; i < P; i++) begin
+                gamma_rom[l][i] = gamma_mem[l * P + i];
+                beta_rom[l][i]  = beta_mem[l * P + i];
+            end
         end
     end
 
-    // Selected weights
+    // Selected weights for active layer
+    logic active_layer;
+    assign active_layer = ((layer_id === 1'b1) && (NUM_LAYERS > 1)) ? 1'b1 : 1'b0;
+
     logic signed [P-1:0][7:0]  gamma_active;
     logic signed [P-1:0][31:0] beta_active;
-    assign gamma_active = weights_override ? gamma_in : gamma_rom;
-    assign beta_active  = weights_override ? beta_in  : beta_rom;
+    assign gamma_active = weights_override ? gamma_in : gamma_rom[active_layer];
+    assign beta_active  = weights_override ? beta_in  : beta_rom[active_layer];
 
     // ─── Reciprocal Square Root ROM ──────────────────────────────────────────
     logic [ROM_AW-1:0] rsqrt_addr;
@@ -242,9 +244,7 @@ module layernorm #(
                         if (mask_reg[i]) begin
                             logic signed [47:0] norm_step;
                             logic signed [47:0] scaled_step;
-                            // Multiply (x - mu) by Q8.8 rsqrt value
                             norm_step   = $signed(diff_reg[i]) * $signed({1'b0, rsqrt_val});
-                            // Apply learnable gamma scaling and beta bias
                             scaled_step = (norm_step * $signed(gamma_reg[i])) + $signed(beta_reg[i]);
                             pp_in_data[i] <= signed'(scaled_step[31:0]);
                         end else begin
@@ -256,7 +256,6 @@ module layernorm #(
                 end
 
                 DRAIN_PP: begin
-                    // Wait for post_proc pipeline to emit the rounded, saturated INT8 result
                     if (pp_out_valid) begin
                         out_valid <= 1'b1;
                         out_mask  <= pp_out_mask;

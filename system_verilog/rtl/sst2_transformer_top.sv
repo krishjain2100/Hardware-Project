@@ -16,7 +16,7 @@
 // Hardware Architecture:
 //   - On-Chip Embedding Layer (embedding_layer.sv) with TOKEN_EMBED_ROM & POS_EMBED_ROM
 //   - Ping-Pong Activation Buffers (BUF_A and BUF_B, each SEQ_LEN × D_MODEL INT8)
-//   - Single Reused Physical Encoder Block (encoder_block.sv)
+//   - Single Reused Physical Encoder Block (encoder_block.sv) with per-head & per-layer offsets
 //   - [CLS] Last-Layer Optimization (is_last_layer flag skips rows 1..N-1 in Layer 1)
 //   - Terminal Classification Head (classifier_head.sv) mapping [CLS] vector to logits
 //
@@ -116,7 +116,6 @@ module sst2_transformer_top #(
     assign ap_done  = (state == S_DONE);
 
     // ─── Ping-Pong Activation Buffers (BUF_A & BUF_B) ───────────────────────
-    // Each buffer stores SEQ_LEN rows of D_MODEL elements (signed INT8)
     logic signed [7:0] buf_a_flat_mem [0:TOTAL_ELEMENTS-1];
     logic signed [7:0] buf_b_flat_mem [0:TOTAL_ELEMENTS-1];
 
@@ -176,6 +175,7 @@ module sst2_transformer_top #(
         .D_V(D_V),
         .D_FF(D_FF),
         .P(P),
+        .NUM_LAYERS(NUM_LAYERS),
         .PROJ_MULT(PROJ_MULT),
         .PROJ_SHIFT(PROJ_SHIFT),
         .SCALE_SHIFT(SCALE_SHIFT),
@@ -253,7 +253,6 @@ module sst2_transformer_top #(
                 buf_a_flat_mem[embed_out_row * D_MODEL + embed_out_base_col + l] <= embed_out_data[l];
             end
         end else if (state == S_ENC_L1 && enc_out_valid && enc_out_row == 0) begin
-            // Layer 1 [CLS] optimization: write Row 0 into BUF_A
             for (int l = 0; l < P; l++) begin
                 buf_a_flat_mem[enc_out_base_col + l] <= enc_out_data_q[l];
             end
@@ -299,7 +298,6 @@ module sst2_transformer_top #(
                 end
 
                 S_EMBED: begin
-                    // Embedding layer writes matrix X into BUF_A
                     if (embed_done) begin
                         ld_cnt <= '0;
                         state  <= S_ENC_L0_LD;
@@ -307,7 +305,6 @@ module sst2_transformer_top #(
                 end
 
                 S_ENC_L0_LD: begin
-                    // Transfer BUF_A (all 32 rows) into encoder_block
                     enc_x_we    <= 1'b1;
                     enc_x_waddr <= ld_cnt;
                     enc_x_wdata <= buf_a_flat_mem[ld_cnt];
@@ -323,7 +320,6 @@ module sst2_transformer_top #(
                 end
 
                 S_ENC_L0: begin
-                    // Layer 0 executes on full 32 rows, writes into BUF_B
                     if (enc_done && !enc_busy) begin
                         ld_cnt <= '0;
                         state  <= S_ENC_L1_LD;
@@ -331,7 +327,6 @@ module sst2_transformer_top #(
                 end
 
                 S_ENC_L1_LD: begin
-                    // Transfer BUF_B (all 32 rows) into encoder_block
                     enc_x_we    <= 1'b1;
                     enc_x_waddr <= ld_cnt;
                     enc_x_wdata <= buf_b_flat_mem[ld_cnt];
@@ -347,9 +342,7 @@ module sst2_transformer_top #(
                 end
 
                 S_ENC_L1: begin
-                    // Layer 1 executes with [CLS] optimization (only Row 0 emitted)
                     if (enc_done && !enc_busy) begin
-                        // Load Row 0 of BUF_A into classifier cls_vec
                         for (int i = 0; i < D_MODEL; i++) begin
                             cls_vec[i] <= buf_a_flat_mem[i];
                         end
@@ -359,7 +352,6 @@ module sst2_transformer_top #(
                 end
 
                 S_CLASSIFY: begin
-                    // Classifier head runs on cls_vec
                     if (cls_done && !cls_busy) begin
                         prediction <= cls_pred;
                         logit_pos  <= cls_logit_pos;
@@ -369,7 +361,6 @@ module sst2_transformer_top #(
                 end
 
                 S_DONE: begin
-                    // Hold results until next ap_start
                     if (ap_start) begin
                         embed_start <= 1'b1;
                         state       <= S_EMBED;

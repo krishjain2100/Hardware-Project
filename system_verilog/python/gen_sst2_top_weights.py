@@ -3,12 +3,17 @@
 gen_sst2_top_weights.py
 
 Generates .mem files and bit-exact golden reference outputs for the complete
-SST-2 Sentiment Analysis Transformer top (sst2_transformer_top.sv):
-  - token_embed.mem      (VOCAB_SIZE x D_MODEL INT8)
-  - pos_embed.mem        (SEQ_LEN x D_MODEL INT8)
+SST-2 Sentiment Analysis Transformer top (sst2_transformer_top.sv) with
+distinct per-head (h = 0..NUM_HEADS-1) and per-layer (l = 0..NUM_LAYERS-1)
+weights and biases:
+  - token_embed.mem      (VOCAB_SIZE x D_MODEL INT8, row-packed)
+  - pos_embed.mem        (SEQ_LEN x D_MODEL INT8, row-packed)
   - w_cls.mem            (D_MODEL x 2 INT8)
   - b_cls.mem            (2 INT32)
-  - encoder weights:     WQ, WK, WV, WO, LN1, W1, B1, W2, B2, LN2
+  - top_wq/wk/wv.mem     (NUM_LAYERS * NUM_HEADS slices of D_MODEL x D_K)
+  - top_wo/w1/w2.mem     (NUM_LAYERS slices)
+  - top_b1/b2.mem        (NUM_LAYERS slices)
+  - top_ln1/ln2_*.mem    (NUM_LAYERS slices)
   - expected_cls_vec.mem (D_MODEL INT8: Golden Layer 1 [CLS] vector)
   - expected_logits.mem  (2 INT32: Golden [logit_neg, logit_pos])
 """
@@ -73,7 +78,6 @@ def layernorm_row(row, gamma, beta, epsilon=1, mult=1, shift=8):
 
 
 def matmul_int32(A, B):
-    """Multiply 2D integer matrices A (M x K) and B (K x N) -> (M x N)."""
     M = len(A)
     K = len(A[0])
     N = len(B[0])
@@ -95,7 +99,7 @@ def transpose_2d(M):
 
 
 def compute_encoder_golden(
-    X, Wq, Wk, Wv, Wo,
+    X, Wq_heads, Wk_heads, Wv_heads, Wo,
     gamma1, beta1,
     W1, b1, W2, b2,
     gamma2, beta2,
@@ -106,26 +110,27 @@ def compute_encoder_golden(
 ):
     T = len(X)
     DM = len(X[0])
-    DV = len(Wv[0])
-    H = DM // DV
+    H = len(Wq_heads)
 
-    # 1. MHSA
-    Q0 = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wq)]
-    K0 = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wk)]
-    V0 = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wv)]
+    # 1. MHSA across H distinct heads
+    heads_O = []
+    for h in range(H):
+        Qh = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wq_heads[h])]
+        Kh = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wk_heads[h])]
+        Vh = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wv_heads[h])]
 
-    KT0 = transpose_2d(K0)
-    S0_raw = matmul_int32(Q0, KT0)
-    S0 = [[v >> scale_shift for v in row] for row in S0_raw]
-    A0 = [softmax_row(row) for row in S0]
-    O0 = [[post_proc(v, 1, 7) for v in row] for row in matmul_int32(A0, V0)]
+        KT_h = transpose_2d(Kh)
+        S_raw = matmul_int32(Qh, KT_h)
+        Sh = [[v >> scale_shift for v in row] for row in S_raw]
+        Ah = [softmax_row(row) for row in Sh]
+        Oh = [[post_proc(v, 1, 7) for v in row] for row in matmul_int32(Ah, Vh)]
+        heads_O.append(Oh)
 
-    # Concatenate across H heads
     O_concat = []
     for r in range(T):
         row_concat = []
-        for _ in range(H):
-            row_concat.extend(O0[r])
+        for h in range(H):
+            row_concat.extend(heads_O[h][r])
         O_concat.append(row_concat)
 
     Att_X = [[post_proc(v, wo_mult, wo_shift) for v in row] for row in matmul_int32(O_concat, Wo)]
@@ -151,18 +156,24 @@ def compute_encoder_golden(
     return Y
 
 
-def write_packed_hex(path, matrix, P):
-    """Writes (K, N) weight matrix in matmul_v2 B layout: group-major (g * K + k)."""
+def pack_matrix_lines(matrix, P):
     K = len(matrix)
     N = len(matrix[0])
     cols_padded = ((N + P - 1) // P) * P
+    lines = []
+    for g in range(cols_padded // P):
+        for k in range(K):
+            chunk = [matrix[k][g * P + l] if (g * P + l) < N else 0 for l in range(P)]
+            hex_str = "".join(f"{int(val) & 0xFF:02x}" for val in reversed(chunk))
+            lines.append(hex_str)
+    return lines
 
+
+def write_packed_slices(path, slices, P):
     with open(path, "w") as f:
-        for g in range(cols_padded // P):
-            for k in range(K):
-                chunk = [matrix[k][g * P + l] if (g * P + l) < N else 0 for l in range(P)]
-                hex_str = "".join(f"{int(val) & 0xFF:02x}" for val in reversed(chunk))
-                f.write(hex_str + "\n")
+        for mat in slices:
+            for line in pack_matrix_lines(mat, P):
+                f.write(line + "\n")
 
 
 def write_packed_row_hex(path, matrix, P):
@@ -179,15 +190,15 @@ def write_packed_row_hex(path, matrix, P):
                 f.write(hex_str + "\n")
 
 
-def write_packed_bias(path, bias_vec, P):
-    N = len(bias_vec)
-    padded_len = ((N + P - 1) // P) * P
-
+def write_packed_bias_slices(path, bias_slices, P):
     with open(path, "w") as f:
-        for g in range(padded_len // P):
-            chunk = [bias_vec[g * P + l] if (g * P + l) < N else 0 for l in range(P)]
-            hex_str = "".join(f"{int(val) & 0xFFFFFFFF:08x}" for val in reversed(chunk))
-            f.write(hex_str + "\n")
+        for bias_vec in bias_slices:
+            N = len(bias_vec)
+            padded_len = ((N + P - 1) // P) * P
+            for g in range(padded_len // P):
+                chunk = [bias_vec[g * P + l] if (g * P + l) < N else 0 for l in range(P)]
+                hex_str = "".join(f"{int(val) & 0xFFFFFFFF:08x}" for val in reversed(chunk))
+                f.write(hex_str + "\n")
 
 
 def rand_mat(rng, rows, cols, low, high):
@@ -205,6 +216,7 @@ def main():
     ap.add_argument("--d-model", type=int, default=64)
     ap.add_argument("--num-heads", type=int, default=4)
     ap.add_argument("--d-ff", type=int, default=256)
+    ap.add_argument("--num-layers", type=int, default=2)
     ap.add_argument("--p", type=int, default=16)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--outdir", type=str, default="/tmp/sst2_top")
@@ -214,6 +226,7 @@ def main():
     T = args.seq_len
     DM = args.d_model
     H = args.num_heads
+    L = args.num_layers
     DK = DM // H
     DV = DM // H
     DFF = args.d_ff
@@ -242,39 +255,43 @@ def main():
         f.write(f"{int(b_cls[0]) & 0xFFFFFFFF:08x}\n")
         f.write(f"{int(b_cls[1]) & 0xFFFFFFFF:08x}\n")
 
-    # 3. Encoder Block Weights
-    Wq = rand_mat(rng, DM, DK, -scale, scale)
-    Wk = rand_mat(rng, DM, DK, -scale, scale)
-    Wv = rand_mat(rng, DM, DV, -scale, scale)
-    Wo = rand_mat(rng, DM, DM, -scale, scale)
+    # 3. Distinct Per-Layer & Per-Head Encoder Block Weights
+    Wq_layers = [[rand_mat(rng, DM, DK, -scale, scale) for _ in range(H)] for _ in range(L)]
+    Wk_layers = [[rand_mat(rng, DM, DK, -scale, scale) for _ in range(H)] for _ in range(L)]
+    Wv_layers = [[rand_mat(rng, DM, DV, -scale, scale) for _ in range(H)] for _ in range(L)]
+    Wo_layers = [rand_mat(rng, DM, DM, -scale, scale) for _ in range(L)]
 
-    write_packed_hex(os.path.join(args.outdir, "top_wq.mem"), Wq, P)
-    write_packed_hex(os.path.join(args.outdir, "top_wk.mem"), Wk, P)
-    write_packed_hex(os.path.join(args.outdir, "top_wv.mem"), Wv, P)
-    write_packed_hex(os.path.join(args.outdir, "top_wo.mem"), Wo, P)
+    write_packed_slices(os.path.join(args.outdir, "top_wq.mem"), [m for l_heads in Wq_layers for m in l_heads], P)
+    write_packed_slices(os.path.join(args.outdir, "top_wk.mem"), [m for l_heads in Wk_layers for m in l_heads], P)
+    write_packed_slices(os.path.join(args.outdir, "top_wv.mem"), [m for l_heads in Wv_layers for m in l_heads], P)
+    write_packed_slices(os.path.join(args.outdir, "top_wo.mem"), Wo_layers, P)
 
     gamma = [1] * DM
     beta  = [0] * DM
 
     with open(os.path.join(args.outdir, "top_ln1_gamma.mem"), "w") as f:
-        for val in gamma: f.write(f"{int(val) & 0xFF:02x}\n")
+        for _ in range(L):
+            for val in gamma: f.write(f"{int(val) & 0xFF:02x}\n")
     with open(os.path.join(args.outdir, "top_ln1_beta.mem"), "w") as f:
-        for val in beta: f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
+        for _ in range(L):
+            for val in beta: f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
 
-    W1 = rand_mat(rng, DM, DFF, -scale, scale)
-    b1 = rand_vec(rng, DFF, -scale, scale)
-    W2 = rand_mat(rng, DFF, DM, -scale, scale)
-    b2 = rand_vec(rng, DM, -scale, scale)
+    W1_layers = [rand_mat(rng, DM, DFF, -scale, scale) for _ in range(L)]
+    b1_layers = [rand_vec(rng, DFF, -scale, scale) for _ in range(L)]
+    W2_layers = [rand_mat(rng, DFF, DM, -scale, scale) for _ in range(L)]
+    b2_layers = [rand_vec(rng, DM, -scale, scale) for _ in range(L)]
 
-    write_packed_hex(os.path.join(args.outdir, "top_w1.mem"), W1, P)
-    write_packed_bias(os.path.join(args.outdir, "top_b1.mem"), b1, P)
-    write_packed_hex(os.path.join(args.outdir, "top_w2.mem"), W2, P)
-    write_packed_bias(os.path.join(args.outdir, "top_b2.mem"), b2, P)
+    write_packed_slices(os.path.join(args.outdir, "top_w1.mem"), W1_layers, P)
+    write_packed_bias_slices(os.path.join(args.outdir, "top_b1.mem"), b1_layers, P)
+    write_packed_slices(os.path.join(args.outdir, "top_w2.mem"), W2_layers, P)
+    write_packed_bias_slices(os.path.join(args.outdir, "top_b2.mem"), b2_layers, P)
 
     with open(os.path.join(args.outdir, "top_ln2_gamma.mem"), "w") as f:
-        for val in gamma: f.write(f"{int(val) & 0xFF:02x}\n")
+        for _ in range(L):
+            for val in gamma: f.write(f"{int(val) & 0xFF:02x}\n")
     with open(os.path.join(args.outdir, "top_ln2_beta.mem"), "w") as f:
-        for val in beta: f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
+        for _ in range(L):
+            for val in beta: f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
 
     # 4. Compute End-to-End Bit-Exact Golden Reference for tb_sst2_top Token Sequence
     base_tokens = [101, 6, 259, 1137, 2005, 118, 39, 90, 1012, 102]
@@ -287,15 +304,17 @@ def main():
         summed = [clamp8(token_embed[tid][c] + pos_embed[i][c]) for c in range(DM)]
         buf_a.append(layernorm_row(summed, gamma, beta, epsilon=1, mult=1, shift=8))
 
-    # Phase 3: Layer 0 Encoder Block (Full T rows)
+    # Phase 3: Layer 0 Encoder Block (Full T rows, Layer 0 weights)
     buf_b = compute_encoder_golden(
-        buf_a, Wq, Wk, Wv, Wo, gamma, beta, W1, b1, W2, b2, gamma, beta,
+        buf_a, Wq_layers[0], Wk_layers[0], Wv_layers[0], Wo_layers[0],
+        gamma, beta, W1_layers[0], b1_layers[0], W2_layers[0], b2_layers[0], gamma, beta,
         proj_shift=1, scale_shift=2, wo_shift=3, ln1_shift=8, fc1_shift=3, fc2_shift=3, ln2_shift=8
     )
 
-    # Phase 5: Layer 1 Encoder Block ([CLS] Row 0)
+    # Phase 5: Layer 1 Encoder Block ([CLS] Row 0, Layer 1 weights)
     layer1_full = compute_encoder_golden(
-        buf_b, Wq, Wk, Wv, Wo, gamma, beta, W1, b1, W2, b2, gamma, beta,
+        buf_b, Wq_layers[1], Wk_layers[1], Wv_layers[1], Wo_layers[1],
+        gamma, beta, W1_layers[1], b1_layers[1], W2_layers[1], b2_layers[1], gamma, beta,
         proj_shift=1, scale_shift=2, wo_shift=3, ln1_shift=8, fc1_shift=3, fc2_shift=3, ln2_shift=8
     )
     cls_vec = layer1_full[0]
@@ -312,7 +331,7 @@ def main():
         f.write(f"{logit_neg & 0xFFFFFFFF:08x}\n")
         f.write(f"{logit_pos & 0xFFFFFFFF:08x}\n")
 
-    print(f"Generated SST-2 Top .mem files in {args.outdir}")
+    print(f"Generated SST-2 Top .mem files in {args.outdir} ({L} layers x {H} heads)")
     print(f"Golden [CLS] row[0..7]: {cls_vec[:8]}")
     print(f"Golden Logits: logit_neg={logit_neg}, logit_pos={logit_pos}, pred={1 if logit_pos > logit_neg else 0}")
 

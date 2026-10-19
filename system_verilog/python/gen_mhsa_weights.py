@@ -2,8 +2,8 @@
 """
 gen_mhsa_weights.py
 
-Generates weights, input activations, and bit-exact golden reference outputs
-for Multi-Head Self-Attention (mhsa_core.sv).
+Generates distinct per-head weights, input activations, and bit-exact golden
+reference outputs for Multi-Head Self-Attention (mhsa_core.sv).
 """
 
 import os
@@ -51,43 +51,54 @@ def transpose_2d(M):
     return [list(col) for col in zip(*M)]
 
 
-def write_packed_hex(path, matrix, P):
-    """Writes (K, N) matrix packed along N dimension in rows of P elements."""
+def pack_matrix_lines(matrix, P):
+    """Returns packed hex lines for one (K, N) matrix slice in matmul_v2 B layout."""
     K = len(matrix)
     N = len(matrix[0])
     cols_padded = ((N + P - 1) // P) * P
+    lines = []
+    for g in range(cols_padded // P):
+        for k in range(K):
+            chunk = [matrix[k][g * P + l] if (g * P + l) < N else 0 for l in range(P)]
+            hex_str = "".join(f"{int(val) & 0xFF:02x}" for val in reversed(chunk))
+            lines.append(hex_str)
+    return lines
 
+
+def write_packed_slices(path, slices, P):
+    """Writes multiple per-head/per-layer (K, N) slices sequentially for b_base indexing."""
     with open(path, "w") as f:
-        for g in range(cols_padded // P):
-            for k in range(K):
-                chunk = [matrix[k][g * P + l] if (g * P + l) < N else 0 for l in range(P)]
-                hex_str = "".join(f"{int(val) & 0xFF:02x}" for val in reversed(chunk))
-                f.write(hex_str + "\n")
+        for mat in slices:
+            for line in pack_matrix_lines(mat, P):
+                f.write(line + "\n")
 
 
-def compute_mhsa_golden(X, Wq, Wk, Wv, Wo, proj_mult=1, proj_shift=1, scale_shift=7, wo_mult=1, wo_shift=3):
+def compute_mhsa_golden(X, Wq_heads, Wk_heads, Wv_heads, Wo, proj_mult=1, proj_shift=1, scale_shift=7, wo_mult=1, wo_shift=3):
     T = len(X)
-    DM = len(X[0])
-    DV = len(Wv[0])
-    H = DM // DV
+    H = len(Wq_heads)
 
-    Q0 = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wq)]
-    K0 = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wk)]
-    V0 = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wv)]
+    heads_O = []
+    heads_A = []
+    for h in range(H):
+        Qh = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wq_heads[h])]
+        Kh = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wk_heads[h])]
+        Vh = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wv_heads[h])]
 
-    S0 = [[v >> scale_shift for v in row] for row in matmul_int32(Q0, transpose_2d(K0))]
-    A0 = [softmax_row(row) for row in S0]
-    O0 = [[post_proc(v, 1, 7) for v in row] for row in matmul_int32(A0, V0)]
+        Sh = [[v >> scale_shift for v in row] for row in matmul_int32(Qh, transpose_2d(Kh))]
+        Ah = [softmax_row(row) for row in Sh]
+        Oh = [[post_proc(v, 1, 7) for v in row] for row in matmul_int32(Ah, Vh)]
+        heads_O.append(Oh)
+        heads_A.append(Ah)
 
     O_concat = []
     for r in range(T):
         row_concat = []
-        for _ in range(H):
-            row_concat.extend(O0[r])
+        for h in range(H):
+            row_concat.extend(heads_O[h][r])
         O_concat.append(row_concat)
 
     Y = [[post_proc(v, wo_mult, wo_shift) for v in row] for row in matmul_int32(O_concat, Wo)]
-    return Y, O_concat, A0
+    return Y, O_concat, heads_A[0]
 
 
 def rand_mat(rng, rows, cols, low, high):
@@ -119,11 +130,11 @@ def main():
     rng = random.Random(args.seed)
     scale = max(1, int(math.sqrt(DM)))
 
-    X  = rand_mat(rng, T, DM, -scale, scale)
-    Wq = rand_mat(rng, DM, D_K, -scale, scale)
-    Wk = rand_mat(rng, DM, D_K, -scale, scale)
-    Wv = rand_mat(rng, DM, D_V, -scale, scale)
-    Wo = rand_mat(rng, DM, DM, -scale, scale)
+    X        = rand_mat(rng, T, DM, -scale, scale)
+    Wq_heads = [rand_mat(rng, DM, D_K, -scale, scale) for _ in range(H)]
+    Wk_heads = [rand_mat(rng, DM, D_K, -scale, scale) for _ in range(H)]
+    Wv_heads = [rand_mat(rng, DM, D_V, -scale, scale) for _ in range(H)]
+    Wo       = rand_mat(rng, DM, DM, -scale, scale)
 
     os.makedirs(args.outdir, exist_ok=True)
 
@@ -135,10 +146,10 @@ def main():
     y_hex_path = os.path.join(args.outdir, "mhsa_y_golden.hex")
     y_txt_path = os.path.join(args.outdir, "mhsa_y_golden.txt")
 
-    write_packed_hex(wq_path, Wq, P)
-    write_packed_hex(wk_path, Wk, P)
-    write_packed_hex(wv_path, Wv, P)
-    write_packed_hex(wo_path, Wo, P)
+    write_packed_slices(wq_path, Wq_heads, P)
+    write_packed_slices(wk_path, Wk_heads, P)
+    write_packed_slices(wv_path, Wv_heads, P)
+    write_packed_slices(wo_path, [Wo], P)
 
     with open(x_path, "w") as f:
         for row in X:
@@ -146,7 +157,7 @@ def main():
                 f.write(f"{int(val) & 0xFF:02x}\n")
 
     Y, O_concat, A0 = compute_mhsa_golden(
-        X, Wq, Wk, Wv, Wo,
+        X, Wq_heads, Wk_heads, Wv_heads, Wo,
         proj_mult=args.proj_mult,
         proj_shift=args.proj_shift,
         scale_shift=args.scale_shift,
@@ -166,7 +177,7 @@ def main():
             f.write(f"// row {i:2d}: {row_str}\n")
 
     flat_y = [v for row in Y for v in row]
-    print(f"Generated MHSA hex and golden reference files in {args.outdir}")
+    print(f"Generated MHSA hex and golden reference files in {args.outdir} ({H} distinct heads)")
     print(f"Golden Y[0]: {Y[0]}")
     print(f"Golden Y min/max: {min(flat_y)} to {max(flat_y)}")
 

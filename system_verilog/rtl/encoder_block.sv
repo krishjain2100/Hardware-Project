@@ -5,19 +5,17 @@
 //
 // Full Architecture:
 //   1. Multi-Head Self-Attention (MHSA):
-//      Att(X) = mhsa_core(X)
+//      Att(X) = mhsa_core(X, layer_id)
 //   2. First Residual Addition:
 //      Res1 = X + Att(X) (element-wise addition, INT8 aligned & clamped)
 //   3. First LayerNorm (LN1):
-//      X_mid = layernorm(Res1, gamma1, beta1)
+//      X_mid = layernorm(Res1, gamma1^(layer_id), beta1^(layer_id))
 //   4. Feed-Forward Network (FFN):
-//      FFN(X_mid) = ffn_core(X_mid) (Linear 1 -> ReLU -> Linear 2)
+//      FFN(X_mid) = ffn_core(X_mid, layer_id) (Linear 1 -> ReLU -> Linear 2)
 //   5. Second Residual Addition:
 //      Res2 = X_mid + FFN(X_mid) (element-wise addition, INT8 aligned & clamped)
 //   6. Second LayerNorm (LN2):
-//      Y = layernorm(Res2, gamma2, beta2)
-//
-// Pure, synthesizable SystemVerilog without proprietary external IP cores.
+//      Y = layernorm(Res2, gamma2^(layer_id), beta2^(layer_id))
 // ============================================================================
 `timescale 1ns / 1ps
 
@@ -28,7 +26,8 @@ module encoder_block #(
     parameter int D_K               = D_MODEL / NUM_HEADS, // Key/query dimension
     parameter int D_V               = D_MODEL / NUM_HEADS, // Value dimension
     parameter int D_FF              = 64,     // FFN intermediate dimension (4 * d)
-    parameter int P                 = 16,     // Parallel lanes (must equal D_MODEL)
+    parameter int P                 = 16,     // Parallel lanes
+    parameter int NUM_LAYERS        = 1,      // Number of logical encoder layers sharing ROM
     // MHSA requantization parameters
     parameter logic signed [16:0] PROJ_MULT    = 17'sd1,
     parameter logic        [5:0]  PROJ_SHIFT   = 6'd1,
@@ -63,7 +62,7 @@ module encoder_block #(
     input  logic                      clk,
     input  logic                      reset,
     input  logic                      start,
-    input  logic                      layer_id = 1'b0,
+    input  logic                      layer_id      = 1'b0,
     input  logic                      is_last_layer = 1'b0,
 
     // ── Input: write X (SEQ_LEN × D_MODEL, signed int8) ───────────────────
@@ -105,7 +104,6 @@ module encoder_block #(
     logic              res1_x_we;
     logic [P-1:0][7:0] res1_x_wdata, res1_x_rdata;
 
-    // Gather logic to pack incoming byte-writes into 16-element words
     logic signed [P-2:0][7:0] x_gather;
     always_ff @(posedge clk) begin
         if (x_we && (state == IDLE)) begin
@@ -148,6 +146,7 @@ module encoder_block #(
         .D_K(D_K),
         .D_V(D_V),
         .P(P),
+        .NUM_LAYERS(NUM_LAYERS),
         .PROJ_MULT(PROJ_MULT),
         .PROJ_SHIFT(PROJ_SHIFT),
         .SCALE_SHIFT(SCALE_SHIFT),
@@ -159,6 +158,7 @@ module encoder_block #(
         .WO_FILE(WO_FILE)
     ) u_mhsa (
         .clk, .reset, .start(mhsa_start),
+        .layer_id(layer_id),
         .is_last_layer(is_last_layer),
         .x_we(x_we && (state == IDLE)),
         .x_waddr(x_waddr),
@@ -188,7 +188,6 @@ module encoder_block #(
         .row_out (res1_sum_rdata)
     );
 
-    // Pre-fetch X for Residual 1
     assign res1_x_raddr = (state == MHSA_STAGE) ? AW'(mhsa_out_row * DM_GROUPS + (mhsa_out_base_col >> LP)) : '0;
 
     logic                      res1_add_pipe_valid;
@@ -208,14 +207,12 @@ module encoder_block #(
         res1_add_pipe_mhsa  <= mhsa_out_data_q;
     end
 
-    // Compute clamped INT8 sum: res1_sum = clip(X + Att(X), -128, 127)
     always_comb begin
         res1_sum_we    = res1_add_pipe_valid;
         res1_sum_waddr = AW'(res1_add_pipe_row * DM_GROUPS + (res1_add_pipe_base >> LP));
         for (int l = 0; l < P; l++) begin
             logic signed [8:0] s;
             s = $signed(res1_add_pipe_mhsa[l]) + $signed(res1_x_rdata[l]);
-            // Saturate to signed INT8
             if (s > 9'sd127)
                 res1_sum_wdata[l] = 8'sd127;
             else if (s < -9'sd128)
@@ -237,12 +234,14 @@ module encoder_block #(
     layernorm #(
         .D(D_MODEL),
         .P(D_MODEL),
+        .NUM_LAYERS(NUM_LAYERS),
         .MULT(LN1_MULT),
         .SHIFT(LN1_SHIFT),
         .GAMMA_FILE(LN1_GAMMA_FILE),
         .BETA_FILE(LN1_BETA_FILE)
     ) u_ln1 (
         .clk, .reset, .start(ln1_start),
+        .layer_id(layer_id),
         .in_data(ln1_in_data),
         .in_mask(ln1_in_mask),
         .weights_override(1'b0),
@@ -287,6 +286,7 @@ module encoder_block #(
         .D_MODEL(D_MODEL),
         .D_FF(D_FF),
         .P(P),
+        .NUM_LAYERS(NUM_LAYERS),
         .FC1_MULT(FC1_MULT),
         .FC1_SHIFT(FC1_SHIFT),
         .FC2_MULT(FC2_MULT),
@@ -297,6 +297,7 @@ module encoder_block #(
         .B2_FILE(B2_FILE)
     ) u_ffn (
         .clk, .reset, .start(ffn_start),
+        .layer_id(layer_id),
         .is_last_layer(is_last_layer),
         .in_row_we(ffn_in_row_we),
         .in_row_addr(ffn_in_row_addr),
@@ -326,7 +327,6 @@ module encoder_block #(
         .row_out (res2_sum_rdata)
     );
 
-    // Pre-fetch X_mid for Residual 2
     assign res2_x_raddr = (state == FFN_STAGE) ? AW'(ffn_out_row * DM_GROUPS + (ffn_out_base_col >> LP)) : '0;
 
     logic                      res2_add_pipe_valid;
@@ -352,7 +352,6 @@ module encoder_block #(
         for (int l = 0; l < P; l++) begin
             logic signed [8:0] s;
             s = $signed(res2_add_pipe_ffn[l]) + $signed(res2_x_rdata[l]);
-            // Saturate to signed INT8
             if (s > 9'sd127)
                 res2_sum_wdata[l] = 8'sd127;
             else if (s < -9'sd128)
@@ -374,12 +373,14 @@ module encoder_block #(
     layernorm #(
         .D(D_MODEL),
         .P(D_MODEL),
+        .NUM_LAYERS(NUM_LAYERS),
         .MULT(LN2_MULT),
         .SHIFT(LN2_SHIFT),
         .GAMMA_FILE(LN2_GAMMA_FILE),
         .BETA_FILE(LN2_BETA_FILE)
     ) u_ln2 (
         .clk, .reset, .start(ln2_start),
+        .layer_id(layer_id),
         .in_data(ln2_in_data),
         .in_mask(ln2_in_mask),
         .weights_override(1'b0),
@@ -410,7 +411,6 @@ module encoder_block #(
     logic signed [D_MODEL-1:0][7:0] ln2_row_buf;
     logic signed [D_MODEL-1:0][7:0] ln2_out_buf;
 
-    // Direct connections from LN1 output to X_mid buffer and FFN input
     assign res2_x_we       = ln1_wr_en;
     assign res2_x_waddr    = AW'(ln1_row_cnt * DM_GROUPS + ln1_wr_cnt);
 
@@ -464,7 +464,6 @@ module encoder_block #(
                 end
 
                 MHSA_STAGE: begin
-                    // Wait for MHSA to finish and residual add pipeline to complete
                     if (mhsa_done && !mhsa_busy && !res1_add_pipe_valid) begin
                         state        <= LN1_STAGE;
                         ln1_row_cnt  <= '0;
@@ -477,12 +476,10 @@ module encoder_block #(
                 LN1_STAGE: begin
                     case (ln1_substate)
                         3'd0: begin
-                            // Issue read address to res1_sum_ram
                             res1_sum_raddr <= AW'(ln1_row_cnt * DM_GROUPS + ln1_grp_cnt);
                             ln1_substate   <= 3'd1;
                         end
                         3'd1: begin
-                            // Wait 1 cycle for BRAM read
                             ln1_substate   <= 3'd2;
                         end
                         3'd2: begin
@@ -497,7 +494,6 @@ module encoder_block #(
                             end
                         end
                         3'd3: begin
-                            // Launch LayerNorm on gathered row
                             ln1_in_data  <= ln1_row_buf;
                             ln1_in_mask  <= {D_MODEL{1'b1}};
                             ln1_start    <= 1'b1;
@@ -530,7 +526,6 @@ module encoder_block #(
                 end
 
                 FFN_STAGE: begin
-                    // Wait for FFN to finish and residual add pipeline to complete
                     if (ffn_done && !ffn_busy && !res2_add_pipe_valid) begin
                         state        <= LN2_STAGE;
                         ln2_row_cnt  <= '0;
@@ -543,12 +538,10 @@ module encoder_block #(
                 LN2_STAGE: begin
                     case (ln2_substate)
                         3'd0: begin
-                            // Issue read address to res2_sum_ram
                             res2_sum_raddr <= AW'(ln2_row_cnt * DM_GROUPS + ln2_grp_cnt);
                             ln2_substate   <= 3'd1;
                         end
                         3'd1: begin
-                            // Wait 1 cycle for BRAM read
                             ln2_substate   <= 3'd2;
                         end
                         3'd2: begin
@@ -563,7 +556,6 @@ module encoder_block #(
                             end
                         end
                         3'd3: begin
-                            // Launch LayerNorm on gathered row
                             ln2_in_data  <= ln2_row_buf;
                             ln2_in_mask  <= {D_MODEL{1'b1}};
                             ln2_start    <= 1'b1;

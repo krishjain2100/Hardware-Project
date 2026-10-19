@@ -2,7 +2,8 @@
 """
 gen_encoder_weights.py
 
-Bit-exact golden model and vector generator for the complete Transformer Encoder Block.
+Bit-exact golden model and vector generator for the complete Transformer Encoder Block
+with distinct per-head attention weights.
 """
 
 import os
@@ -72,17 +73,24 @@ def transpose_2d(M):
     return [list(col) for col in zip(*M)]
 
 
-def write_packed_hex(path, matrix, P):
+def pack_matrix_lines(matrix, P):
     K = len(matrix)
     N = len(matrix[0])
     cols_padded = ((N + P - 1) // P) * P
+    lines = []
+    for g in range(cols_padded // P):
+        for k in range(K):
+            chunk = [matrix[k][g * P + l] if (g * P + l) < N else 0 for l in range(P)]
+            hex_str = "".join(f"{int(val) & 0xFF:02x}" for val in reversed(chunk))
+            lines.append(hex_str)
+    return lines
 
+
+def write_packed_slices(path, slices, P):
     with open(path, "w") as f:
-        for g in range(cols_padded // P):
-            for k in range(K):
-                chunk = [matrix[k][g * P + l] if (g * P + l) < N else 0 for l in range(P)]
-                hex_str = "".join(f"{int(val) & 0xFF:02x}" for val in reversed(chunk))
-                f.write(hex_str + "\n")
+        for mat in slices:
+            for line in pack_matrix_lines(mat, P):
+                f.write(line + "\n")
 
 
 def write_packed_bias(path, bias_vec, P):
@@ -97,7 +105,7 @@ def write_packed_bias(path, bias_vec, P):
 
 
 def compute_encoder_golden(
-    X, Wq, Wk, Wv, Wo,
+    X, Wq_heads, Wk_heads, Wv_heads, Wo,
     gamma1, beta1,
     W1, b1, W2, b2,
     gamma2, beta2,
@@ -108,22 +116,24 @@ def compute_encoder_golden(
 ):
     T = len(X)
     DM = len(X[0])
-    DV = len(Wv[0])
-    H = DM // DV
+    H = len(Wq_heads)
 
-    Q0 = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wq)]
-    K0 = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wk)]
-    V0 = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wv)]
+    heads_O = []
+    for h in range(H):
+        Qh = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wq_heads[h])]
+        Kh = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wk_heads[h])]
+        Vh = [[post_proc(v, proj_mult, proj_shift) for v in row] for row in matmul_int32(X, Wv_heads[h])]
 
-    S0 = [[v >> scale_shift for v in row] for row in matmul_int32(Q0, transpose_2d(K0))]
-    A0 = [softmax_row(row) for row in S0]
-    O0 = [[post_proc(v, 1, 7) for v in row] for row in matmul_int32(A0, V0)]
+        Sh = [[v >> scale_shift for v in row] for row in matmul_int32(Qh, transpose_2d(Kh))]
+        Ah = [softmax_row(row) for row in Sh]
+        Oh = [[post_proc(v, 1, 7) for v in row] for row in matmul_int32(Ah, Vh)]
+        heads_O.append(Oh)
 
     O_concat = []
     for r in range(T):
         row_concat = []
-        for _ in range(H):
-            row_concat.extend(O0[r])
+        for h in range(H):
+            row_concat.extend(heads_O[h][r])
         O_concat.append(row_concat)
 
     Att_X = [[post_proc(v, wo_mult, wo_shift) for v in row] for row in matmul_int32(O_concat, Wo)]
@@ -178,11 +188,11 @@ def main():
     rng = random.Random(args.seed)
     scale = max(1, int(math.sqrt(DM)))
 
-    X  = rand_mat(rng, T, DM, -scale, scale)
-    Wq = rand_mat(rng, DM, DK, -scale, scale)
-    Wk = rand_mat(rng, DM, DK, -scale, scale)
-    Wv = rand_mat(rng, DM, DV, -scale, scale)
-    Wo = rand_mat(rng, DM, DM, -scale, scale)
+    X        = rand_mat(rng, T, DM, -scale, scale)
+    Wq_heads = [rand_mat(rng, DM, DK, -scale, scale) for _ in range(H)]
+    Wk_heads = [rand_mat(rng, DM, DK, -scale, scale) for _ in range(H)]
+    Wv_heads = [rand_mat(rng, DM, DV, -scale, scale) for _ in range(H)]
+    Wo       = rand_mat(rng, DM, DM, -scale, scale)
 
     gamma1 = [1] * DM
     beta1  = [0] * DM
@@ -202,10 +212,10 @@ def main():
             for val in row:
                 f.write(f"{int(val) & 0xFF:02x}\n")
 
-    write_packed_hex(os.path.join(args.outdir, "encoder_wq.hex"), Wq, P)
-    write_packed_hex(os.path.join(args.outdir, "encoder_wk.hex"), Wk, P)
-    write_packed_hex(os.path.join(args.outdir, "encoder_wv.hex"), Wv, P)
-    write_packed_hex(os.path.join(args.outdir, "encoder_wo.hex"), Wo, P)
+    write_packed_slices(os.path.join(args.outdir, "encoder_wq.hex"), Wq_heads, P)
+    write_packed_slices(os.path.join(args.outdir, "encoder_wk.hex"), Wk_heads, P)
+    write_packed_slices(os.path.join(args.outdir, "encoder_wv.hex"), Wv_heads, P)
+    write_packed_slices(os.path.join(args.outdir, "encoder_wo.hex"), [Wo], P)
 
     with open(os.path.join(args.outdir, "encoder_ln1_gamma.hex"), "w") as f:
         for val in gamma1:
@@ -214,9 +224,9 @@ def main():
         for val in beta1:
             f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
 
-    write_packed_hex(os.path.join(args.outdir, "encoder_w1.hex"), W1, P)
+    write_packed_slices(os.path.join(args.outdir, "encoder_w1.hex"), [W1], P)
     write_packed_bias(os.path.join(args.outdir, "encoder_b1.hex"), b1, P)
-    write_packed_hex(os.path.join(args.outdir, "encoder_w2.hex"), W2, P)
+    write_packed_slices(os.path.join(args.outdir, "encoder_w2.hex"), [W2], P)
     write_packed_bias(os.path.join(args.outdir, "encoder_b2.hex"), b2, P)
 
     with open(os.path.join(args.outdir, "encoder_ln2_gamma.hex"), "w") as f:
@@ -227,7 +237,7 @@ def main():
             f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
 
     Y, Att_X, Res1, X_mid, FFN_X, Res2 = compute_encoder_golden(
-        X, Wq, Wk, Wv, Wo,
+        X, Wq_heads, Wk_heads, Wv_heads, Wo,
         gamma1, beta1,
         W1, b1, W2, b2,
         gamma2, beta2,
@@ -245,7 +255,7 @@ def main():
                 f.write(f"{int(val) & 0xFF:02x}\n")
 
     flat_y = [v for row in Y for v in row]
-    print(f"Generated Encoder hex and golden reference files in {args.outdir}")
+    print(f"Generated Encoder hex and golden reference files in {args.outdir} ({H} distinct heads)")
     print(f"Golden Y[0]: {Y[0]}")
     print(f"Golden Y min/max: {min(flat_y)} to {max(flat_y)}")
 
