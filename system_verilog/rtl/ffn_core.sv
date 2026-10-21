@@ -38,6 +38,7 @@ module ffn_core #(
     input  logic                      start,
     input  logic                      layer_id      = 1'b0,
     input  logic                      is_last_layer = 1'b0,
+    input  logic                      kv_cache_en   = 1'b0,
 
     // ── Input: write X_mid in packed rows (SEQ_LEN × DM_GROUPS, signed int8)
     input  logic                      in_row_we,
@@ -182,11 +183,11 @@ module ffn_core #(
     // Matrix Dimension Mux
     always_comb begin
         if (state == FC1_STAGE) begin
-            mm_m     = is_last_layer ? 16'd1 : 16'(SEQ_LEN);
+            mm_m     = (is_last_layer || kv_cache_en) ? 16'd1 : 16'(SEQ_LEN);
             mm_k_dim = 16'(D_MODEL);
             mm_n     = 16'(D_FF);
         end else begin // FC2_STAGE
-            mm_m     = is_last_layer ? 16'd1 : 16'(SEQ_LEN);
+            mm_m     = (is_last_layer || kv_cache_en) ? 16'd1 : 16'(SEQ_LEN);
             mm_k_dim = 16'(D_FF);
             mm_n     = 16'(D_MODEL);
         end

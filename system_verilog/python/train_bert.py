@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-train_sst2.py
+train_bert.py
 
-PyTorch training pipeline for INT8 SST-2 Sentiment Transformer.
-Trains a 2-layer, 4-head, 64-hidden-dimension Transformer directly on the
+PyTorch training pipeline for INT8 BERT Transformer on SST-2 Sentiment dataset.
+Trains a 2-layer, 4-head, 64-hidden-dimension BERT model directly on the
 Stanford Sentiment Treebank (SST-2) dataset, quantizes the parameters into
 signed INT8 weights and INT32 biases matching hardware RTL specifications,
-and exports all .mem hex tables for sst2_transformer_top.sv.
+and exports all .mem hex tables for bert_encoder_top.sv.
 """
 
 import os

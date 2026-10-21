@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# train_tinystories.sh
+#
+# Trains TinyStories GPT Decoder Model in PyTorch & Exports RTL Weights
+#
+# Usage:
+#   ./train_tinystories.sh [EPOCHS] [MAX_STEPS] [LEARNING_RATE]
+# Example:
+#   ./train_tinystories.sh 3 600 3e-3
+# ==============================================================================
+
+set -e
+cd "$(dirname "$0")"
+
+EPOCHS="${1:-3}"
+MAX_STEPS="${2:-600}"
+LR="${3:-3e-3}"
+
+DATA_DIR="data/tinystories"
+DATA_FILE="$DATA_DIR/TinyStories-subset.txt"
+MEM_DIR="mem/tinystories"
+VOCAB_FILE="$DATA_DIR/vocab.json"
+
+mkdir -p "$DATA_DIR"
+mkdir -p "$MEM_DIR"
+
+PYTHON_BIN="python3"
+for cand in /Users/krishjain/miniforge3/envs/assign1/bin/python3 /Users/krishjain/miniforge3/bin/python3; do
+    if [ -x "$cand" ] && "$cand" -c "import torch" 2>/dev/null; then
+        PYTHON_BIN="$cand"
+        break
+    fi
+done
+
+echo "================================================================================"
+echo "  TinyStories GPT Decoder: PyTorch Model Training & Weight Export"
+echo "================================================================================"
+echo "Python binary: $PYTHON_BIN"
+echo "Epochs:        $EPOCHS"
+echo "Max Steps:     $MAX_STEPS"
+echo "Learning Rate: $LR"
+
+# Download dataset if needed
+if [ ! -f "$DATA_FILE" ]; then
+    echo "==> Downloading TinyStories dataset subset (~2MB)..."
+    curl -s -L -r 0-2000000 \
+        https://huggingface.co/datasets/roneneldan/TinyStories/resolve/main/TinyStories-valid.txt \
+        -o "$DATA_FILE"
+fi
+
+echo "==> Starting PyTorch Training & Weight Export..."
+$PYTHON_BIN python/train_tinystories.py \
+    --data-file "$DATA_FILE" \
+    --vocab-file "$VOCAB_FILE" \
+    --outdir "$MEM_DIR" \
+    --epochs "$EPOCHS" \
+    --max-steps "$MAX_STEPS" \
+    --lr "$LR"
+
+echo "================================================================================"
+echo ">>> SUCCESS: Model trained and all weights exported to $MEM_DIR! <<<"
+echo "You can now run inference and verification using:"
+echo "    ./verify_tinystories.sh \"once upon a time there was\""
+echo "================================================================================"

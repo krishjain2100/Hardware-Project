@@ -1,7 +1,8 @@
 // ============================================================================
-// sst2_transformer_top.sv
+// bert_encoder_top.sv
 //
-// Complete Synthesizable Top-Level Architecture for INT8 SST-2 Sentiment Transformer.
+// Complete Synthesizable Top-Level Architecture for INT8 BERT Transformer.
+// (Configured for SST-2 Sentiment Classification).
 //
 // Features & Specifications:
 //   - Parameterized for power-of-two golden specifications:
@@ -23,38 +24,39 @@
 // 100% pure SystemVerilog (no vendor IP blocks) synthesizable & verifiable on macOS.
 // ============================================================================
 `timescale 1ns / 1ps
+`include "bert_params.svh"
 
-module sst2_transformer_top #(
-    parameter int VOCAB_SIZE       = 2048,
-    parameter int SEQ_LEN          = 32,
-    parameter int D_MODEL          = 64,
-    parameter int NUM_HEADS        = 4,
-    parameter int D_K              = D_MODEL / NUM_HEADS, // 16
-    parameter int D_V              = D_MODEL / NUM_HEADS, // 16
-    parameter int D_FF             = 256,                 // 4 * D_MODEL
-    parameter int P                = 16,                  // Hardware lane width
-    parameter int NUM_LAYERS       = 2,
-    parameter int NUM_CLASSES      = 2,
-    parameter int VOCAB_AW         = (VOCAB_SIZE > 1) ? $clog2(VOCAB_SIZE) : 1, // 11
+module bert_encoder_top #(
+    parameter int VOCAB_SIZE       = `BERT_VOCAB_SIZE,
+    parameter int SEQ_LEN          = `BERT_SEQ_LEN,
+    parameter int D_MODEL          = `BERT_D_MODEL,
+    parameter int NUM_HEADS        = `BERT_NUM_HEADS,
+    parameter int D_K              = `BERT_D_K,
+    parameter int D_V              = `BERT_D_V,
+    parameter int D_FF             = `BERT_D_FF,
+    parameter int P                = `BERT_P,
+    parameter int NUM_LAYERS       = `BERT_NUM_LAYERS,
+    parameter int NUM_CLASSES      = `BERT_NUM_CLASSES,
+    parameter int VOCAB_AW         = `BERT_VOCAB_AW,
     // Requantization parameters
-    parameter logic signed [16:0] PROJ_MULT    = 17'sd1,
-    parameter logic        [5:0]  PROJ_SHIFT   = 6'd1,
-    parameter int                 SCALE_SHIFT  = 2,       // sqrt(16) = 4 -> shift >> 2
-    parameter logic signed [16:0] WO_MULT      = 17'sd1,
-    parameter logic        [5:0]  WO_SHIFT     = 6'd3,
-    parameter logic signed [16:0] LN1_MULT     = 17'sd1,
-    parameter logic        [5:0]  LN1_SHIFT    = 6'd8,
-    parameter logic signed [16:0] FC1_MULT     = 17'sd1,
-    parameter logic        [5:0]  FC1_SHIFT    = 6'd3,
-    parameter logic signed [16:0] FC2_MULT     = 17'sd1,
-    parameter logic        [5:0]  FC2_SHIFT    = 6'd3,
-    parameter logic signed [16:0] LN2_MULT     = 17'sd1,
-    parameter logic        [5:0]  LN2_SHIFT    = 6'd8,
+    parameter logic signed [16:0] PROJ_MULT    = `BERT_PROJ_MULT,
+    parameter logic        [5:0]  PROJ_SHIFT   = `BERT_PROJ_SHIFT,
+    parameter int                 SCALE_SHIFT  = `BERT_SCALE_SHIFT,
+    parameter logic signed [16:0] WO_MULT      = `BERT_WO_MULT,
+    parameter logic        [5:0]  WO_SHIFT     = `BERT_WO_SHIFT,
+    parameter logic signed [16:0] LN1_MULT     = `BERT_LN1_MULT,
+    parameter logic        [5:0]  LN1_SHIFT    = `BERT_LN1_SHIFT,
+    parameter logic signed [16:0] FC1_MULT     = `BERT_FC1_MULT,
+    parameter logic        [5:0]  FC1_SHIFT    = `BERT_FC1_SHIFT,
+    parameter logic signed [16:0] FC2_MULT     = `BERT_FC2_MULT,
+    parameter logic        [5:0]  FC2_SHIFT    = `BERT_FC2_SHIFT,
+    parameter logic signed [16:0] LN2_MULT     = `BERT_LN2_MULT,
+    parameter logic        [5:0]  LN2_SHIFT    = `BERT_LN2_SHIFT,
     // File paths
-    parameter TOKEN_EMBED_FILE     = "token_embed.mem",
-    parameter POS_EMBED_FILE       = "pos_embed.mem",
-    parameter W_CLS_FILE           = "w_cls.mem",
-    parameter B_CLS_FILE           = "b_cls.mem",
+    parameter TOKEN_EMBED_FILE     = `BERT_TOKEN_EMBED_FILE,
+    parameter POS_EMBED_FILE       = `BERT_POS_EMBED_FILE,
+    parameter W_CLS_FILE           = `BERT_W_CLS_FILE,
+    parameter B_CLS_FILE           = `BERT_B_CLS_FILE,
     parameter WQ_FILE              = "",
     parameter WK_FILE              = "",
     parameter WV_FILE              = "",
@@ -138,8 +140,8 @@ module sst2_transformer_top #(
         .LN_SHIFT(LN1_SHIFT),
         .TOKEN_EMBED_FILE(TOKEN_EMBED_FILE),
         .POS_EMBED_FILE(POS_EMBED_FILE),
-        .LN_GAMMA_FILE(EMBED_LN_GAMMA_FILE != "" ? EMBED_LN_GAMMA_FILE : LN1_GAMMA_FILE),
-        .LN_BETA_FILE(EMBED_LN_BETA_FILE != "" ? EMBED_LN_BETA_FILE : LN1_BETA_FILE)
+        .LN_GAMMA_FILE(EMBED_LN_GAMMA_FILE),
+        .LN_BETA_FILE(EMBED_LN_BETA_FILE)
     ) u_embed (
         .clk, .reset, .start(embed_start),
         .token_ids(token_ids),
@@ -373,3 +375,4 @@ module sst2_transformer_top #(
     end
 
 endmodule
+

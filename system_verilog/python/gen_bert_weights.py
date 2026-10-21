@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-gen_sst2_top_weights.py
+gen_bert_weights.py
 
 Generates .mem files and bit-exact golden reference outputs for the complete
-SST-2 Sentiment Analysis Transformer top (sst2_transformer_top.sv) with
+BERT Sentiment Transformer top (bert_encoder_top.sv) with
 distinct per-head (h = 0..NUM_HEADS-1) and per-layer (l = 0..NUM_LAYERS-1)
 weights and biases:
   - token_embed.mem      (VOCAB_SIZE x D_MODEL INT8, row-packed)

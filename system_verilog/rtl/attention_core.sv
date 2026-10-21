@@ -45,6 +45,9 @@ module attention_core #(
     input  logic start,
     input  logic layer_id      = 1'b0,
     input  logic is_last_layer = 1'b0,
+    input  logic kv_cache_en   = 1'b0,
+    input  logic is_causal     = 1'b0,
+    input  logic [15:0] cur_pos = 16'd0,
 
     // ── Input: write X (SEQ_LEN × D_MODEL, int8) before asserting start ──
     input  logic        x_we,
@@ -78,12 +81,20 @@ localparam int WV_SLICE    = DV_GROUPS * D_MODEL;
 localparam int WQ_DEPTH    = TOTAL_SLOTS * WQ_SLICE;
 localparam int WK_DEPTH    = TOTAL_SLOTS * WK_SLICE;
 localparam int WV_DEPTH    = TOTAL_SLOTS * WV_SLICE;
-localparam int QK_DEPTH    = SEQ_LEN * DK_GROUPS;
-localparam int KT_DEPTH    = SEQ_GROUPS * D_K;
-localparam int V_DEPTH     = DV_GROUPS * SEQ_LEN;
+localparam int QK_DEPTH    = NUM_LAYERS * SEQ_LEN * DK_GROUPS;
+localparam int KT_DEPTH    = NUM_LAYERS * SEQ_GROUPS * D_K;
+localparam int V_DEPTH     = NUM_LAYERS * DV_GROUPS * SEQ_LEN;
 localparam int S_DEPTH     = SEQ_LEN * SEQ_GROUPS;
 localparam int A_DEPTH     = SEQ_LEN * SEQ_GROUPS;
 localparam int AW          = 16;
+
+logic [AW-1:0] layer_offset_k;
+logic [AW-1:0] layer_offset_kt;
+logic [AW-1:0] layer_offset_v;
+
+assign layer_offset_k  = (NUM_LAYERS > 1 && layer_id) ? AW'(SEQ_LEN * DK_GROUPS) : '0;
+assign layer_offset_kt = (NUM_LAYERS > 1 && layer_id) ? AW'(SEQ_GROUPS * D_K) : '0;
+assign layer_offset_v  = (NUM_LAYERS > 1 && layer_id) ? AW'(DV_GROUPS * SEQ_LEN) : '0;
 
 // ─── FSM ──────────────────────────────────────────────────────────────────────
 typedef enum logic [3:0] {
@@ -147,17 +158,17 @@ matmul_v2 #(.P(P), .ZERO_SKIP(1'b0), .AW(AW), .BW(AW), .KW(1)) u_matmul (
 always_comb begin
     case (state)
         SCORES: begin
-            mm_m     = is_last_layer ? 16'd1 : 16'(SEQ_LEN);
+            mm_m     = (is_last_layer || kv_cache_en) ? 16'd1 : 16'(SEQ_LEN);
             mm_k_dim = 16'(D_K);
             mm_n     = 16'(SEQ_LEN);
         end
         ATTN_V: begin
-            mm_m     = is_last_layer ? 16'd1 : 16'(SEQ_LEN);
+            mm_m     = (is_last_layer || kv_cache_en) ? 16'd1 : 16'(SEQ_LEN);
             mm_k_dim = 16'(SEQ_LEN);
             mm_n     = 16'(D_V);
         end
         default: begin // PROJ_Q, PROJ_K, PROJ_V
-            mm_m     = (state == PROJ_Q && is_last_layer) ? 16'd1 : 16'(SEQ_LEN);
+            mm_m     = ((state == PROJ_Q && is_last_layer) || kv_cache_en) ? 16'd1 : 16'(SEQ_LEN);
             mm_k_dim = 16'(D_MODEL);
             mm_n     = (state == PROJ_V) ? 16'(D_V) : 16'(D_K);
         end
@@ -215,10 +226,12 @@ assign pp_in_valid = mm_c_valid && (state == PROJ_Q || state == PROJ_K || state 
 always_comb begin
     if (state == PROJ_V)
         // Col-packed write address: g * SEQ_LEN + row
-        pp_in_base = AW'((mm_c_base >> LP) * SEQ_LEN + mm_c_row);
+        pp_in_base = AW'(layer_offset_v + (mm_c_base >> LP) * SEQ_LEN + (kv_cache_en ? cur_pos : mm_c_row));
     else if (state == ATTN_V)
         pp_in_base = AW'(mm_c_row * DV_GROUPS + (mm_c_base >> LP));
-    else
+    else if (state == PROJ_K)
+        pp_in_base = AW'(layer_offset_k + ((kv_cache_en ? cur_pos : mm_c_row) * DK_GROUPS) + (mm_c_base >> LP));
+    else // PROJ_Q
         pp_in_base = AW'(mm_c_row * DK_GROUPS + (mm_c_base >> LP));
 end
 
@@ -280,7 +293,7 @@ packed_row_ram #(
 ) u_kt (
     .clk,
     .we      (kt_we_comb),
-    .row_addr(kt_we_comb ? kt_waddr_comb : mm_b_addr),
+    .row_addr(kt_we_comb ? kt_waddr_comb : AW'(layer_offset_kt + mm_b_addr)),
     .row_in  (kt_wdata_comb),
     .row_out (kt_rdata)
 );
@@ -293,7 +306,7 @@ packed_row_ram #(
 ) u_v (
     .clk,
     .we      (pp_out_valid && (state == PROJ_V)),
-    .row_addr(pp_out_valid && (state == PROJ_V) ? pp_out_base : mm_b_addr),
+    .row_addr(pp_out_valid && (state == PROJ_V) ? pp_out_base : AW'(layer_offset_v + mm_b_addr)),
     .row_in  (pp_out_q),
     .row_out (v_pack_rdata)
 );
@@ -397,10 +410,10 @@ assign tk_k_ln  = tk_k_cnt & 16'(P - 1);
 
 logic [15:0] tk_seq_idx;
 assign tk_seq_idx = tk_g * P + tk_p_cnt;
-assign k_transp_raddr = (tk_seq_idx < SEQ_LEN) ? AW'(tk_seq_idx * DK_GROUPS + tk_k_grp) : '0;
+assign k_transp_raddr = (tk_seq_idx < SEQ_LEN) ? AW'(layer_offset_k + tk_seq_idx * DK_GROUPS + tk_k_grp) : '0;
 
 assign kt_we_comb    = (state == TRANSP_K) && (tk_p_cnt == P);
-assign kt_waddr_comb = AW'(tk_g * D_K) + AW'(tk_k_cnt);
+assign kt_waddr_comb = AW'(layer_offset_kt + tk_g * D_K + tk_k_cnt);
 always_comb begin
     for (int l = 0; l < P-1; l++) kt_wdata_comb[l] = tk_gather[l];
     kt_wdata_comb[P-1] = (tk_g * P + (P - 1) < SEQ_LEN) ? $signed(k_pack_rdata[tk_k_ln]) : 8'sd0;
@@ -502,7 +515,7 @@ always_ff @(posedge clk) begin
                     state       <= TRANSP_K;
                     mm_started  <= 1'b0;
                     mm_finished <= 1'b0;
-                    tk_g        <= '0;
+                    tk_g        <= kv_cache_en ? 16'(cur_pos >> LP) : 16'd0;
                     tk_k_cnt    <= '0;
                     tk_p_cnt    <= '0;
                     tk_gather   <= '0;
@@ -523,7 +536,7 @@ always_ff @(posedge clk) begin
                     tk_p_cnt <= '0;
                     if (tk_k_cnt == 16'(D_K - 1)) begin
                         tk_k_cnt <= '0;
-                        if (tk_g == 16'(SEQ_GROUPS - 1))
+                        if (kv_cache_en || (tk_g == 16'(SEQ_GROUPS - 1)))
                             state <= SCORES;
                         else
                             tk_g <= tk_g + 1'b1;
@@ -570,7 +583,7 @@ always_ff @(posedge clk) begin
                             sm_substate <= 3'd0;
                         end else begin
                             for (int i = 0; i < SM_LANES; i++) begin
-                                sm_in_mask[i] <= (i < SEQ_LEN);
+                                sm_in_mask[i] <= (i < SEQ_LEN) && (!is_causal || (i <= ((is_last_layer || kv_cache_en) ? cur_pos : sm_row)));
                             end
                             sm_start    <= 1'b1;
                             sm_substate <= 3'd3;
@@ -589,7 +602,7 @@ always_ff @(posedge clk) begin
                             if (SEQ_GROUPS > 1) begin
                                 sm_grp      <= 16'd1;
                                 sm_substate <= 3'd4;
-                            end else if (sm_row == (is_last_layer ? 16'd0 : 16'(SEQ_LEN - 1))) begin
+                            end else if (sm_row == ((is_last_layer || kv_cache_en) ? 16'd0 : 16'(SEQ_LEN - 1))) begin
                                 state       <= ATTN_V;
                                 mm_started  <= 1'b0;
                                 mm_finished <= 1'b0;
@@ -609,7 +622,7 @@ always_ff @(posedge clk) begin
                         end
                         if (sm_grp + 1 < SEQ_GROUPS) begin
                             sm_grp <= sm_grp + 1'b1;
-                        end else if (sm_row == (is_last_layer ? 16'd0 : 16'(SEQ_LEN - 1))) begin
+                        end else if (sm_row == ((is_last_layer || kv_cache_en) ? 16'd0 : 16'(SEQ_LEN - 1))) begin
                             state       <= ATTN_V;
                             mm_started  <= 1'b0;
                             mm_finished <= 1'b0;

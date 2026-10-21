@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# run_sst2_top.sh
-# End-to-end simulation runner for sst2_transformer_top.sv and tb_sst2_top.sv
+# run_bert_top.sh
+# End-to-end simulation runner for bert_encoder_top.sv and tb_bert_encoder_top.sv
 
 set -e
 cd "$(dirname "$0")"
@@ -42,12 +42,12 @@ else
 fi
 
 echo "================================================================================"
-echo "==> 2. Generating SST-2 Top Weights, Embeddings & Classifier Biases"
+echo "==> 2. Generating BERT Model Weights, Embeddings & Classifier Biases"
 echo "================================================================================"
 if [ "${USE_TRAINED_MODEL:-0}" = "1" ] || [ "${1:-}" = "--trained" ]; then
-    echo "Using existing PyTorch-trained model weights in $OUTDIR"
+    echo "Using existing PyTorch-trained BERT model weights in $OUTDIR"
     echo "Recomputing golden reference outputs for input sentence..."
-    $PYTHON_BIN python/train_sst2.py \
+    $PYTHON_BIN python/train_bert.py \
         --outdir "$OUTDIR" \
         --vocab-size "$VOCAB_SIZE" \
         --seq-len "$SEQ_LEN" \
@@ -57,7 +57,7 @@ if [ "${USE_TRAINED_MODEL:-0}" = "1" ] || [ "${1:-}" = "--trained" ]; then
         --p "$P" \
         --export-only
 else
-    python3 python/gen_sst2_top_weights.py \
+    python3 python/gen_bert_weights.py \
         --vocab-size "$VOCAB_SIZE" \
         --seq-len "$SEQ_LEN" \
         --d-model "$D_MODEL" \
@@ -68,21 +68,21 @@ else
 fi
 
 echo "================================================================================"
-echo "==> 3. Compiling SST-2 Top-Level RTL & Verification Testbench with Icarus Verilog"
+echo "==> 3. Compiling BERT Top-Level RTL & Verification Testbench with Icarus Verilog"
 echo "================================================================================"
-iverilog -g2012 -I include -s tb_sst2_top \
-    -Ptb_sst2_top.VOCAB_SIZE="$VOCAB_SIZE" \
-    -Ptb_sst2_top.SEQ_LEN="$SEQ_LEN" \
-    -Ptb_sst2_top.D_MODEL="$D_MODEL" \
-    -Ptb_sst2_top.NUM_HEADS="$NUM_HEADS" \
-    -Ptb_sst2_top.D_FF="$D_FF" \
-    -Ptb_sst2_top.P="$P" \
-    "-Ptb_sst2_top.MEM_DIR=\"$OUTDIR\"" \
-    -o /tmp/tb_sst2_top.vvp \
-    tb/tb_sst2_top.sv \
+iverilog -g2012 -I include -s tb_bert_encoder_top \
+    -Ptb_bert_encoder_top.VOCAB_SIZE="$VOCAB_SIZE" \
+    -Ptb_bert_encoder_top.SEQ_LEN="$SEQ_LEN" \
+    -Ptb_bert_encoder_top.D_MODEL="$D_MODEL" \
+    -Ptb_bert_encoder_top.NUM_HEADS="$NUM_HEADS" \
+    -Ptb_bert_encoder_top.D_FF="$D_FF" \
+    -Ptb_bert_encoder_top.P="$P" \
+    "-Ptb_bert_encoder_top.MEM_DIR=\"$OUTDIR\"" \
+    -o /tmp/tb_bert_encoder_top.vvp \
+    tb/tb_bert_encoder_top.sv \
     rtl/*.sv
 
 echo "================================================================================"
-echo "==> 4. Running SST-2 Top Simulation"
+echo "==> 4. Running BERT Top Simulation"
 echo "================================================================================"
-vvp /tmp/tb_sst2_top.vvp
+vvp /tmp/tb_bert_encoder_top.vvp

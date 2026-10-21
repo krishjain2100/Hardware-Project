@@ -46,6 +46,9 @@ module mhsa_core #(
     input  logic start,
     input  logic layer_id      = 1'b0,
     input  logic is_last_layer = 1'b0,
+    input  logic kv_cache_en   = 1'b0,
+    input  logic is_causal     = 1'b0,
+    input  logic [15:0] cur_pos = 16'd0,
 
     // ── Input: write X (SEQ_LEN × D_MODEL, signed int8) ───────────────────
     input  logic        x_we,
@@ -123,6 +126,9 @@ generate
             .start(head_start[h]),
             .layer_id(layer_id),
             .is_last_layer(is_last_layer),
+            .kv_cache_en(kv_cache_en),
+            .is_causal(is_causal),
+            .cur_pos(cur_pos),
             .x_we(x_we && (state == IDLE)),
             .x_waddr(x_waddr),
             .x_wdata(x_wdata),
@@ -257,7 +263,7 @@ matmul_v2 #(.P(P), .ZERO_SKIP(1'b0), .AW(AW), .BW(AW), .KW(1)) u_matmul_wo (
     .clk(clk),
     .reset(reset),
     .start(wo_start),
-    .m_dim(is_last_layer ? 16'd1 : 16'(SEQ_LEN)),
+    .m_dim((is_last_layer || kv_cache_en) ? 16'd1 : 16'(SEQ_LEN)),
     .k_dim(16'(D_MODEL)),
     .n_dim(16'(D_MODEL)),
     .a_addr(mm_wo_a_addr),

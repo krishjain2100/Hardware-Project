@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# train_sst2.sh
-# One-click script to train the SST-2 Sentiment Analysis Transformer in PyTorch
-# and export all hardware-aligned INT8 .mem files for sst2_transformer_top.sv.
+# train_bert.sh
+# One-click script to train the BERT Transformer (on SST-2 dataset) in PyTorch
+# and export all hardware-aligned INT8 .mem files for bert_encoder_top.sv.
 
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -20,9 +20,9 @@ else
 fi
 
 echo "================================================================================"
-echo "==> Training SST-2 Transformer with PyTorch ($PYTHON)"
+echo "==> Training BERT Transformer on SST-2 with PyTorch ($PYTHON)"
 echo "================================================================================"
-$PYTHON python/train_sst2.py "$@"
+$PYTHON python/train_bert.py "$@"
 
 echo "================================================================================"
 echo "==> Training and RTL Memory Export Complete!"

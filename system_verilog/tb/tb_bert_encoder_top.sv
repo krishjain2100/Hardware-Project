@@ -1,7 +1,7 @@
 // ============================================================================
-// tb_sst2_top.sv
+// tb_bert_encoder_top.sv
 //
-// Self-contained SystemVerilog testbench for sst2_transformer_top.sv.
+// Self-contained SystemVerilog testbench for bert_encoder_top.sv.
 //
 // Verifies:
 //   1. Initialization of on-chip ROMs via .mem files.
@@ -14,18 +14,19 @@
 //   6. Emits final binary sentiment prediction (1 = Positive, 0 = Negative).
 // ============================================================================
 `timescale 1ns / 1ps
+`include "bert_params.svh"
 
-module tb_sst2_top #(
-    parameter int VOCAB_SIZE       = 2048,
-    parameter int SEQ_LEN          = 32,
-    parameter int D_MODEL          = 64,
-    parameter int NUM_HEADS        = 4,
-    parameter int D_K              = 16,
-    parameter int D_V              = 16,
-    parameter int D_FF             = 256,
-    parameter int P                = 16,
-    parameter int VOCAB_AW         = (VOCAB_SIZE > 1) ? $clog2(VOCAB_SIZE) : 1, // 11
-    parameter MEM_DIR              = "mem/sst2"
+module tb_bert_encoder_top #(
+    parameter int VOCAB_SIZE       = `BERT_VOCAB_SIZE,
+    parameter int SEQ_LEN          = `BERT_SEQ_LEN,
+    parameter int D_MODEL          = `BERT_D_MODEL,
+    parameter int NUM_HEADS        = `BERT_NUM_HEADS,
+    parameter int D_K              = `BERT_D_K,
+    parameter int D_V              = `BERT_D_V,
+    parameter int D_FF             = `BERT_D_FF,
+    parameter int P                = `BERT_P,
+    parameter int VOCAB_AW         = `BERT_VOCAB_AW,
+    parameter MEM_DIR              = `BERT_MEM_DIR
 );
 
     logic clk = 0;
@@ -43,8 +44,8 @@ module tb_sst2_top #(
     logic signed [31:0] logit_neg;
     logic [2:0] fsm_state;
 
-    // Instantiate Top-Level Transformer
-    sst2_transformer_top #(
+    // Instantiate Top-Level BERT Transformer
+    bert_encoder_top #(
         .VOCAB_SIZE(VOCAB_SIZE),
         .SEQ_LEN(SEQ_LEN),
         .D_MODEL(D_MODEL),
@@ -195,7 +196,7 @@ module tb_sst2_top #(
         repeat (3) @(posedge clk);
 
         $display("================================================================================");
-        $display("   TESTBENCH: Top-Level SST-2 Sentiment Transformer (sst2_transformer_top)");
+        $display("   TESTBENCH: Top-Level BERT Sentiment Transformer (bert_encoder_top)");
         $display("   VOCAB=%0d, SEQ_LEN=%0d, D_MODEL=%0d, HEADS=%0d, D_K=%0d, D_FF=%0d",
                  VOCAB_SIZE, SEQ_LEN, D_MODEL, NUM_HEADS, D_K, D_FF);
         $display("   [CLS] Token Sequence Ingested: [CLS]=%0d, Words=[%0d, %0d, %0d, %0d...]",
@@ -289,17 +290,18 @@ module tb_sst2_top #(
             end
 
             if (cls_errors != 0) begin
-                $fatal(1, "[FAIL] %0d bit-exact golden verification mismatches in sst2_transformer_top!", cls_errors);
+                $fatal(1, "[FAIL] %0d bit-exact golden verification mismatches in bert_encoder_top!", cls_errors);
             end else begin
                 $display("  [VERIFIED] All %0d [CLS] features and both final logits bit-exact with Python golden model!", D_MODEL);
             end
         end
 
         $display("================================================================================");
-        $display(">>> PASS: FULL SST-2 TRANSFORMER TOP SIMULATION SUCCESSFUL! <<<");
+        $display(">>> PASS: FULL BERT TRANSFORMER TOP SIMULATION SUCCESSFUL! <<<");
         $display("================================================================================");
 
         $finish;
     end
 
 endmodule
+

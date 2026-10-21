@@ -31,6 +31,8 @@ module embedding_layer #(
     input  logic                      clk,
     input  logic                      reset,
     input  logic                      start,
+    input  logic                      single_token_en = 1'b0,
+    input  logic [15:0]               cur_pos = 16'd0,
 
     // ── Input: Token IDs (array of SEQ_LEN IDs) ─────────────────────────────
     input  logic [VOCAB_AW-1:0]       token_ids [0:SEQ_LEN-1],
@@ -177,7 +179,7 @@ module embedding_layer #(
                 IDLE: begin
                     if (start) begin
                         busy    <= 1'b1;
-                        row_cnt <= '0;
+                        row_cnt <= single_token_en ? cur_pos : 16'd0;
                         grp_cnt <= '0;
                         state   <= FETCH_ROM;
                     end else begin
@@ -238,7 +240,7 @@ module embedding_layer #(
                         grp_out_cnt <= grp_out_cnt + 1;
                     end else begin
                         grp_out_cnt <= '0;
-                        if (row_cnt + 1 < SEQ_LEN) begin
+                        if (!single_token_en && (row_cnt + 1 < SEQ_LEN)) begin
                             row_cnt <= row_cnt + 1;
                             grp_cnt <= '0;
                             state   <= FETCH_ROM;
@@ -259,7 +261,7 @@ module embedding_layer #(
 
     // ─── Output Wiring ──────────────────────────────────────────────────────
     assign out_valid    = (state == STREAM_OUT);
-    assign out_row      = row_cnt;
+    assign out_row      = single_token_en ? 16'd0 : row_cnt;
     assign out_base_col = grp_out_cnt * P;
     assign out_mask     = {P{1'b1}};
 

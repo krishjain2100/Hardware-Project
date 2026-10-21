@@ -1,8 +1,8 @@
-# INT8 SST-2 Sentiment Analysis Transformer Accelerator
+# INT8 BERT Transformer Accelerator (SST-2 Sentiment Classification)
 
-This directory contains the complete, pure synthesizable SystemVerilog RTL implementation of an **INT8 Transformer Accelerator** tailored for **SST-2 (Stanford Sentiment Treebank) binary sentiment classification** (Negative = 0, Positive = 1).
+This directory contains the complete, pure synthesizable SystemVerilog RTL implementation of an **INT8 BERT Transformer Encoder Accelerator** configured for the **SST-2 (Stanford Sentiment Treebank) binary sentiment classification task** (Negative = 0, Positive = 1).
 
-The design is 100% vendor-independent RTL with zero black-box IP blocks, enabling bit-level verification and cycle-accurate simulation locally on macOS using Icarus Verilog (`iverilog`) or Verilator.
+The model architecture is a 2-layer bidirectional **BERT Encoder** with a terminal `[CLS]` classification head. SST-2 is the evaluation dataset. The design is 100% vendor-independent RTL with zero black-box IP blocks, enabling bit-level verification and cycle-accurate simulation locally on macOS using Icarus Verilog (`iverilog`) or Verilator.
 
 ---
 
@@ -12,19 +12,19 @@ To run the complete end-to-end simulation (weight/embedding generation, RTL comp
 
 ### From repository root:
 ```bash
-sh system_verilog/run_sst2_top.sh
+sh system_verilog/run_bert_top.sh
 ```
 
 ### Or inside `system_verilog/`:
 ```bash
 cd system_verilog
-./run_sst2_top.sh
+./run_bert_top.sh
 ```
 
 The script accepts optional command-line overrides for parameters:
 ```bash
-./run_sst2_top.sh [VOCAB_SIZE] [SEQ_LEN] [D_MODEL] [NUM_HEADS] [D_FF] [P]
-# Default: ./run_sst2_top.sh 2048 32 64 4 256 16
+./run_bert_top.sh [VOCAB_SIZE] [SEQ_LEN] [D_MODEL] [NUM_HEADS] [D_FF] [P]
+# Default: ./run_bert_top.sh 2048 32 64 4 256 16
 ```
 
 ---
@@ -55,7 +55,7 @@ All model and hardware dimensions are power-of-two values chosen so that every l
 
 ## 3. Top-Level Datapath & Ping-Pong Memory Architecture
 
-The top-level wrapper ([`sst2_transformer_top.sv`](rtl/sst2_transformer_top.sv)) folds 2 logical encoder layers onto a single physical [`encoder_block.sv`](rtl/encoder_block.sv) using ping-pong activation buffers:
+The top-level wrapper ([`bert_encoder_top.sv`](rtl/bert_encoder_top.sv)) folds 2 logical encoder layers onto a single physical [`encoder_block.sv`](rtl/encoder_block.sv) using ping-pong activation buffers:
 
 ```
 [Token IDs] -> embedding_layer -> BUF_A (32x64)

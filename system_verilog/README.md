@@ -1,10 +1,30 @@
 # SystemVerilog Deep Learning Accelerators
 
-## INT8 SST-2 Sentiment Analysis Transformer
+## INT8 TinyStories GPT Autoregressive Decoder (with KV-Cache)
 
-See [`TRANSFORMER_README.md`](TRANSFORMER_README.md) for full architectural specifications, mathematical formulations, `[CLS]` last-layer optimization benchmarks, and RTL datapath details.
+See [`GPT_README.md`](GPT_README.md) for full architectural specifications, causal attention mathematics, hardware KV-Cache microarchitecture, cycle speedup benchmarks, and bit-exact PyTorch verification.
 
-`rtl/sst2_transformer_top.sv` implements an end-to-end INT8 Transformer classifier:
+`rtl/gpt_decoder_top.sv` implements an end-to-end INT8 GPT Autoregressive Decoder:
+
+```text
+Prompt Token IDs -> embedding_layer (single_token_en / full seq) -> BUF_A
+ -> decoder_block (Layer 0, layer-folded + KV-cache append) -> BUF_B
+ -> decoder_block (Layer 1, layer-folded + KV-cache append) -> BUF_A
+ -> lm_head (1x64 . 64x512 projection + streaming argmax) -> next_token_id
+ -> append to token_id_mem[cur_pos + 1], loop until MAX_GEN_LEN or EOS
+```
+
+Run hardware inference & verification on any prompt (~4s):
+
+```sh
+./verify_tinystories.sh "once upon a time there was" 2
+```
+
+## INT8 BERT Transformer Encoder (SST-2 Sentiment Classification)
+
+See [`BERT_README.md`](BERT_README.md) for full architectural specifications, mathematical formulations, `[CLS]` last-layer optimization benchmarks, and RTL datapath details.
+
+`rtl/bert_encoder_top.sv` implements an end-to-end INT8 BERT Transformer classifier:
 
 ```text
 32 Token IDs -> embedding_layer (Token+Pos ROM + LayerNorm) -> BUF_A
@@ -16,7 +36,7 @@ See [`TRANSFORMER_README.md`](TRANSFORMER_README.md) for full architectural spec
 Run the end-to-end simulation with:
 
 ```sh
-sh system_verilog/run_sst2_top.sh
+sh system_verilog/run_bert_top.sh
 ```
 
 ## Audio spectrogram CNN
