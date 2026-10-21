@@ -299,8 +299,14 @@ def main():
             for val in beta: f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
 
     # 4. Compute End-to-End Bit-Exact Golden Reference for tb_sst2_top Token Sequence
-    base_tokens = [101, 6, 259, 1137, 2005, 118, 39, 90, 1012, 102]
-    token_ids = [base_tokens[i] % V if i < len(base_tokens) else 0 for i in range(T)]
+    input_tokens_path = os.path.join(args.outdir, "input_tokens.mem")
+    token_ids = []
+    if os.path.exists(input_tokens_path):
+        with open(input_tokens_path) as f:
+            token_ids = [int(line.strip(), 16) % V for line in f if line.strip()][:T]
+    if len(token_ids) < T:
+        base_tokens = [101, 6, 259, 1137, 2005, 118, 39, 90, 1012, 102]
+        token_ids = [base_tokens[i] % V if i < len(base_tokens) else 0 for i in range(T)]
 
     # Phase 1: Embedding Layer (saturating add + LayerNorm)
     buf_a = []

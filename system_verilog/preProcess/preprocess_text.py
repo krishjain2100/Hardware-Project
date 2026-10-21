@@ -16,6 +16,7 @@ Token Format:
 import os
 import re
 import sys
+import json
 import argparse
 
 # ─── Standard Special Tokens ─────────────────────────────────────────────────
@@ -108,10 +109,17 @@ FIXED_VOCAB = {
 }
 
 
-def build_vocab(vocab_size=2048):
-    """Builds a deterministic vocabulary table of size vocab_size."""
-    vocab = dict(FIXED_VOCAB)
-    return vocab
+def build_vocab(vocab_size=2048, vocab_file=None):
+    """
+    Builds vocabulary table. If vocab_file exists (e.g. vocab.json from train_sst2.py),
+    loads and returns the full corpus vocabulary mapping.
+    Otherwise falls back to FIXED_VOCAB.
+    Returns: (vocab_dict, is_fallback)
+    """
+    if vocab_file and os.path.exists(vocab_file):
+        with open(vocab_file, "r", encoding="utf-8") as f:
+            return json.load(f), False
+    return dict(FIXED_VOCAB), True
 
 
 def hash_token(word, vocab_size=2048):
@@ -123,7 +131,7 @@ def hash_token(word, vocab_size=2048):
     return 200 + (h % (vocab_size - 200))
 
 
-def tokenize_sentence(text, vocab, max_len=32, vocab_size=2048):
+def tokenize_sentence(text, vocab, max_len=32, vocab_size=2048, use_hash_fallback=False):
     """
     Tokenizes a raw text string into token IDs.
     Returns:
@@ -144,9 +152,12 @@ def tokenize_sentence(text, vocab, max_len=32, vocab_size=2048):
         tokens.append(word)
         if word in vocab:
             tid = vocab[word]
-        else:
-            # Deterministic word hash into valid vocabulary range
+        elif use_hash_fallback:
+            # Deterministic word hash into valid vocabulary range for legacy tests
             tid = hash_token(word, vocab_size)
+        else:
+            # Out-of-vocabulary token for corpus-trained model
+            tid = vocab.get("[UNK]", UNK_ID)
         token_ids.append(tid % vocab_size)
 
     # Append [SEP]
@@ -191,6 +202,8 @@ def main():
                     help="Token sequence length (default: 32)")
     ap.add_argument("--vocab-size", type=int, default=2048,
                     help="Vocabulary size (default: 2048)")
+    ap.add_argument("--vocab-file", type=str, default=None,
+                    help="Path to vocab.json (default: checks out-dir/vocab.json then mem/sst2/vocab.json)")
     ap.add_argument("--print-sv", action="store_true",
                     help="Print SystemVerilog assignment syntax to stdout")
     args = ap.parse_args()
@@ -200,8 +213,19 @@ def main():
         with open(args.file, "r") as f:
             input_text = f.read().strip()
 
-    vocab = build_vocab(args.vocab_size)
-    tokens, token_ids = tokenize_sentence(input_text, vocab, max_len=args.seq_len, vocab_size=args.vocab_size)
+    vocab_file = args.vocab_file
+    if not vocab_file:
+        cand1 = os.path.join(args.out_dir, "vocab.json")
+        cand2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../mem/sst2/vocab.json")
+        if os.path.exists(cand1):
+            vocab_file = cand1
+        elif os.path.exists(cand2):
+            vocab_file = cand2
+
+    vocab, is_fallback = build_vocab(args.vocab_size, vocab_file)
+    tokens, token_ids = tokenize_sentence(
+        input_text, vocab, max_len=args.seq_len, vocab_size=args.vocab_size, use_hash_fallback=is_fallback
+    )
 
     mem_path = os.path.join(args.out_dir, "input_tokens.mem")
     write_mem_file(mem_path, token_ids)
@@ -212,6 +236,10 @@ def main():
     print(f"Input Sentence:  \"{input_text}\"")
     print(f"Sequence Length: {args.seq_len} tokens")
     print(f"Vocabulary Size: {args.vocab_size} (11-bit IDs, range [0, {args.vocab_size-1}])")
+    if vocab_file and not is_fallback:
+        print(f"Loaded Vocab:    {vocab_file} ({len(vocab)} words)")
+    else:
+        print("Loaded Vocab:    FIXED_VOCAB fallback (~70 words)")
     print("--------------------------------------------------------------------------------")
     print(f"Token Sequence:  {' '.join(tokens[:12])} ...")
     print(f"Token IDs:       {token_ids[:12]} ...")

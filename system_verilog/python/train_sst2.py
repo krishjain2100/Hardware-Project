@@ -508,28 +508,51 @@ def export_model_to_rtl(model, vocab, outdir, P=16):
     write_packed_slices(os.path.join(outdir, "top_w2.mem"), W2_slices, P)
     write_packed_bias_slices(os.path.join(outdir, "top_b2.mem"), b2_slices, P)
 
-    # 4. LayerNorm weights (identity scaling gamma=1, beta=0)
-    gamma = [1] * DM
-    beta = [0] * DM
+    # 4. LayerNorm weights
+    embed_ln_gamma = torch.clamp(torch.round(model.embed_ln.weight.data), -128, 127).to(torch.int8).cpu().tolist()
+    embed_ln_beta = torch.clamp(torch.round(model.embed_ln.bias.data * 256.0), -2147483648, 2147483647).to(torch.int32).cpu().tolist()
+
+    ln1_gamma_layers = []
+    ln1_beta_layers = []
+    ln2_gamma_layers = []
+    ln2_beta_layers = []
+
+    for l_idx in range(L):
+        layer = model.layers[l_idx]
+        ln1_g = torch.clamp(torch.round(layer["ln1"].weight.data), -128, 127).to(torch.int8).cpu().tolist()
+        ln1_b = torch.clamp(torch.round(layer["ln1"].bias.data * 256.0), -2147483648, 2147483647).to(torch.int32).cpu().tolist()
+        ln1_gamma_layers.append(ln1_g)
+        ln1_beta_layers.append(ln1_b)
+
+        ln2_g = torch.clamp(torch.round(layer["ln2"].weight.data), -128, 127).to(torch.int8).cpu().tolist()
+        ln2_b = torch.clamp(torch.round(layer["ln2"].bias.data * 256.0), -2147483648, 2147483647).to(torch.int32).cpu().tolist()
+        ln2_gamma_layers.append(ln2_g)
+        ln2_beta_layers.append(ln2_b)
 
     with open(os.path.join(outdir, "top_embed_ln_gamma.mem"), "w") as f:
-        for val in gamma: f.write(f"{int(val) & 0xFF:02x}\n")
+        for val in embed_ln_gamma:
+            f.write(f"{int(val) & 0xFF:02x}\n")
     with open(os.path.join(outdir, "top_embed_ln_beta.mem"), "w") as f:
-        for val in beta: f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
+        for val in embed_ln_beta:
+            f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
 
     with open(os.path.join(outdir, "top_ln1_gamma.mem"), "w") as f:
-        for _ in range(L):
-            for val in gamma: f.write(f"{int(val) & 0xFF:02x}\n")
+        for l in range(L):
+            for val in ln1_gamma_layers[l]:
+                f.write(f"{int(val) & 0xFF:02x}\n")
     with open(os.path.join(outdir, "top_ln1_beta.mem"), "w") as f:
-        for _ in range(L):
-            for val in beta: f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
+        for l in range(L):
+            for val in ln1_beta_layers[l]:
+                f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
 
     with open(os.path.join(outdir, "top_ln2_gamma.mem"), "w") as f:
-        for _ in range(L):
-            for val in gamma: f.write(f"{int(val) & 0xFF:02x}\n")
+        for l in range(L):
+            for val in ln2_gamma_layers[l]:
+                f.write(f"{int(val) & 0xFF:02x}\n")
     with open(os.path.join(outdir, "top_ln2_beta.mem"), "w") as f:
-        for _ in range(L):
-            for val in beta: f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
+        for l in range(L):
+            for val in ln2_beta_layers[l]:
+                f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
 
     # 5. Compute bit-exact golden reference outputs for RTL testbench
     input_tokens_path = os.path.join(outdir, "input_tokens.mem")
@@ -545,7 +568,7 @@ def export_model_to_rtl(model, vocab, outdir, P=16):
     for i in range(model.seq_len):
         tid = token_ids[i]
         summed = [clamp8(token_emb_q[tid][c] + pos_emb_q[i][c]) for c in range(DM)]
-        buf_a.append(layernorm_row(summed, gamma, beta, epsilon=1, mult=1, shift=8))
+        buf_a.append(layernorm_row(summed, embed_ln_gamma, embed_ln_beta, epsilon=1, mult=1, shift=8))
 
     Wq_layers = [Wq_slices[l * H : (l + 1) * H] for l in range(L)]
     Wk_layers = [Wk_slices[l * H : (l + 1) * H] for l in range(L)]
@@ -554,16 +577,16 @@ def export_model_to_rtl(model, vocab, outdir, P=16):
     # Layer 0 (full sequence)
     buf_b = compute_encoder_golden(
         buf_a, Wq_layers[0], Wk_layers[0], Wv_layers[0], Wo_slices[0],
-        gamma, beta, W1_slices[0], b1_slices[0], W2_slices[0], b2_slices[0],
-        gamma, beta,
+        ln1_gamma_layers[0], ln1_beta_layers[0], W1_slices[0], b1_slices[0], W2_slices[0], b2_slices[0],
+        ln2_gamma_layers[0], ln2_beta_layers[0],
         proj_shift=1, scale_shift=2, wo_shift=3, ln1_shift=8, fc1_shift=3, fc2_shift=3, ln2_shift=8
     )
 
     # Layer 1 ([CLS] Row 0)
     layer1 = compute_encoder_golden(
         buf_b, Wq_layers[1], Wk_layers[1], Wv_layers[1], Wo_slices[1],
-        gamma, beta, W1_slices[1], b1_slices[1], W2_slices[1], b2_slices[1],
-        gamma, beta,
+        ln1_gamma_layers[1], ln1_beta_layers[1], W1_slices[1], b1_slices[1], W2_slices[1], b2_slices[1],
+        ln2_gamma_layers[1], ln2_beta_layers[1],
         proj_shift=1, scale_shift=2, wo_shift=3, ln1_shift=8, fc1_shift=3, fc2_shift=3, ln2_shift=8
     )
     cls_vec = layer1[0]
@@ -610,6 +633,30 @@ def evaluate(model, dataloader, device):
 
 def train_model(args):
     data_dir = args.data_dir
+    checkpoint_path = os.path.join(args.outdir, "best_sst2_model.pt")
+    vocab_path = os.path.join(args.outdir, "vocab.json")
+    device = torch.device("mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu")
+
+    if args.export_only and os.path.exists(checkpoint_path):
+        print(f"\n==> Fast export mode: Loading model checkpoint from {checkpoint_path}...")
+        model = HardwareAlignedTransformer(
+            vocab_size=args.vocab_size,
+            d_model=args.d_model,
+            num_heads=args.num_heads,
+            d_ff=args.d_ff,
+            num_layers=args.num_layers,
+            seq_len=args.seq_len
+        ).to(device)
+        model.load_state_dict(torch.load(checkpoint_path, map_location=device))
+        if os.path.exists(vocab_path):
+            with open(vocab_path, "r", encoding="utf-8") as f:
+                vocab = json.load(f)
+        else:
+            train_tsv = download_sst2(data_dir)
+            vocab = build_vocab(train_tsv, vocab_size=args.vocab_size)
+        export_model_to_rtl(model, vocab, args.outdir, P=args.p)
+        return
+
     train_tsv = download_sst2(data_dir)
     dev_tsv = os.path.join(data_dir, "dev.tsv")
 
@@ -623,7 +670,6 @@ def train_model(args):
     train_loader = DataLoader(train_dataset, batch_size=args.batch_size, shuffle=True)
     dev_loader = DataLoader(dev_dataset, batch_size=args.batch_size, shuffle=False)
 
-    device = torch.device("mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu")
     print(f"\n==> Initializing SST-2 Transformer Model on device: {device}")
     model = HardwareAlignedTransformer(
         vocab_size=args.vocab_size,
@@ -641,18 +687,11 @@ def train_model(args):
     optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
 
-    checkpoint_path = os.path.join(args.outdir, "best_sst2_model.pt")
-    if args.export_only and os.path.exists(checkpoint_path):
-        print(f"\n==> Loading existing checkpoint from {checkpoint_path} for export...")
-        model.load_state_dict(torch.load(checkpoint_path, map_location=device))
-        best_acc, val_loss = evaluate(model, dev_loader, device)
-        print(f"Loaded model validation accuracy: {best_acc*100:.2f}%")
-    else:
-        print(f"\n==> Training for {args.epochs} Epochs on SST-2 ({len(train_dataset)} train samples)...")
-        best_acc = 0.0
+    print(f"\n==> Training for {args.epochs} Epochs on SST-2 ({len(train_dataset)} train samples)...")
+    best_acc = 0.0
 
-        for epoch in range(1, args.epochs + 1):
-            model.train()
+    for epoch in range(1, args.epochs + 1):
+        model.train()
         train_loss = 0.0
         train_correct = 0
         train_total = 0
@@ -685,7 +724,6 @@ def train_model(args):
     print(f"\nTraining Complete! Best Validation Accuracy: {best_acc*100:.2f}%")
 
     # Load best checkpoint
-    checkpoint_path = os.path.join(args.outdir, "best_sst2_model.pt")
     if os.path.exists(checkpoint_path):
         model.load_state_dict(torch.load(checkpoint_path, map_location=device))
 

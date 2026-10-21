@@ -18,6 +18,16 @@ D_FF=${5:-256}
 P=${6:-16}
 OUTDIR=${OUTDIR:-mem/sst2}
 
+PYTHON_BIN="${PYTHON:-python3}"
+if ! $PYTHON_BIN -c "import torch" 2>/dev/null; then
+    for cand in /Users/krishjain/miniforge3/envs/*/bin/python3 /Users/krishjain/miniforge3/bin/python3; do
+        if [ -x "$cand" ] && $cand -c "import torch" 2>/dev/null; then
+            PYTHON_BIN="$cand"
+            break
+        fi
+    done
+fi
+
 mkdir -p "$OUTDIR"
 
 echo "================================================================================"
@@ -36,6 +46,16 @@ echo "==> 2. Generating SST-2 Top Weights, Embeddings & Classifier Biases"
 echo "================================================================================"
 if [ "${USE_TRAINED_MODEL:-0}" = "1" ] || [ "${1:-}" = "--trained" ]; then
     echo "Using existing PyTorch-trained model weights in $OUTDIR"
+    echo "Recomputing golden reference outputs for input sentence..."
+    $PYTHON_BIN python/train_sst2.py \
+        --outdir "$OUTDIR" \
+        --vocab-size "$VOCAB_SIZE" \
+        --seq-len "$SEQ_LEN" \
+        --d-model "$D_MODEL" \
+        --num-heads "$NUM_HEADS" \
+        --d-ff "$D_FF" \
+        --p "$P" \
+        --export-only
 else
     python3 python/gen_sst2_top_weights.py \
         --vocab-size "$VOCAB_SIZE" \
