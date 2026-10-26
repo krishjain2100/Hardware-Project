@@ -18,6 +18,7 @@
 `define GPT_D_FF              256    // Feed-forward expansion: 4 * d_model
 `define GPT_NUM_LAYERS        2      // Logical decoder layers (folded onto 1 physical core)
 `define GPT_PROMPT_LEN        6      // Default prompt length (tokens 0..5)
+`define GPT_MAX_GEN           11     // Default max total tokens (6 prompt + 5 generated)
 
 // ─── 2. Hardware SIMD & Memory Organization ─────────────────────────────────
 `define GPT_P                 16     // SIMD lane parallelism width (16 parallel MACs)
@@ -39,27 +40,27 @@
 // ─── 4. Quantization, Fixed-Point Scaling & Arithmetic Shifts ────────────────
 // Multi-Head Causal Self-Attention (MHSA):
 `define GPT_PROJ_MULT         17'sd1 // Q, K, V projection multiplier
-`define GPT_PROJ_SHIFT        6'd1   // Q, K, V projection arithmetic right shift
-`define GPT_SCALE_SHIFT       2      // 1/sqrt(d_k) = 1/sqrt(16) = 1/4 -> shift >> 2
+`define GPT_PROJ_SHIFT        6'd5   // Q, K, V projection arithmetic right shift (cancels S_w = 32)
+`define GPT_SCALE_SHIFT       4      // Q * K^T scaling (scale 256 >> 4 = 16)
 `define GPT_DIV_SCALE_BITS    15     // Softmax fixed-point reciprocal precision
 `define GPT_SOFTMAX_MULT      17'sd127 // Softmax scaling multiplier
 `define GPT_WO_MULT           17'sd1 // Output projection W_O multiplier
-`define GPT_WO_SHIFT          6'd3   // Output projection W_O shift
+`define GPT_WO_SHIFT          6'd5   // Output projection W_O shift (cancels S_w = 32)
 
 // LayerNorm 1 & Residual 1:
 `define GPT_LN1_MULT          17'sd1 // LayerNorm 1 post_proc multiplier
-`define GPT_LN1_SHIFT         6'd8   // Cancels rsqrt Q8.8 scaling (2^8 = 256)
+`define GPT_LN1_SHIFT         6'd4   // Cancels 4 bits of rsqrt Q8.8, leaving scale 16.0 (dynamic range [-48, 48])
 `define GPT_LN_EPSILON        1      // Variance stabilization epsilon
 
 // Feed-Forward Network (FFN):
 `define GPT_FC1_MULT          17'sd1 // W1 linear projection multiplier
-`define GPT_FC1_SHIFT         6'd3   // W1 linear projection shift
+`define GPT_FC1_SHIFT         6'd5   // W1 linear projection shift (cancels S_w = 32)
 `define GPT_FC2_MULT          17'sd1 // W2 linear projection multiplier
-`define GPT_FC2_SHIFT         6'd3   // W2 linear projection shift
+`define GPT_FC2_SHIFT         6'd5   // W2 linear projection shift (cancels S_w = 32)
 
 // LayerNorm 2 & Residual 2:
 `define GPT_LN2_MULT          17'sd1 // LayerNorm 2 post_proc multiplier
-`define GPT_LN2_SHIFT         6'd8   // Cancels rsqrt Q8.8 scaling (2^8 = 256)
+`define GPT_LN2_SHIFT         6'd4   // Cancels 4 bits of rsqrt Q8.8, leaving scale 16.0
 
 // Final Language Model Head (LM_HEAD):
 `define GPT_LM_HEAD_MULT      17'sd1 // LM Head projection multiplier

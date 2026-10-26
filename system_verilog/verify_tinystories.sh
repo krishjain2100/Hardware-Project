@@ -14,7 +14,7 @@ set -e
 cd "$(dirname "$0")"
 
 PROMPT="${1:-once upon a time there was}"
-GEN_TOKENS="${2:-2}"
+GEN_TOKENS="${2:-5}"
 
 MEM_DIR="mem/tinystories"
 VOCAB_FILE="data/tinystories/vocab.json"
@@ -43,10 +43,12 @@ $PYTHON_BIN python/verify_tinystories.py \
     --mem-dir "$MEM_DIR" \
     --gen-tokens "$GEN_TOKENS"
 
+TOTAL_MAX_GEN=$((6 + GEN_TOKENS))
+
 echo "================================================================================"
-echo "==> 2. Compiling SystemVerilog RTL with Icarus Verilog"
+echo "==> 2. Compiling SystemVerilog RTL with Icarus Verilog (GPT_MAX_GEN=$TOTAL_MAX_GEN)"
 echo "================================================================================"
-iverilog -g2012 -I include -s tb_gpt_decoder_top \
+iverilog -g2012 -I include -DGPT_MAX_GEN=$TOTAL_MAX_GEN -s tb_gpt_decoder_top \
     -o /tmp/tb_gpt_decoder_top.vvp \
     tb/tb_gpt_decoder_top.sv \
     rtl/*.sv

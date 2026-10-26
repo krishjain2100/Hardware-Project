@@ -20,7 +20,7 @@ module tb_gpt_decoder_top;
     localparam int D_MODEL    = `GPT_D_MODEL;
     localparam int VOCAB_AW   = `GPT_VOCAB_AW;
     localparam int PROMPT_LEN = `GPT_PROMPT_LEN;
-    localparam int MAX_GEN    = 8; // Generate up to 8 tokens total (6 prompt + 2 generated)
+    localparam int MAX_GEN    = `GPT_MAX_GEN; // Generate up to MAX_GEN tokens total (prompt + generated)
     parameter MEM_DIR         = `GPT_MEM_DIR;
 
     logic clk;

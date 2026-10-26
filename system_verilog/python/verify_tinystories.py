@@ -236,7 +236,7 @@ def main():
     parser.add_argument("--prompt", default="once upon a time there was", help="Text prompt")
     parser.add_argument("--vocab-file", default="data/tinystories/vocab.json", help="Path to vocab.json")
     parser.add_argument("--mem-dir", default="mem/tinystories", help="Directory with .mem weights")
-    parser.add_argument("--gen-tokens", type=int, default=2, help="Number of tokens to generate")
+    parser.add_argument("--gen-tokens", type=int, default=5, help="Number of tokens to generate")
     args = parser.parse_args()
 
     tokenizer = TinyStoriesTokenizer(vocab_size=512)

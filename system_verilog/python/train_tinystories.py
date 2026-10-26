@@ -208,14 +208,14 @@ def post_proc(val_int32, mult=1, shift=0):
     return clamp8(shifted)
 
 
-def exp_lut(diff_mag, scale=127.0):
-    return int(round(scale * math.exp(-float(diff_mag))))
+def exp_lut(diff_mag, scale=127.0, step=0.125):
+    return int(round(scale * math.exp(-float(diff_mag) * step)))
 
 
-def causal_softmax_row(scores, cur_row, div_scale_bits=15):
+def causal_softmax_row(scores, cur_row, div_scale_bits=15, step=0.125):
     valid_scores = [scores[i] for i in range(cur_row + 1)]
     s_max = max(valid_scores)
-    exp_vals = [exp_lut(min(int(s_max - s), 255)) for s in valid_scores]
+    exp_vals = [exp_lut(min(int(s_max - s), 255), step=step) for s in valid_scores]
     exp_sum = sum(exp_vals)
 
     out = []
@@ -238,12 +238,12 @@ def c_div(num, den):
     return int(float(num) / float(den))
 
 
-def layernorm_row(row, gamma, beta, epsilon=1, mult=1, shift=8):
+def layernorm_row(row, gamma, beta, epsilon=1, mult=1, shift=4):
     d = len(row)
     mean = c_div(sum(row), d)
     diff = [x - mean for x in row]
     var_val = c_div(sum(df * df for df in diff), d)
-    rsqrt = rsqrt_q88(min(var_val, 1023), epsilon=epsilon)
+    rsqrt = rsqrt_q88(max(1, min(var_val, 1023)), epsilon=epsilon)
     out = []
     for i in range(d):
         norm = diff[i] * rsqrt
@@ -278,10 +278,10 @@ def compute_decoder_layer_golden(
     gamma1, beta1,
     W1, b1, W2, b2,
     gamma2, beta2,
-    proj_mult=1, proj_shift=1, scale_shift=2, wo_mult=1, wo_shift=3,
-    ln1_mult=1, ln1_shift=8,
-    fc1_mult=1, fc1_shift=3, fc2_mult=1, fc2_shift=3,
-    ln2_mult=1, ln2_shift=8
+    proj_mult=1, proj_shift=5, scale_shift=4, wo_mult=1, wo_shift=5,
+    ln1_mult=1, ln1_shift=4,
+    fc1_mult=1, fc1_shift=5, fc2_mult=1, fc2_shift=5,
+    ln2_mult=1, ln2_shift=4
 ):
     T = len(X)
     DM = len(X[0])
@@ -369,19 +369,20 @@ def write_packed_bias_slices(path, bias_slices, P):
 
 # ─── Quantization Function ───────────────────────────────────────────────────
 def quantize_weights(model, P=16):
-    """Extracts and quantizes PyTorch float weights to signed INT8 and INT32 biases."""
+    """Extracts and quantizes PyTorch float weights to signed INT8 and INT32 biases with matched fixed-point scales."""
     with torch.no_grad():
+        S_x = 16.0  # Activation scale (dynamic range target [-48, 48])
+        S_w = 32.0  # Weight scale (cancels with shift 5: 16 * 32 >> 5 = 16)
+
         # Token Embeddings: [-127, 127]
         te = model.token_embed.weight.detach().cpu()
-        te_scale = max(float(te.abs().max()) / 64.0, 1e-4)
-        token_embed = torch.clamp(torch.round(te / te_scale), -127, 127).to(torch.int8).numpy().tolist()
+        token_embed = torch.clamp(torch.round(te * S_x), -127, 127).to(torch.int8).numpy().tolist()
 
         # Position Embeddings: [-127, 127]
         pe = model.pos_embed.weight.detach().cpu()
-        pe_scale = max(float(pe.abs().max()) / 64.0, 1e-4)
-        pos_embed = torch.clamp(torch.round(pe / pe_scale), -127, 127).to(torch.int8).numpy().tolist()
+        pos_embed = torch.clamp(torch.round(pe * S_x), -127, 127).to(torch.int8).numpy().tolist()
 
-        # LayerNorm weights
+        # LayerNorm weights: identity with gamma = 1, beta = 0
         gamma = [1] * 64
         beta = [0] * 64
 
@@ -404,18 +405,12 @@ def quantize_weights(model, P=16):
                 wk_w = layer.attn.k_heads[h].weight.detach().cpu().T
                 wv_w = layer.attn.v_heads[h].weight.detach().cpu().T
 
-                # Quantize to scale appropriate for INT8 (target range [-5, 5])
-                q_s = max(float(wq_w.abs().max()) / 4.0, 1e-4)
-                k_s = max(float(wk_w.abs().max()) / 4.0, 1e-4)
-                v_s = max(float(wv_w.abs().max()) / 4.0, 1e-4)
-
-                wq_heads.append(torch.clamp(torch.round(wq_w / q_s), -127, 127).to(torch.int8).numpy().tolist())
-                wk_heads.append(torch.clamp(torch.round(wk_w / k_s), -127, 127).to(torch.int8).numpy().tolist())
-                wv_heads.append(torch.clamp(torch.round(wv_w / v_s), -127, 127).to(torch.int8).numpy().tolist())
+                wq_heads.append(torch.clamp(torch.round(wq_w * S_w), -127, 127).to(torch.int8).numpy().tolist())
+                wk_heads.append(torch.clamp(torch.round(wk_w * S_w), -127, 127).to(torch.int8).numpy().tolist())
+                wv_heads.append(torch.clamp(torch.round(wv_w * S_w), -127, 127).to(torch.int8).numpy().tolist())
 
             wo_w = layer.attn.wo.weight.detach().cpu().T  # (64, 64)
-            wo_s = max(float(wo_w.abs().max()) / 4.0, 1e-4)
-            wo = torch.clamp(torch.round(wo_w / wo_s), -127, 127).to(torch.int8).numpy().tolist()
+            wo = torch.clamp(torch.round(wo_w * S_w), -127, 127).to(torch.int8).numpy().tolist()
 
             Wq_layers.append(wq_heads)
             Wk_layers.append(wk_heads)
@@ -425,15 +420,13 @@ def quantize_weights(model, P=16):
             # FFN
             w1_w = layer.fc1.weight.detach().cpu().T  # (64, 256)
             b1_w = layer.fc1.bias.detach().cpu()
-            w1_s = max(float(w1_w.abs().max()) / 4.0, 1e-4)
-            w1 = torch.clamp(torch.round(w1_w / w1_s), -127, 127).to(torch.int8).numpy().tolist()
-            b1 = torch.clamp(torch.round(b1_w / (w1_s * 10.0)), -2147483648, 2147483647).to(torch.int32).numpy().tolist()
+            w1 = torch.clamp(torch.round(w1_w * S_w), -127, 127).to(torch.int8).numpy().tolist()
+            b1 = torch.clamp(torch.round(b1_w * S_x * S_w), -2147483648, 2147483647).to(torch.int32).numpy().tolist()
 
             w2_w = layer.fc2.weight.detach().cpu().T  # (256, 64)
             b2_w = layer.fc2.bias.detach().cpu()
-            w2_s = max(float(w2_w.abs().max()) / 4.0, 1e-4)
-            w2 = torch.clamp(torch.round(w2_w / w2_s), -127, 127).to(torch.int8).numpy().tolist()
-            b2 = torch.clamp(torch.round(b2_w / (w2_s * 10.0)), -2147483648, 2147483647).to(torch.int32).numpy().tolist()
+            w2 = torch.clamp(torch.round(w2_w * S_w), -127, 127).to(torch.int8).numpy().tolist()
+            b2 = torch.clamp(torch.round(b2_w * S_x * S_w), -2147483648, 2147483647).to(torch.int32).numpy().tolist()
 
             W1_layers.append(w1)
             b1_layers.append(b1)
@@ -443,9 +436,8 @@ def quantize_weights(model, P=16):
         # LM Head
         w_lm_w = model.lm_head.weight.detach().cpu().T  # (64, 512)
         b_lm_w = model.lm_head.bias.detach().cpu()
-        lm_s = max(float(w_lm_w.abs().max()) / 4.0, 1e-4)
-        W_lm = torch.clamp(torch.round(w_lm_w / lm_s), -127, 127).to(torch.int8).numpy().tolist()
-        b_lm = torch.clamp(torch.round(b_lm_w / (lm_s * 10.0)), -2147483648, 2147483647).to(torch.int32).numpy().tolist()
+        W_lm = torch.clamp(torch.round(w_lm_w * S_w), -127, 127).to(torch.int8).numpy().tolist()
+        b_lm = torch.clamp(torch.round(b_lm_w * S_x * S_w), -2147483648, 2147483647).to(torch.int32).numpy().tolist()
         # Suppress special tokens from being generated by LM head
         b_lm[PAD_ID] = -200000
         b_lm[UNK_ID] = -200000
@@ -465,7 +457,7 @@ def quantize_weights(model, P=16):
         "W2_layers": W2_layers,
         "b2_layers": b2_layers,
         "W_lm": W_lm,
-        "b_lm": b_lm,
+        "b_lm": b_lm
     }
 
 
@@ -549,20 +541,20 @@ def run_bit_exact_simulation(quant_data, prompt_tokens, max_gen_len, outdir):
         for i in range(T):
             tid = seq[i]
             summed = [clamp8(token_embed[tid][c] + pos_embed[i][c]) for c in range(DM)]
-            buf_a.append(layernorm_row(summed, gamma, beta, epsilon=1, mult=1, shift=8))
+            buf_a.append(layernorm_row(summed, gamma, beta, epsilon=1, mult=1, shift=4))
 
         # 2. Layer 0
         buf_b = compute_decoder_layer_golden(
             buf_a, Wq_layers[0], Wk_layers[0], Wv_layers[0], Wo_layers[0],
             gamma, beta, W1_layers[0], b1_layers[0], W2_layers[0], b2_layers[0], gamma, beta,
-            proj_shift=1, scale_shift=2, wo_shift=3, ln1_shift=8, fc1_shift=3, fc2_shift=3, ln2_shift=8
+            proj_shift=5, scale_shift=4, wo_shift=5, ln1_shift=4, fc1_shift=5, fc2_shift=5, ln2_shift=4
         )
 
         # 3. Layer 1
         layer1_out = compute_decoder_layer_golden(
             buf_b, Wq_layers[1], Wk_layers[1], Wv_layers[1], Wo_layers[1],
             gamma, beta, W1_layers[1], b1_layers[1], W2_layers[1], b2_layers[1], gamma, beta,
-            proj_shift=1, scale_shift=2, wo_shift=3, ln1_shift=8, fc1_shift=3, fc2_shift=3, ln2_shift=8
+            proj_shift=5, scale_shift=4, wo_shift=5, ln1_shift=4, fc1_shift=5, fc2_shift=5, ln2_shift=4
         )
 
         # 4. LM Head
@@ -596,12 +588,12 @@ def main():
     parser.add_argument("--data-file", default="data/tinystories/TinyStories-subset.txt", help="Path to text dataset")
     parser.add_argument("--vocab-file", default="data/tinystories/vocab.json", help="Path to save vocab")
     parser.add_argument("--outdir", default="mem/tinystories", help="Output directory for .mem files")
-    parser.add_argument("--epochs", type=int, default=3, help="Training epochs")
-    parser.add_argument("--batch-size", type=int, default=32, help="Batch size")
-    parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate")
-    parser.add_argument("--max-steps", type=int, default=500, help="Max training batches")
-    parser.add_argument("--prompt", default="once upon a time there was a dog", help="Inference prompt")
-    parser.add_argument("--gen-tokens", type=int, default=2, help="Tokens to generate")
+    parser.add_argument("--epochs", type=int, default=5, help="Training epochs")
+    parser.add_argument("--batch-size", type=int, default=64, help="Batch size")
+    parser.add_argument("--lr", type=float, default=2e-3, help="Learning rate")
+    parser.add_argument("--max-steps", type=int, default=2500, help="Max training batches (0 for full epochs)")
+    parser.add_argument("--prompt", default="once upon a time there was", help="Inference prompt")
+    parser.add_argument("--gen-tokens", type=int, default=5, help="Tokens to generate")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu"))
@@ -624,6 +616,7 @@ def main():
     dataloader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True)
 
     # 3. Initialize Model
+    torch.manual_seed(42)
     print("==> Initializing TinyStories GPT (2-Layer, 4-Head, D=64, D_FF=256)...")
     model = TinyStoriesGPT(
         vocab_size=512, seq_len=32, d_model=64, num_heads=4, d_ff=256, num_layers=2
@@ -635,8 +628,10 @@ def main():
     # 4. Training Loop
     criterion = nn.CrossEntropyLoss(ignore_index=PAD_ID)
     optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
+    total_planned_steps = min(len(dataloader) * args.epochs, args.max_steps) if args.max_steps > 0 else (len(dataloader) * args.epochs)
+    scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=total_planned_steps, eta_min=1e-5)
 
-    print(f"\n==> Starting PyTorch Training for {args.epochs} epochs...")
+    print(f"\n==> Starting PyTorch Training for {args.epochs} epochs ({total_planned_steps} max steps)...")
     step_count = 0
     for epoch in range(1, args.epochs + 1):
         model.train()
@@ -650,19 +645,28 @@ def main():
             logits = model(x_b)  # (B, T, V)
             loss = criterion(logits.view(-1, 512), y_b.view(-1))
             loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
+            scheduler.step()
 
             total_loss += loss.item()
             batches += 1
             step_count += 1
 
-            if step_count >= args.max_steps:
+            if batches % 100 == 0 or batches == len(dataloader):
+                cur_loss = total_loss / batches
+                cur_perp = math.exp(min(cur_loss, 20.0))
+                cur_lr = scheduler.get_last_lr()[0]
+                print(f"    [Epoch {epoch}/{args.epochs} | Step {step_count}/{total_planned_steps}] Loss: {cur_loss:.4f} | PPL: {cur_perp:.2f} | LR: {cur_lr:.2e}")
+
+            if args.max_steps > 0 and step_count >= args.max_steps:
                 break
 
         avg_loss = total_loss / max(1, batches)
         perplexity = math.exp(min(avg_loss, 20.0))
-        print(f"    Epoch {epoch}/{args.epochs}: Loss = {avg_loss:.4f}, Perplexity = {perplexity:.2f} ({batches} batches)")
-        if step_count >= args.max_steps:
+        print(f"  >>> Epoch {epoch}/{args.epochs} Complete: Avg Loss = {avg_loss:.4f}, Perplexity = {perplexity:.2f} ({batches} batches) <<<\n")
+        if args.max_steps > 0 and step_count >= args.max_steps:
+            print(f"  Reached max training steps ({args.max_steps}). Finishing training.")
             break
 
     # 5. Quantize and Export Weights to RTL format

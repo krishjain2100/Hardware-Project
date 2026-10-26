@@ -13,9 +13,10 @@
 set -e
 cd "$(dirname "$0")"
 
-EPOCHS="${1:-3}"
-MAX_STEPS="${2:-600}"
-LR="${3:-3e-3}"
+EPOCHS="${1:-5}"
+MAX_STEPS="${2:-2500}"
+LR="${3:-2e-3}"
+GEN_TOKENS="${4:-5}"
 
 DATA_DIR="data/tinystories"
 DATA_FILE="$DATA_DIR/TinyStories-subset.txt"
@@ -40,6 +41,7 @@ echo "Python binary: $PYTHON_BIN"
 echo "Epochs:        $EPOCHS"
 echo "Max Steps:     $MAX_STEPS"
 echo "Learning Rate: $LR"
+echo "Gen Tokens:    $GEN_TOKENS"
 
 # Download dataset if needed
 if [ ! -f "$DATA_FILE" ]; then
@@ -56,7 +58,8 @@ $PYTHON_BIN python/train_tinystories.py \
     --outdir "$MEM_DIR" \
     --epochs "$EPOCHS" \
     --max-steps "$MAX_STEPS" \
-    --lr "$LR"
+    --lr "$LR" \
+    --gen-tokens "$GEN_TOKENS"
 
 echo "================================================================================"
 echo ">>> SUCCESS: Model trained and all weights exported to $MEM_DIR! <<<"
