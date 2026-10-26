@@ -1,0 +1,379 @@
+// ==============================================================================
+// unified_accelerator_top.sv
+//
+// Master Unified Top-Level Accelerator for COL-8085 Inference Hardware.
+// Encapsulates 5 Distinct Deep Learning Models & Workloads:
+//   1. [3'b000] MLP           : FashionMNIST 3-layer Classification (784 -> 256 -> 128 -> 10)
+//   2. [3'b001] CNN (LeNet)   : Image Classification (32x32x1 -> Conv-Pool-Conv-Pool-FC)
+//   3. [3'b010] Audio CNN     : Spectrogram Audio Classification (40x100x1 -> Conv-Pool-Conv-Pool-FC)
+//   4. [3'b011] BERT          : SST-2 Sentiment Classification (Bi-directional Transformer)
+//   5. [3'b100] GPT           : TinyStories Generative LM (Causal Transformer Decoder + KV-Cache)
+//
+// Pure SystemVerilog, 100% Synthesizable, Vectorized P=16 INT8/INT32 Architecture.
+// ==============================================================================
+`timescale 1ns / 1ps
+`include "lenet_params.svh"
+`include "bert_params.svh"
+`include "gpt_params.svh"
+`include "mlp_params.svh"
+
+module unified_accelerator_top #(
+    parameter int P = 16,
+    // Model Selection IDs
+    localparam logic [2:0] MODEL_MLP      = 3'b000,
+    localparam logic [2:0] MODEL_LENET    = 3'b001,
+    localparam logic [2:0] MODEL_AUDIOCNN = 3'b010,
+    localparam logic [2:0] MODEL_BERT     = 3'b011,
+    localparam logic [2:0] MODEL_GPT      = 3'b100
+)(
+    input  logic                          clk,
+    input  logic                          reset,
+
+    // ── Command & Control Interface ──────────────────────────────────────────
+    input  logic                          start,
+    input  logic [2:0]                    model_sel,
+    input  logic [15:0]                   param_0,      // GPT: prompt_len
+    input  logic [15:0]                   param_1,      // GPT: max_gen_len (param_1[0]=kv_cache_en)
+    output logic                          busy,
+    output logic                          done,
+
+    // ── Universal 128-bit Packed Input Data Bus (P=16 bytes) ────────────────
+    input  logic                          in_we,
+    input  logic [15:0]                   in_addr,
+    input  logic [P-1:0]                  in_mask,
+    input  logic signed [P-1:0][7:0]      in_data,
+
+    // ── Classification Outputs (MLP, LeNet, AudioCNN, BERT) ─────────────────
+    output logic [15:0]                   pred_class,
+    output logic signed [P-1:0][31:0]     out_logits,
+
+    // ── Generative Outputs (GPT TinyStories) ────────────────────────────────
+    output logic [15:0]                   gen_token_ids [0:31],
+    output logic [15:0]                   gen_tokens_count,
+    output logic [15:0]                   last_gen_token,
+
+    // ── Execution Profiler ──────────────────────────────────────────────────
+    output logic [63:0]                   total_cycles
+);
+
+    // -------------------------------------------------------------------------
+    // Internal FSM & Demux / Mux Registers
+    // -------------------------------------------------------------------------
+    typedef enum logic [1:0] {
+        WRAP_IDLE,
+        WRAP_RUN,
+        WRAP_DONE
+    } wrap_state_t;
+    wrap_state_t wrap_state;
+
+    logic [2:0] active_model;
+    logic [63:0] cycle_cnt;
+
+    // Submodule Start & Done signals
+    logic mlp_start, mlp_busy, mlp_done;
+    logic lenet_start, lenet_busy, lenet_done;
+    logic audio_start, audio_busy, audio_done;
+    logic bert_start, bert_busy, bert_done;
+    logic gpt_start, gpt_busy, gpt_done;
+
+    // Submodule Result signals
+    logic [3:0]                mlp_pred;
+    logic signed [P-1:0][31:0] mlp_logits;
+    logic [P-1:0]              mlp_mask;
+
+    logic [P-1:0]              lenet_mask;
+    logic signed [P-1:0][31:0] lenet_logits;
+
+    logic [P-1:0]              audio_mask;
+    logic signed [P-1:0][31:0] audio_logits;
+
+    logic                      bert_pred;
+    logic signed [31:0]        bert_pos, bert_neg;
+
+    logic [8:0]                gpt_gen_tokens [0:31];
+    logic [15:0]               gpt_tokens_count, gpt_last_token;
+    logic [63:0]               gpt_cycles;
+
+    wire [2:0] cur_target_model = busy ? active_model : model_sel;
+
+    // -------------------------------------------------------------------------
+    // 1. Model 0: 3-Layer MLP for FashionMNIST
+    // -------------------------------------------------------------------------
+    mlp_net #(.P(P)) u_mlp (
+        .clk(clk), .reset(reset),
+        .start(mlp_start),
+        .in_group_we(in_we && (cur_target_model == MODEL_MLP)),
+        .in_group_addr(in_addr[5:0]),
+        .in_group_mask(in_mask),
+        .in_group_data(in_data),
+        .busy(mlp_busy), .done(mlp_done),
+        .out_group_addr('0),
+        .out_group_data(mlp_logits),
+        .out_group_mask(mlp_mask),
+        .pred_class(mlp_pred)
+    );
+
+    // -------------------------------------------------------------------------
+    // 2. Model 1: LeNet-5 for Images
+    // -------------------------------------------------------------------------
+    lenet #(.P(P),
+        .C1_W_FILE("system_verilog/mem/tb_c1_weights.hex"), .C1_B_FILE("system_verilog/mem/tb_c1_bias.hex"),
+        .C2_W_FILE("system_verilog/mem/tb_c2_weights.hex"), .C2_B_FILE("system_verilog/mem/tb_c2_bias.hex"),
+        .C3_W_FILE("system_verilog/mem/tb_c3_weights.hex"), .C3_B_FILE("system_verilog/mem/tb_c3_bias.hex"),
+        .FC1_W_FILE("system_verilog/mem/tb_fc1_weights.hex"), .FC1_B_FILE("system_verilog/mem/tb_fc1_bias.hex"),
+        .FC2_W_FILE("system_verilog/mem/tb_fc2_weights.hex"), .FC2_B_FILE("system_verilog/mem/tb_fc2_bias.hex")
+    ) u_lenet (
+        .clk(clk), .reset(reset),
+        .start(lenet_start),
+        .in_group_we(in_we && (cur_target_model == MODEL_LENET)),
+        .in_group_addr(in_addr[5:0]),
+        .in_group_mask(in_mask),
+        .in_group_data(in_data),
+        .busy(lenet_busy), .done(lenet_done),
+        .out_group_addr('0),
+        .out_group_data(lenet_logits),
+        .out_group_mask(lenet_mask),
+        .pred_group_addr(),
+        .pred_group_lane()
+    );
+
+    // -------------------------------------------------------------------------
+    // 3. Model 2: AudioCNN for Spectrograms
+    // -------------------------------------------------------------------------
+    audioCNN #(.P(P),
+        .C1_W_FILE("system_verilog/mem/audio_c1_weights.hex"), .C1_B_FILE("system_verilog/mem/audio_c1_bias.hex"),
+        .C2_W_FILE("system_verilog/mem/audio_c2_weights.hex"), .C2_B_FILE("system_verilog/mem/audio_c2_bias.hex"),
+        .FC1_W_FILE("system_verilog/mem/audio_fc1_weights.hex"), .FC1_B_FILE("system_verilog/mem/audio_fc1_bias.hex"),
+        .FC2_W_FILE("system_verilog/mem/audio_fc2_weights.hex"), .FC2_B_FILE("system_verilog/mem/audio_fc2_bias.hex")
+    ) u_audiocnn (
+        .clk(clk), .reset(reset),
+        .start(audio_start),
+        .in_group_we(in_we && (cur_target_model == MODEL_AUDIOCNN)),
+        .in_group_addr(in_addr[7:0]),
+        .in_group_mask(in_mask),
+        .in_group_data(in_data),
+        .out_group_addr('0),
+        .out_group_data(audio_logits),
+        .out_group_mask(audio_mask),
+        .busy(audio_busy), .done(audio_done)
+    );
+
+    wire [15:0] token_word = {in_data[1], in_data[0]};
+
+    logic [10:0] bert_token_reg [0:31];
+    logic [8:0]  gpt_prompt_reg  [0:31];
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            for (int i = 0; i < 32; i++) begin
+                bert_token_reg[i] <= '0;
+                gpt_prompt_reg[i]  <= '0;
+            end
+        end else if (in_we) begin
+            if (cur_target_model == MODEL_BERT && in_addr < 32)
+                bert_token_reg[in_addr[4:0]] <= token_word[10:0];
+            if (cur_target_model == MODEL_GPT && in_addr < 32)
+                gpt_prompt_reg[in_addr[4:0]] <= token_word[8:0];
+        end
+    end
+
+    // -------------------------------------------------------------------------
+    // 4. Model 3: BERT for SST-2 Sentiment Classification
+    // -------------------------------------------------------------------------
+    bert_encoder_top #(
+        .TOKEN_EMBED_FILE    ("system_verilog/mem/sst2/token_embed.mem"),
+        .POS_EMBED_FILE      ("system_verilog/mem/sst2/pos_embed.mem"),
+        .W_CLS_FILE          ("system_verilog/mem/sst2/w_cls.mem"),
+        .B_CLS_FILE          ("system_verilog/mem/sst2/b_cls.mem"),
+        .WQ_FILE             ("system_verilog/mem/sst2/top_wq.mem"),
+        .WK_FILE             ("system_verilog/mem/sst2/top_wk.mem"),
+        .WV_FILE             ("system_verilog/mem/sst2/top_wv.mem"),
+        .WO_FILE             ("system_verilog/mem/sst2/top_wo.mem"),
+        .LN1_GAMMA_FILE      ("system_verilog/mem/sst2/top_ln1_gamma.mem"),
+        .LN1_BETA_FILE       ("system_verilog/mem/sst2/top_ln1_beta.mem"),
+        .EMBED_LN_GAMMA_FILE ("system_verilog/mem/sst2/top_embed_ln_gamma.mem"),
+        .EMBED_LN_BETA_FILE  ("system_verilog/mem/sst2/top_embed_ln_beta.mem"),
+        .W1_FILE             ("system_verilog/mem/sst2/top_w1.mem"),
+        .B1_FILE             ("system_verilog/mem/sst2/top_b1.mem"),
+        .W2_FILE             ("system_verilog/mem/sst2/top_w2.mem"),
+        .B2_FILE             ("system_verilog/mem/sst2/top_b2.mem"),
+        .LN2_GAMMA_FILE      ("system_verilog/mem/sst2/top_ln2_gamma.mem"),
+        .LN2_BETA_FILE       ("system_verilog/mem/sst2/top_ln2_beta.mem")
+    ) u_bert (
+        .clk(clk), .reset(reset),
+        .ap_start(bert_start),
+        .token_ids(bert_token_reg),
+        .token_we(in_we && (cur_target_model == MODEL_BERT)),
+        .token_waddr(in_addr),
+        .token_wdata(token_word[10:0]),
+        .ap_done(bert_done),
+        .ap_idle(), .ap_ready(),
+        .prediction(bert_pred),
+        .logit_pos(bert_pos),
+        .logit_neg(bert_neg),
+        .fsm_state()
+    );
+
+    // -------------------------------------------------------------------------
+    // 5. Model 4: GPT Decoder for TinyStories Text Generation
+    // -------------------------------------------------------------------------
+    gpt_decoder_top #(
+        .TOKEN_EMBED_FILE    ("system_verilog/mem/tinystories/token_embed.mem"),
+        .POS_EMBED_FILE      ("system_verilog/mem/tinystories/pos_embed.mem"),
+        .WQ_FILE             ("system_verilog/mem/tinystories/top_wq.mem"),
+        .WK_FILE             ("system_verilog/mem/tinystories/top_wk.mem"),
+        .WV_FILE             ("system_verilog/mem/tinystories/top_wv.mem"),
+        .WO_FILE             ("system_verilog/mem/tinystories/top_wo.mem"),
+        .LN1_GAMMA_FILE      ("system_verilog/mem/tinystories/top_ln1_gamma.mem"),
+        .LN1_BETA_FILE       ("system_verilog/mem/tinystories/top_ln1_beta.mem"),
+        .EMBED_LN_GAMMA_FILE ("system_verilog/mem/tinystories/top_embed_ln_gamma.mem"),
+        .EMBED_LN_BETA_FILE  ("system_verilog/mem/tinystories/top_embed_ln_beta.mem"),
+        .W1_FILE             ("system_verilog/mem/tinystories/top_w1.mem"),
+        .B1_FILE             ("system_verilog/mem/tinystories/top_b1.mem"),
+        .W2_FILE             ("system_verilog/mem/tinystories/top_w2.mem"),
+        .B2_FILE             ("system_verilog/mem/tinystories/top_b2.mem"),
+        .LN2_GAMMA_FILE      ("system_verilog/mem/tinystories/top_ln2_gamma.mem"),
+        .LN2_BETA_FILE       ("system_verilog/mem/tinystories/top_ln2_beta.mem"),
+        .W_LM_FILE           ("system_verilog/mem/tinystories/w_lm.mem"),
+        .B_LM_FILE           ("system_verilog/mem/tinystories/b_lm.mem")
+    ) u_gpt (
+        .clk(clk), .reset(reset),
+        .start(gpt_start),
+        .kv_cache_en(1'b1),
+        .prompt_len_in(param_0),
+        .max_gen_len_in(param_1),
+        .prompt_token_ids(gpt_prompt_reg),
+        .prompt_token_we(in_we && (cur_target_model == MODEL_GPT)),
+        .prompt_token_waddr(in_addr),
+        .prompt_token_wdata(token_word[8:0]),
+        .gen_token_ids(gpt_gen_tokens),
+        .gen_tokens_count(gpt_tokens_count),
+        .last_gen_token(gpt_last_token),
+        .total_cycles(gpt_cycles),
+        .cur_pos_out(),
+        .fsm_state(),
+        .ap_idle(), .ap_ready(),
+        .ap_done(gpt_done)
+    );
+
+    // -------------------------------------------------------------------------
+    // Wrapper Main Controller FSM
+    // -------------------------------------------------------------------------
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            wrap_state   <= WRAP_IDLE;
+            active_model <= MODEL_MLP;
+            cycle_cnt    <= 64'd0;
+            total_cycles <= 64'd0;
+            done         <= 1'b0;
+            mlp_start    <= 1'b0;
+            lenet_start  <= 1'b0;
+            audio_start  <= 1'b0;
+            bert_start   <= 1'b0;
+            gpt_start    <= 1'b0;
+        end else begin
+            mlp_start   <= 1'b0;
+            lenet_start <= 1'b0;
+            audio_start <= 1'b0;
+            bert_start  <= 1'b0;
+            gpt_start   <= 1'b0;
+            done        <= 1'b0;
+
+            case (wrap_state)
+                WRAP_IDLE: begin
+                    if (start) begin
+                        active_model <= model_sel;
+                        wrap_state   <= WRAP_RUN;
+                        cycle_cnt    <= 64'd0;
+                        case (model_sel)
+                            MODEL_MLP:      mlp_start   <= 1'b1;
+                            MODEL_LENET:    lenet_start <= 1'b1;
+                            MODEL_AUDIOCNN: audio_start <= 1'b1;
+                            MODEL_BERT:     bert_start  <= 1'b1;
+                            MODEL_GPT:      gpt_start   <= 1'b1;
+                            default:        mlp_start   <= 1'b1;
+                        endcase
+                    end else if (in_we) begin
+                        active_model <= model_sel;
+                    end
+                end
+
+                WRAP_RUN: begin
+                    cycle_cnt <= cycle_cnt + 1'b1;
+                    case (active_model)
+                        MODEL_MLP:      if (mlp_done)   wrap_state <= WRAP_DONE;
+                        MODEL_LENET:    if (lenet_done) wrap_state <= WRAP_DONE;
+                        MODEL_AUDIOCNN: if (audio_done) wrap_state <= WRAP_DONE;
+                        MODEL_BERT:     if (bert_done)  wrap_state <= WRAP_DONE;
+                        MODEL_GPT:      if (gpt_done)   wrap_state <= WRAP_DONE;
+                        default:        wrap_state <= WRAP_DONE;
+                    endcase
+                end
+
+                WRAP_DONE: begin
+                    done         <= 1'b1;
+                    total_cycles <= cycle_cnt;
+                    wrap_state   <= WRAP_IDLE;
+                end
+            endcase
+        end
+    end
+
+    assign busy = (wrap_state != WRAP_IDLE);
+
+    // -------------------------------------------------------------------------
+    // Output Result Multiplexer & Argmax Decoding
+    // -------------------------------------------------------------------------
+    always_comb begin
+        out_logits = '0;
+        pred_class = 16'd0;
+        for (int i = 0; i < 32; i++) gen_token_ids[i] = 16'd0;
+        gen_tokens_count = 16'd0;
+        last_gen_token   = 16'd0;
+
+        case (active_model)
+            MODEL_MLP: begin
+                out_logits = mlp_logits;
+                pred_class = {12'd0, mlp_pred};
+            end
+
+            MODEL_LENET: begin
+                int best_c;
+                out_logits = lenet_logits;
+                best_c = 0;
+                for (int c = 1; c < 10; c++) begin
+                    if ($signed(lenet_logits[c]) > $signed(lenet_logits[best_c])) begin
+                        best_c = c;
+                    end
+                end
+                pred_class = 16'(best_c);
+            end
+
+            MODEL_AUDIOCNN: begin
+                int best_c;
+                out_logits = audio_logits;
+                best_c = 0;
+                for (int c = 1; c < 10; c++) begin
+                    if ($signed(audio_logits[c]) > $signed(audio_logits[best_c])) begin
+                        best_c = c;
+                    end
+                end
+                pred_class = 16'(best_c);
+            end
+
+            MODEL_BERT: begin
+                out_logits[0] = bert_neg;
+                out_logits[1] = bert_pos;
+                pred_class    = {15'd0, bert_pred};
+            end
+
+            MODEL_GPT: begin
+                for (int i = 0; i < 32; i++) gen_token_ids[i] = {7'd0, gpt_gen_tokens[i]};
+                gen_tokens_count = gpt_tokens_count;
+                last_gen_token   = gpt_last_token;
+                pred_class       = gpt_last_token;
+            end
+        endcase
+    end
+
+endmodule

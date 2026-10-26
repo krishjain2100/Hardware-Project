@@ -60,10 +60,10 @@ module audioCNN #(
     packed_row_ram #(.ELEMENT_WIDTH(8),.P(P),.NUM_ROWS(P2R),.ADDR_WIDTH(P2AW)) p2_mem
       (.clk,.we(p2_mem_we),.row_addr(p2_ra),.row_in(p2_store),.row_out(p2_q));
 
+    logic [$clog2(IH*IW)-1:0] c1_ia;
     assign input_ra=busy ? c1_ia/P : in_group_addr[INAW-1:0];
 
     logic c1_go,c1_done,c1_busy,c1_we,c1_ppv,c1_ppbusy;
-    logic [$clog2(IH*IW)-1:0] c1_ia;
     logic [C1AW-1:0] c1_oa,c1_ppa;
     logic [P-1:0] c1_om,c1_ppm;
     logic signed [P-1:0][31:0] c1_acc,c1_raw;

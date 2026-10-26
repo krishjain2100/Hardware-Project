@@ -78,7 +78,8 @@ module poolWrapper #(
                         if (x == OUT_W-1) begin x <= '0; y <= y + 1'b1; end
                         else x <= x + 1'b1;
                     end else g <= g + 1'b1;
-                    state <= (done ? IDLE : READ0);
+                    if (done) state <= IDLE;
+                    else state <= READ0;
                 end
                 default: state <= IDLE;
             endcase

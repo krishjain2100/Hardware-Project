@@ -6,6 +6,8 @@
 module lenet #(
     parameter int DATA_WIDTH=8, 
     parameter int P=16,
+    parameter int IN_GROUP_AW=(((`CNN_IN_DEPTH+P-1)/P)>1)?$clog2((`CNN_IN_DEPTH+P-1)/P):1,
+    parameter int OUT_GROUP_AW=(((`CNN_CLASSES+P-1)/P)>1)?$clog2((`CNN_CLASSES+P-1)/P):1,
     parameter int MATMUL_IMPL=2, 
     parameter bit ZERO_SKIP=1'b0,
     parameter C1_W_FILE="", 
@@ -35,9 +37,7 @@ module lenet #(
     localparam int IN_DEPTH=`CNN_IN_DEPTH;
     localparam int IN_AW=(IN_DEPTH>1)?$clog2(IN_DEPTH):1;
     localparam int IN_GROUPS=(IN_DEPTH+P-1)/P;
-    localparam int IN_GROUP_AW=(IN_GROUPS>1)?$clog2(IN_GROUPS):1;
     localparam int OUT_GROUPS=(`CNN_CLASSES+P-1)/P;
-    localparam int OUT_GROUP_AW=(OUT_GROUPS>1)?$clog2(OUT_GROUPS):1;
     // Reusable ping/pong buffers use the maximum activation capacity in the
     // model.  Each layer occupies only the prefix needed by its tensor; this
     // keeps the top-level architecture unchanged when layer sizes evolve.
@@ -80,8 +80,7 @@ module lenet #(
     logic [(P>1?$clog2(P):1)-1:0] input_lane_q;
     logic [IN_GROUP_AW-1:0] input_read_addr;
     packed_row_ram #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P),.NUM_ROWS(IN_GROUPS),.ADDR_WIDTH(IN_GROUP_AW))
-    input_ram(.clk(clk),.we(in_group_we&&!busy),.row_addr(input_read_addr),
-              .row_in(in_group_data),.row_out(input_row));
+    input_ram(.clk(clk),.we(in_group_we&&!busy),.row_addr(input_read_addr),.row_in(in_group_data),.row_out(input_row));
 
     logic ping_we,pong_we;
     logic [PING_AW-1:0] ping_addr;
@@ -251,6 +250,13 @@ module lenet #(
       .out_group_addr(fc2_addr),.out_group_mask(fc2_mask),
       .out_group_raw(fc2_raw),.out_group_data(fc2_data));
 
+    typedef enum logic [4:0] {S_IDLE, S_START_C1, S_RUN_C1, S_DRAIN_C1,
+                               S_POOL,S_START_C2, S_RUN_C2, S_DRAIN_C2, S_POOL2,
+                               S_START_C3,S_RUN_C3,S_DRAIN_C3,
+                               S_START_FC1,S_RUN_FC1,S_START_FC2,S_RUN_FC2,
+                               S_DONE, S_WAIT} state_t;
+    state_t state, next_state;
+
     assign c1_input_lane=c1_in_addr%P;
     assign c2_input_lane=c2_in_addr%P;
     assign c3_input_lane=c3_in_addr%P;
@@ -264,13 +270,6 @@ module lenet #(
     // the read address so its im2col requests select the correct packed row.
     assign currentCLayer = (state == S_RUN_C1) ? c1_in_addr : c2_in_addr[IN_AW-1:0];
     assign input_read_addr = busy ? (currentCLayer / P) : in_group_addr;
-
-    typedef enum logic [4:0] {S_IDLE, S_START_C1, S_RUN_C1, S_DRAIN_C1,
-                               S_POOL,S_START_C2, S_RUN_C2, S_DRAIN_C2, S_POOL2,
-                               S_START_C3,S_RUN_C3,S_DRAIN_C3,
-                               S_START_FC1,S_RUN_FC1,S_START_FC2,S_RUN_FC2,
-                               S_DONE, S_WAIT} state_t;
-    state_t state, next_state;
     logic [P-1:0][DATA_WIDTH-1:0] c1_store_data;
     generate
         for (genvar lane = 0; lane < P; lane++) begin : gen_c1_store_lane

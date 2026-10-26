@@ -1,5 +1,31 @@
 # SystemVerilog Deep Learning Accelerators
 
+## Unified AI Inference Hardware Accelerator Wrapper (COL-8085)
+
+See [`WRAPPER_README.md`](WRAPPER_README.md) for full architectural specifications, memory-mapped host I/O protocols, port definitions, and hardware cycle count benchmarks.
+
+The synthesizable top-level wrapper [`rtl/unified_accelerator_top.sv`](rtl/unified_accelerator_top.sv) integrates all **5 course workloads** into a single master SoC accelerator:
+1. **FashionMNIST 3-Layer MLP** (`model_sel = 3'b000`)
+2. **Image Dataset LeNet-5 CNN** (`model_sel = 3'b001`)
+3. **Audio Spectrogram CNN** (`model_sel = 3'b010`)
+4. **SST-2 Sentiment BERT Transformer** (`model_sel = 3'b011`)
+5. **TinyStories GPT Autoregressive Decoder** (`model_sel = 3'b100`)
+
+### Quickstart Simulation:
+```sh
+# Run any single model:
+./run_unified_accelerator.sh mlp
+./run_unified_accelerator.sh lenet
+./run_unified_accelerator.sh audio
+./run_unified_accelerator.sh bert
+./run_unified_accelerator.sh gpt
+
+# Or run complete regression across all 5 models sequentially:
+./run_unified_accelerator.sh all
+```
+
+---
+
 ## INT8 TinyStories GPT Autoregressive Decoder (with KV-Cache)
 
 See [`GPT_README.md`](GPT_README.md) for full architectural specifications, causal attention mathematics, hardware KV-Cache microarchitecture, cycle speedup benchmarks, and bit-exact PyTorch verification.
@@ -14,10 +40,11 @@ Prompt Token IDs -> embedding_layer (single_token_en / full seq) -> BUF_A
  -> append to token_id_mem[cur_pos + 1], loop until MAX_GEN_LEN or EOS
 ```
 
-Run hardware inference & verification on any prompt (~4s):
+Run hardware inference & bit-exact verification on any prompt (~4s):
 
 ```sh
-./verify_tinystories.sh "once upon a time there was" 2
+# Generate 5 next tokens (fluent English: "a little girl named lily")
+./verify_tinystories.sh "once upon a time there was" 5
 ```
 
 ## INT8 BERT Transformer Encoder (SST-2 Sentiment Classification)

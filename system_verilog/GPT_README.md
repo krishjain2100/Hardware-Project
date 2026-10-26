@@ -11,19 +11,20 @@ The architecture implements **causal self-attention masking** ($i \le \text{cur\
 ### A. Run Hardware Inference & Verification (Fast, ~4 seconds)
 Runs the trained model on any custom English prompt, calculates the PyTorch golden tokens, executes the SystemVerilog hardware simulation with `kv_cache_en = 1`, and verifies bit-exactness:
 ```bash
-# Default prompt: "once upon a time there was"
+# Default prompt: "once upon a time there was" generating 5 new tokens:
 ./verify_tinystories.sh
 
 # Or provide your own prompt and number of generated tokens:
-./verify_tinystories.sh "spot the little dog played" 2
+./verify_tinystories.sh "one day a little boy was" 5
+./verify_tinystories.sh "there was a little girl named" 5
 ```
 
-### B. Train PyTorch Model & Export RTL Weights
-Downloads a ~2MB slice of Microsoft Research's TinyStories dataset, trains the 167K-parameter PyTorch model, quantizes weights to signed INT8, and exports all `.mem` files:
+### B. Train PyTorch Model & Export Calibrated RTL Weights
+Downloads a ~2MB slice of Microsoft Research's TinyStories dataset, trains the 167K-parameter PyTorch model with Cosine Annealing and gradient clipping, calibrates fixed-point INT8 scales, and exports all `.mem` files:
 ```bash
-./train_tinystories.sh [EPOCHS] [MAX_STEPS] [LEARNING_RATE]
+./train_tinystories.sh [EPOCHS] [MAX_STEPS] [LEARNING_RATE] [GEN_TOKENS]
 # Example:
-./train_tinystories.sh 3 600 3e-3
+./train_tinystories.sh 5 2500 2e-3 5
 ```
 
 ### C. Run Full Hardware Speedup Benchmark (`kv_cache_en = 0` vs. `kv_cache_en = 1`)
@@ -208,29 +209,47 @@ Benchmarking the exact same prompt with 6 prompt tokens + 2 generated tokens:
 
 ### 8.1 Training on Microsoft TinyStories
 * **Dataset**: Real children's story corpus ([`data/tinystories/TinyStories-subset.txt`](data/tinystories/TinyStories-subset.txt)).
-* **Training Script**: [`python/train_tinystories.py`](python/train_tinystories.py) trains with AdamW on CrossEntropyLoss.
-* **Quantization**: Converts float weights to signed INT8 and INT32 biases, exporting directly to `mem/tinystories/`. Special tokens (`<pad>`, `<unk>`, `<bos>`) are suppressed in the LM Head bias table `b_lm.mem`.
+* **Training Script**: [`python/train_tinystories.py`](python/train_tinystories.py) trains with AdamW, Cosine Annealing learning rate schedule, and gradient clipping.
+* **Calibrated INT8 Quantization**:
+  * **Dynamic Range Preservation**: LayerNorm right-shift is calibrated to `4` (`GPT_LN1_SHIFT = 4`, `GPT_LN2_SHIFT = 4`), scaling normalized activations to $S_x = 16.0$ ($\sigma \approx 16.0$, dynamic range $[-48, +48]$). This prevents the activation collapse to $[-2, +2]$ that occurs with uncalibrated post-processing.
+  * **Smooth Softmax Exponentials**: [`rtl/exp_rom.sv`](rtl/exp_rom.sv) uses a fractional step size `STEP_SIZE = 0.125` ($1/8$), ensuring attention score differences $\Delta \ge 6$ do not prematurely collapse to zero.
+  * **Scale Matching**: Weights are scaled by $S_w = 32.0$ (cancelled by projection shifts `>>> 5`), and biases are strictly scaled by $S_b = S_x \times S_w = 512.0$.
+  * **Special Token Suppression**: Special tokens (`<pad>`, `<unk>`, `<bos>`) are masked out in `b_lm.mem` ($b_{\text{LM}} = -200000$).
 
-### 8.2 Bit-Exact Comparison
+### 8.2 Bit-Exact Comparison on 5 Generated Tokens
 Using prompt: `"once upon a time there was"` $\to$ Tokens `[45, 50, 9, 39, 37, 10]`:
+* **Generated Tokens**: `[9, 40, 53, 66, 26]` (`"a little girl named lily"`)
+* **Complete Sentence**: `"once upon a time there was a little girl named lily"`
 
 ```text
 ==================================================================
   VERIFICATION & BIT-EXACT COMPARISON
 ==================================================================
-Pos    | Expected (PyTorch) | Hardware (KV-Cache) | Status  
-------------------------------------------------------------------
-0      | 45 ('once')        | 45                  | PASS    
-1      | 50 ('upon')        | 50                  | PASS    
-2      | 9  ('a')           | 9                   | PASS    
-3      | 39 ('time')        | 39                  | PASS    
-4      | 37 ('there')       | 37                  | PASS    
-5      | 10 ('was')         | 10                  | PASS    
-6      | 7  (',')           | 7                   | PASS    
-7      | 12 ('"')           | 12                  | PASS    
+Pos    | Expected (PyTorch) | Hardware (KV-Cache) | Decoded Word | Status  
+-------------------------------------------------------------------------
+0      | 45                 | 45                  | "once"       | PASS    
+1      | 50                 | 50                  | "upon"       | PASS    
+2      | 9                  | 9                   | "a"          | PASS    
+3      | 39                 | 39                  | "time"       | PASS    
+4      | 37                 | 37                  | "there"      | PASS    
+5      | 10                 | 10                  | "was"        | PASS    
+6      | 9                  | 9                   | "a"          | PASS    
+7      | 40                 | 40                  | "little"     | PASS    
+8      | 53                 | 53                  | "girl"       | PASS    
+9      | 66                 | 66                  | "named"      | PASS    
+10     | 26                 | 26                  | "lily"       | PASS    
 ==================================================================
 [SUCCESS] TEST PASSED: All generated tokens match Python golden reference bit-for-bit!
+Total Hardware Cycles: 72,290 cycles (100 MHz ~ 0.72 ms)
 ```
+
+### 8.3 Additional Verified English Continuations
+
+| Input Prompt | Hardware Generated Tokens | Decoded Sentence Continuation | Status |
+| :--- | :--- | :--- | :---: |
+| `"one day a little boy was"` | `[22, 44, 6, 5, 103]` | `"one day a little boy was so happy and the park"` | **PASS** |
+| `"there was a little girl named"` | `[26, 4, 11, 68, 8]` | `"there was a little girl named lily. he loved to"` | **PASS** |
+| `"the little dog liked to play"` | `[25, 16, 4, 11, 10]` | `"the little dog liked to play with her. he was"` | **PASS** |
 
 ---
 
