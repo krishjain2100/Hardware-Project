@@ -26,3 +26,9 @@ Quick start:
 
 Architecture details and benchmarks are documented in [`system_verilog/README.md`](system_verilog/README.md), [`system_verilog/GPT_README.md`](system_verilog/GPT_README.md), and [`system_verilog/BERT_README.md`](system_verilog/BERT_README.md).
 
+## Reproducing benchmarks
+
+The consolidated results and exact flow are in [`system_verilog/BENCHMARKS.md`](system_verilog/BENCHMARKS.md) and [`system_verilog/BENCHMARK_PROCEDURE.md`](system_verilog/BENCHMARK_PROCEDURE.md). Transformer weights must come from `train_bert.py` and `train_tinystories.py`; the old random-weight generators are not valid model baselines.
+
+Full PyTorch training, transformer RTL simulation, and Vivado synthesis can each take several minutes or longer. Run them in separate output directories, retain the raw logs, and copy values into the ledger only after the self-checking RTL test passes. Vivado resource, timing, and vectorless-power numbers are not interchangeable with Icarus functional-simulation results.
+

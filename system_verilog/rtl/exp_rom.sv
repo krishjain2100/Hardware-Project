@@ -7,12 +7,10 @@
 //
 // Address is the non-negative magnitude u = s_max - s_j >= 0:
 //   u = 0 (diff = 0)  -> round(127 * exp(0))  = 127
-//   u = 1 (diff = -1) -> round(127 * exp(-1)) = 47
-//   u = 2 (diff = -2) -> round(127 * exp(-2)) = 17
-//   u = 3 (diff = -3) -> round(127 * exp(-3)) = 6
-//   u = 4 (diff = -4) -> round(127 * exp(-4)) = 2
-//   u = 5 (diff = -5) -> round(127 * exp(-5)) = 1
-//   u >= 6            -> round(127 * exp(-u)) = 0
+//   u = 1 (diff = -1) -> round(127 * exp(-0.125)) = 112
+//   u = 2 (diff = -2) -> round(127 * exp(-0.250)) = 99
+//   u = 3 (diff = -3) -> round(127 * exp(-0.375)) = 87
+//   Each address represents STEP_SIZE score units; the default is 1/8.
 //
 // Synthesizable, pure SystemVerilog without external IP dependencies.
 // Supports both compile-time mathematical initialization and $readmemh.

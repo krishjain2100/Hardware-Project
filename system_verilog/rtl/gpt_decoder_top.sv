@@ -122,16 +122,11 @@ module gpt_decoder_top #(
     assign ap_done  = (state == S_DONE);
 
     // ─── Token Memory & Configuration Registers ─────────────────────────────
-    logic [VOCAB_AW-1:0] token_id_mem [0:SEQ_LEN-1];
     logic [15:0] prompt_len_reg;
     logic [15:0] max_gen_len_reg;
     logic [15:0] cur_pos;
 
     assign cur_pos_out = cur_pos;
-
-    for (genvar i = 0; i < SEQ_LEN; i++) begin : g_tokens
-        assign gen_token_ids[i] = token_id_mem[i];
-    end
 
     // ─── Ping-Pong Activation Buffers (BUF_A & BUF_B) ───────────────────────
     logic                      buf_a_we, buf_b_we;
@@ -179,7 +174,7 @@ module gpt_decoder_top #(
         .start(embed_start),
         .single_token_en(embed_single_token),
         .cur_pos(cur_pos),
-        .token_ids(token_id_mem),
+        .token_ids(gen_token_ids),
         .token_we(prompt_token_we),
         .token_waddr(prompt_token_waddr),
         .token_wdata(prompt_token_wdata),
@@ -379,7 +374,7 @@ module gpt_decoder_top #(
 
                         // Latch prompt token IDs
                         for (int i = 0; i < SEQ_LEN; i++) begin
-                            token_id_mem[i] <= prompt_token_ids[i];
+                            gen_token_ids[i] <= prompt_token_ids[i];
                         end
 
                         if (kv_cache_en) begin
@@ -495,9 +490,11 @@ module gpt_decoder_top #(
 
                 S_LM_HEAD: begin
                     if (lm_done && !lm_busy) begin
-                        // Append generated token to token_id_mem
+                        // Append generated token to the externally visible
+                        // token memory. Using one unpacked array avoids an
+                        // Icarus array-to-array output alias resolving to X.
                         if (cur_pos + 1 < SEQ_LEN) begin
-                            token_id_mem[cur_pos + 1] <= next_token_id[VOCAB_AW-1:0];
+                            gen_token_ids[cur_pos + 1] <= next_token_id[VOCAB_AW-1:0];
                         end
                         gen_tokens_count <= gen_tokens_count + 1'b1;
                         state <= S_STEP_TOKEN;

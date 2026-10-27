@@ -15,6 +15,7 @@ module tb_softmax;
     localparam int P              = 16;
     localparam int SCORE_WIDTH    = 8;
     localparam int EXP_ROM_DEPTH  = 256;
+    localparam real EXP_STEP_SIZE = 0.125;
     localparam int DIV_SCALE_BITS = 15;
     localparam logic signed [16:0] MULT  = 17'sd127;
     localparam logic        [5:0]  SHIFT = 6'd15;
@@ -38,6 +39,7 @@ module tb_softmax;
         .P(P),
         .SCORE_WIDTH(SCORE_WIDTH),
         .EXP_ROM_DEPTH(EXP_ROM_DEPTH),
+        .EXP_STEP_SIZE(EXP_STEP_SIZE),
         .DIV_SCALE_BITS(DIV_SCALE_BITS),
         .MULT(MULT),
         .SHIFT(SHIFT)
@@ -90,7 +92,7 @@ module tb_softmax;
                 real val;
                 diff = max_s - int'($signed(vec_in[j]));
                 if (diff >= EXP_ROM_DEPTH) diff = EXP_ROM_DEPTH - 1;
-                val = 127.0 * $exp(-1.0 * real'(diff));
+                val = 127.0 * $exp(-1.0 * real'(diff) * EXP_STEP_SIZE);
                 exp_lut[j] = $rtoi(val + 0.5);
             end else begin
                 exp_lut[j] = 0;

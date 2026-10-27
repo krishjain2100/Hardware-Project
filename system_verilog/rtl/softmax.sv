@@ -26,6 +26,7 @@ module softmax #(
     parameter int P               = 16,     // Parallel lanes (vector length)
     parameter int SCORE_WIDTH     = 8,      // Input score bitwidth (default signed INT8)
     parameter int EXP_ROM_DEPTH   = 256,    // Depth of exponential lookup table
+    parameter real EXP_STEP_SIZE  = 0.125,  // Score LSB represented by one ROM address
     parameter int DIV_SCALE_BITS  = 15,     // Fixed-point division scale (1.0 = 2^15 = 32768)
     // post_proc requantization parameters:
     // MULT=127 and SHIFT=15 scale (quotient * 127) >>> 15 to INT8 [0, 127]
@@ -63,6 +64,7 @@ module softmax #(
                 .ADDR_WIDTH(EXP_AW),
                 .ROM_DEPTH(EXP_ROM_DEPTH),
                 .SCALE(127.0),
+                .STEP_SIZE(EXP_STEP_SIZE),
                 .INIT_FILE(EXP_INIT_FILE)
             ) u_exp_lut (
                 .clk(clk),

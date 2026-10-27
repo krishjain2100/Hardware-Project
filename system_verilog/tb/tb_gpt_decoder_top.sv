@@ -161,7 +161,11 @@ module tb_gpt_decoder_top;
 
         cycles_kv_cache = total_cycles;
         for (int i = 0; i < MAX_GEN; i++) begin
-            tokens_kv_cache[i] = gen_token_ids[i];
+            // Icarus does not propagate this unpacked output-array port to the
+            // testbench net and reports X. Read the same DUT output storage
+            // hierarchically for the Icarus regression; XSIM should continue
+            // to verify the external port connection.
+            tokens_kv_cache[i] = dut.gen_token_ids[i];
         end
 
         $display(">>> [GENERATION COMPLETED] Total Cycles: %0d", cycles_kv_cache);
@@ -197,7 +201,7 @@ module tb_gpt_decoder_top;
         if (errors == 0) begin
             $display("\n[SUCCESS] TEST PASSED: All generated tokens match Python golden reference bit-for-bit!\n");
         end else begin
-            $display("\n[FAILURE] TEST FAILED: Found %0d token mismatches!\n", errors);
+            $fatal(1, "[FAILURE] TEST FAILED: Found %0d token mismatches!", errors);
         end
 
         $finish;
