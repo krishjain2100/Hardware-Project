@@ -17,50 +17,102 @@ module flatten_hwc #(
     output logic busy,done
     );
 
-    localparam int SRC_TOTAL=HEIGHT*WIDTH*SRC_GROUPS;
     localparam int CW=(ELEMENTS>1)?$clog2(ELEMENTS+1):1;
     localparam int LW=(P>1)?$clog2(P):1;
 
-    typedef enum logic [2:0] {IDLE,READ,WAIT_DATA,SCAN,OUTPUT} state_t;
+    // Valid source lanes are compacted directly into one output row. Keeping
+    // only this P-element staging register avoids the asynchronous P-port
+    // reads that caused Vivado to dissolve the old flat_mem RAM into FFs.
+    typedef enum logic [2:0] {IDLE,READ,WAIT_DATA,SCAN,EMIT} state_t;
     state_t state;
     logic [SRC_AW-1:0] src_index;
-    logic [LW-1:0] lane;
-    logic [CW-1:0] write_count,out_count;
-    logic signed [P-1:0][7:0] row_data;
-    logic [P-1:0] row_mask;
-    logic signed [7:0] flat_mem [0:ELEMENTS-1];
-    
+    logic [OUT_AW-1:0] group_index;
+    logic [LW-1:0] src_lane,fill_lane;
+    logic [CW-1:0] element_count;
+    logic signed [P-1:0][7:0] source_row,output_row;
+    logic [P-1:0] source_mask,output_mask;
+
     assign in_addr=src_index;
     assign busy=(state!=IDLE);
-    always_comb begin
-        out_group_we=1'b0; out_group_addr=out_count/P;
-        out_group_mask='0; out_group_data='0;
-        if(state==OUTPUT) begin
-            out_group_we=1'b1;
-            for(int p=0;p<P;p++) if(out_count+p<ELEMENTS) begin
-                out_group_data[p]=flat_mem[out_count+p]; out_group_mask[p]=1'b1;
-            end
-        end
-    end
+    assign out_group_we=(state==EMIT);
+    assign out_group_addr=group_index;
+    assign out_group_mask=output_mask;
+    assign out_group_data=output_row;
+
     always_ff @(posedge clk) begin
-        if(reset) begin state<=IDLE; src_index<='0; lane<='0; write_count<='0; out_count<='0; done<=0; end
-        else begin
-            done<=0;
+        if(reset) begin
+            state<=IDLE;
+            src_index<='0;
+            group_index<='0;
+            src_lane<='0;
+            fill_lane<='0;
+            element_count<='0;
+            source_row<='0;
+            source_mask<='0;
+            output_row<='0;
+            output_mask<='0;
+            done<=1'b0;
+        end else begin
+            done<=1'b0;
             case(state)
-                IDLE: if(start) begin src_index<='0; write_count<='0; lane<='0; state<=READ; end
+                IDLE: if(start) begin
+                    src_index<='0;
+                    group_index<='0;
+                    src_lane<='0;
+                    fill_lane<='0;
+                    element_count<='0;
+                    output_row<='0;
+                    output_mask<='0;
+                    state<=READ;
+                end
                 // READ presents in_addr to the synchronous source RAM;
                 // WAIT_DATA captures its output one clock later.
                 READ: state<=WAIT_DATA;
-                WAIT_DATA: begin row_data<=in_data; row_mask<=in_group_mask; lane<='0; state<=SCAN; end
-                SCAN: begin
-                    if(row_mask[lane]) begin flat_mem[write_count]<=row_data[lane]; write_count<=write_count+1'b1; end
-                    if(lane==P-1) begin
-                        if(src_index==SRC_TOTAL-1) begin out_count<='0; state<=OUTPUT; end
-                        else begin src_index<=src_index+1'b1; state<=READ; end
-                    end else lane<=lane+1'b1;
+                WAIT_DATA: begin
+                    source_row<=in_data;
+                    source_mask<=in_group_mask;
+                    src_lane<='0;
+                    state<=SCAN;
                 end
-                OUTPUT: if(out_count+P>=ELEMENTS) begin state<=IDLE; done<=1'b1; end
-                         else out_count<=out_count+P;
+                SCAN: begin
+                    if(source_mask[src_lane]) begin
+                        output_row[fill_lane]<=source_row[src_lane];
+                        output_mask[fill_lane]<=1'b1;
+                        element_count<=element_count+1'b1;
+                        if(fill_lane==P-1 || element_count+1'b1==ELEMENTS) begin
+                            // EMIT lasts for one cycle. If this boundary falls
+                            // inside a source row, resume at its following lane.
+                            state<=EMIT;
+                        end else begin
+                            fill_lane<=fill_lane+1'b1;
+                            if(src_lane==P-1) begin
+                                src_index<=src_index+1'b1;
+                                state<=READ;
+                            end else src_lane<=src_lane+1'b1;
+                        end
+                    end else if(src_lane==P-1) begin
+                        src_index<=src_index+1'b1;
+                        state<=READ;
+                    end else src_lane<=src_lane+1'b1;
+                end
+                EMIT: begin
+                    if(element_count==ELEMENTS) begin
+                        state<=IDLE;
+                        done<=1'b1;
+                    end else begin
+                        group_index<=group_index+1'b1;
+                        fill_lane<='0;
+                        output_row<='0;
+                        output_mask<='0;
+                        if(src_lane==P-1) begin
+                            src_index<=src_index+1'b1;
+                            state<=READ;
+                        end else begin
+                            src_lane<=src_lane+1'b1;
+                            state<=SCAN;
+                        end
+                    end
+                end
                 default: state<=IDLE;
             endcase
         end

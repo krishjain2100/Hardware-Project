@@ -317,7 +317,7 @@ module lenet #(
     assign ping_addr = (state == S_POOL) ? pool_in_addr :
                        ((state == S_POOL2) ? pool2_in_addr :
                        ((state == S_RUN_C2 || state == S_DRAIN_C2) ?
-                        c2_pp_addr[ PING_AW-1:0 ] : pp_addr[ PING_AW-1:0 ]));
+                        PING_AW'(c2_pp_addr) : pp_addr[ PING_AW-1:0 ]));
     assign ping_in   = (state == S_RUN_C2 || state == S_DRAIN_C2) ?
                        c2_relu_data : c1_relu_data;
     assign pong_we   = ((state == S_POOL) && pool_out_we) ||
