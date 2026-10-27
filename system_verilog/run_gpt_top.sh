@@ -27,16 +27,14 @@ fi
 mkdir -p "$OUTDIR"
 
 echo "================================================================================"
-echo "==> 1. Generating TinyStories GPT Weights, Embeddings & Golden Reference"
+echo "==> 1. Verifying TinyStories GPT Weights & Embeddings"
 echo "================================================================================"
-$PYTHON_BIN python/gen_tinystories_weights.py \
-    --vocab-size "$VOCAB_SIZE" \
-    --seq-len "$SEQ_LEN" \
-    --d-model "$D_MODEL" \
-    --num-heads "$NUM_HEADS" \
-    --d-ff "$D_FF" \
-    --p "$P" \
-    --outdir "$OUTDIR"
+if [ -f "$OUTDIR/expected_tokens.mem" ]; then
+    echo "Using pre-generated hardware memory tables in $OUTDIR"
+elif [ -f "$OUTDIR/tinystories_model.pt" ] && $PYTHON_BIN -c "import torch" 2>/dev/null; then
+    echo "Exporting weights from $OUTDIR/tinystories_model.pt..."
+    $PYTHON_BIN python/train_tinystories.py --outdir "$OUTDIR" --p "$P"
+fi
 
 echo "================================================================================"
 echo "==> 2. Compiling TinyStories GPT RTL & Verification Testbench with Icarus Verilog"

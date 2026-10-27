@@ -4,6 +4,7 @@ This repository contains pure RTL integer matrix-multiplication, MLP, CNN, and T
 The original Verilog implementations remain in `matmul.v`, `MLP/`, and `MLP_v2/`.
  
 For new work, use [`system_verilog/`](system_verilog/README.md). It contains complete SystemVerilog implementations and self-checking testbenches for:
+- **Unified AI Inference Hardware Accelerator Wrapper** ([`WRAPPER_README.md`](system_verilog/WRAPPER_README.md)): Master SoC wrapper integrating all 5 course workloads (FashionMNIST MLP, LeNet-5 Image CNN, Audio Spectrogram CNN, SST-2 BERT, and TinyStories GPT) with a unified 128-bit bus, runtime model selection, and cycle counter.
 - **INT8 TinyStories GPT Autoregressive Decoder** ([`GPT_README.md`](system_verilog/GPT_README.md)): End-to-end 2-layer causal GPT decoder with hardware KV-cache yielding ~17× faster per-token generation.
 - **INT8 BERT Transformer Encoder (SST-2)** ([`BERT_README.md`](system_verilog/BERT_README.md)): End-to-end 2-layer BERT accelerator with ping-pong buffering and a 91.4% faster `[CLS]` last-layer optimization.
 - **Audio Spectrogram CNN** ([`AUDIO_README.md`](system_verilog/AUDIO_README.md)): End-to-end log-mel spectrogram keyword-spotting accelerator.
@@ -12,17 +13,15 @@ For new work, use [`system_verilog/`](system_verilog/README.md). It contains com
 Quick start:
 
 ```sh
-cd system_verilog
+# Run Unified Hardware Accelerator across all 5 models:
+./system_verilog/run_unified_accelerator.sh all
 
-# Run INT8 TinyStories GPT Decoder inference with KV-Cache (~4s)
-./verify_tinystories.sh
-
-# Run INT8 BERT Transformer Encoder on SST-2 sentiment review
-./run_bert_top.sh
-
-# Run matrix multiplication & MLP benchmarks
-./run_matmul.sh 2 4 1
-./run_mlp.sh 2 2 16 1 1
+# Or run any individual workload:
+./system_verilog/run_unified_accelerator.sh mlp
+./system_verilog/run_unified_accelerator.sh lenet
+./system_verilog/run_unified_accelerator.sh audio
+./system_verilog/run_unified_accelerator.sh bert
+./system_verilog/run_unified_accelerator.sh gpt
 ```
 
 Architecture details and benchmarks are documented in [`system_verilog/README.md`](system_verilog/README.md), [`system_verilog/GPT_README.md`](system_verilog/GPT_README.md), and [`system_verilog/BERT_README.md`](system_verilog/BERT_README.md).

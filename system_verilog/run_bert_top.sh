@@ -44,8 +44,8 @@ fi
 echo "================================================================================"
 echo "==> 2. Generating BERT Model Weights, Embeddings & Classifier Biases"
 echo "================================================================================"
-if [ "${USE_TRAINED_MODEL:-0}" = "1" ] || [ "${1:-}" = "--trained" ]; then
-    echo "Using existing PyTorch-trained BERT model weights in $OUTDIR"
+if [ -f "$OUTDIR/best_sst2_model.pt" ] && $PYTHON_BIN -c "import torch" 2>/dev/null; then
+    echo "Using PyTorch-trained BERT checkpoint in $OUTDIR"
     echo "Recomputing golden reference outputs for input sentence..."
     $PYTHON_BIN python/train_bert.py \
         --outdir "$OUTDIR" \
@@ -57,14 +57,7 @@ if [ "${USE_TRAINED_MODEL:-0}" = "1" ] || [ "${1:-}" = "--trained" ]; then
         --p "$P" \
         --export-only
 else
-    python3 python/gen_bert_weights.py \
-        --vocab-size "$VOCAB_SIZE" \
-        --seq-len "$SEQ_LEN" \
-        --d-model "$D_MODEL" \
-        --num-heads "$NUM_HEADS" \
-        --d-ff "$D_FF" \
-        --p "$P" \
-        --outdir "$OUTDIR"
+    echo "Using pre-generated hardware memory tables in $OUTDIR"
 fi
 
 echo "================================================================================"

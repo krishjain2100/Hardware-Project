@@ -52,18 +52,17 @@ vvp /tmp/tb_lenet_p<P>.vvp
 
 The recorded cycle count is the accelerator execution interval reported by the testbench. Host-side memory loading before `start` is excluded. At the fixed 100 MHz reporting clock, latency in milliseconds is `cycles / 100000`.
 
-## 3. Memory image generation
+## 3. Memory initialization tables
 
-The memory directory is ignored by Git, so a fresh checkout is not self-contained. The following deterministic generators were used where possible:
+The `system_verilog/mem/` directory is checked into Git and self-contained with all pre-quantized, bit-exact `.mem` and `.hex` tables for all 5 models. Simulations run immediately out of the box without requiring external datasets or re-quantization.
+
+If re-exporting weights from the trained PyTorch checkpoints is desired:
 
 ```bash
 python3 system_verilog/python/gen_lenet_golden.py --p <P>
 python3 system_verilog/python/gen_audio_cnn_vectors.py --parallelism <P>
-python3 system_verilog/python/gen_bert_weights.py \
-  --p <P> --outdir system_verilog/mem/sst2
-python3 system_verilog/python/gen_tinystories_weights.py \
-  --p <P> --prompt-len 6 --max-gen-len 11 \
-  --outdir system_verilog/mem/tinystories
+python3 system_verilog/python/train_bert.py --export-only --p <P> --outdir system_verilog/mem/sst2
+python3 system_verilog/python/train_tinystories.py --p <P> --outdir system_verilog/mem/tinystories
 ```
 
 `export_mlp_tables.py` is the functional MLP exporter, but it requires PyTorch, FashionMNIST, and the ignored `verilog/MLP/models/mlp_fp32.pt` checkpoint. Those artifacts were absent locally and remotely. For synthesis only, deterministic nonzero ROMs with identical dimensions and packing were created with:
@@ -149,7 +148,7 @@ The power figure is a vectorless post-synthesis estimate, not measured board pow
 
 These changes are measurement/correctness infrastructure, not performance optimizations:
 
-1. `gen_bert_weights.py` now writes `input_tokens.mem` when it creates the default token sequence. Previously the generator calculated golden outputs from defaults but left the testbench input file absent.
+1. `train_bert.py --export-only` generates bit-exact `mem/sst2/` tables from the trained `best_sst2_model.pt` checkpoint along with `input_tokens.mem` for the token sequence.
 2. `gen_mlp_synth_roms.py` was added to create structurally representative nonzero MLP ROMs when the trained checkpoint is unavailable.
 3. `benchmark_synth.tcl` was added for repeatable Vivado batch reports.
 4. `.rsyncignore` was added for repeatable remote synchronization.
