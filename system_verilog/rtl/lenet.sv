@@ -152,8 +152,11 @@ module lenet #(
     logic [P-1:0] fc2_mask;
     logic signed [P-1:0][31:0] fc2_raw;
     logic signed [P-1:0][7:0] fc2_data;
-    logic signed [P-1:0][31:0] logits [0:OUT_GROUPS-1];
-    logic [P-1:0] logits_mask [0:OUT_GROUPS-1];
+    // Flatten the small output store so Vivado does not try to infer an
+    // unsupported 3-D RAM from unpacked groups of packed lanes.
+    localparam int LOGIT_ROW_W=P*32;
+    logic signed [OUT_GROUPS*LOGIT_ROW_W-1:0] logits_flat;
+    logic [OUT_GROUPS*P-1:0] logits_mask_flat;
 
     convLayer #(.DATA_WIDTH(DATA_WIDTH),.IN_H(`CNN_IN_H),.IN_W(`CNN_IN_W),.IN_C(`CNN_IN_C),
       .OUT_C(`CNN_C1_OUT_C),.KERNEL(`CNN_C1_KERNEL),.STRIDE(`CNN_C1_STRIDE),
@@ -335,20 +338,19 @@ module lenet #(
 
     always_ff @(posedge clk) begin
         if (reset) begin
-            for (int group=0; group<OUT_GROUPS; group++) begin
-                logits[group] <= '0;
-                logits_mask[group] <= '0;
-            end
+            logits_flat <= '0;
+            logits_mask_flat <= '0;
         end else if (fc2_we) begin
-            logits[fc2_addr] <= fc2_raw;
-            logits_mask[fc2_addr] <= fc2_mask;
+            logits_flat[fc2_addr*LOGIT_ROW_W +: LOGIT_ROW_W] <= fc2_raw;
+            logits_mask_flat[fc2_addr*P +: P] <= fc2_mask;
         end
     end
 
     assign busy = (state != S_IDLE) && (state != S_DONE);
     assign done = (state == S_DONE);
-    assign out_group_data = logits[out_group_addr];
-    assign out_group_mask = logits_mask[out_group_addr];
+    assign out_group_data =
+        logits_flat[out_group_addr*LOGIT_ROW_W +: LOGIT_ROW_W];
+    assign out_group_mask = logits_mask_flat[out_group_addr*P +: P];
     assign pred_group_addr = '0;
     assign pred_group_lane = '0;
 endmodule

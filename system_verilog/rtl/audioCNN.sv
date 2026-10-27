@@ -149,8 +149,12 @@ module audioCNN #(
     logic [P-1:0] f2_om;
     logic signed [P-1:0][31:0] f2_raw;
     logic signed [P-1:0][7:0] f2_data;
-    logic signed [P-1:0][31:0] logits [0:(CLASSES+P-1)/P-1];
-    logic [P-1:0] logit_masks [0:(CLASSES+P-1)/P-1];
+    localparam int LOGIT_GROUPS=(CLASSES+P-1)/P;
+    localparam int LOGIT_ROW_W=P*32;
+    // Packed registers preserve the combinational output interface without
+    // presenting Vivado with an unsupported 3-D RAM pattern.
+    logic signed [LOGIT_GROUPS*LOGIT_ROW_W-1:0] logits_flat;
+    logic [LOGIT_GROUPS*P-1:0] logit_masks_flat;
     mlp_core #(.IN_DIM(HIDDEN),.OUT_DIM(CLASSES),.P(P),.RELU(0),
       .W_FILE(FC2_W_FILE),.B_FILE(FC2_B_FILE)) fc2(.clk,.reset,.start(f2_go),
       .in_group_we(f1_we),.in_group_addr(f1_oa),.in_group_mask(f1_om),.in_group_data(f1_data),
@@ -167,12 +171,16 @@ module audioCNN #(
     assign c2_go=state==C2_START; assign p2_go=state==P2_START;
     assign fl_go=state==FL_START; assign f1_go=state==F1_START; assign f2_go=state==F2_START;
     assign busy=state!=IDLE && state!=WAIT_LOW;
-    assign out_group_data=logits[out_group_addr]; assign out_group_mask=logit_masks[out_group_addr];
+    assign out_group_data=logits_flat[out_group_addr*LOGIT_ROW_W +: LOGIT_ROW_W];
+    assign out_group_mask=logit_masks_flat[out_group_addr*P +: P];
 
     always_ff @(posedge clk) begin
-      if(reset) begin state<=IDLE; done<=0; for(int g=0;g<(CLASSES+P-1)/P;g++) begin logits[g]<='0;logit_masks[g]<='0;end end
+      if(reset) begin state<=IDLE; done<=0; logits_flat<='0; logit_masks_flat<='0; end
       else begin
-        done<=0; if(f2_we) begin logits[f2_oa]<=f2_raw; logit_masks[f2_oa]<=f2_om; end
+        done<=0; if(f2_we) begin
+          logits_flat[f2_oa*LOGIT_ROW_W +: LOGIT_ROW_W]<=f2_raw;
+          logit_masks_flat[f2_oa*P +: P]<=f2_om;
+        end
         case(state)
           IDLE:if(start)state<=C1_START; C1_START:state<=C1_RUN;
           C1_RUN:if(c1_done)state<=C1_DRAIN; C1_DRAIN:if(!c1_ppbusy)state<=P1_START;

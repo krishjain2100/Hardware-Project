@@ -77,9 +77,12 @@ module mlp_net #(
     logic signed [P-1:0][31:0] l2_out_raw;
     logic signed [P-1:0][7:0]  l2_out_data;
 
-    // Output logits capture
-    logic signed [P-1:0][31:0] logits_ram [0:OUT_GROUPS-1];
-    logic [P-1:0]              logits_mask [0:OUT_GROUPS-1];
+    // The logits are deliberately kept as one packed register vector.  An
+    // unpacked array of packed lanes is interpreted as an unsupported 3-D RAM
+    // by Vivado (Synth 8-5856/8-10225), even though this storage is tiny.
+    localparam int LOGIT_ROW_W = P * 32;
+    logic signed [OUT_GROUPS*LOGIT_ROW_W-1:0] logits_flat;
+    logic        [OUT_GROUPS*P-1:0]           logits_mask_flat;
 
     // Instantiate Layer 0 (784 -> 256, ReLU, M0, S0)
     mlp_core #(
@@ -168,20 +171,19 @@ module mlp_net #(
     // Argmax and output capture
     always_ff @(posedge clk) begin
         if (reset) begin
-            for (int g = 0; g < OUT_GROUPS; g++) begin
-                logits_ram[g] <= '0;
-                logits_mask[g] <= '0;
-            end
+            logits_flat      <= '0;
+            logits_mask_flat <= '0;
             pred_class <= 4'd0;
         end else if (l2_out_we) begin
-            logits_ram[l2_out_addr] <= l2_out_raw;
-            logits_mask[l2_out_addr] <= l2_out_mask;
+            logits_flat[l2_out_addr*LOGIT_ROW_W +: LOGIT_ROW_W] <= l2_out_raw;
+            logits_mask_flat[l2_out_addr*P +: P] <= l2_out_mask;
             // Streaming argmax for 10 classes
             for (int lane = 0; lane < P; lane++) begin
                 if (l2_out_mask[lane] && (l2_out_addr * P + lane < OUT_DIM)) begin
                     if (l2_out_addr == 0 && lane == 0) begin
                         pred_class <= 4'd0;
-                    end else if (l2_out_raw[lane] > logits_ram[0][pred_class]) begin
+                    end else if (l2_out_raw[lane] >
+                                 $signed(logits_flat[pred_class*32 +: 32])) begin
                         pred_class <= 4'(l2_out_addr * P + lane);
                     end
                 end
@@ -191,7 +193,8 @@ module mlp_net #(
 
     assign busy = (state != ST_IDLE) && (state != ST_DONE);
     assign done = (state == ST_DONE);
-    assign out_group_data = logits_ram[out_group_addr];
-    assign out_group_mask = logits_mask[out_group_addr];
+    assign out_group_data =
+        logits_flat[out_group_addr*LOGIT_ROW_W +: LOGIT_ROW_W];
+    assign out_group_mask = logits_mask_flat[out_group_addr*P +: P];
 
 endmodule
