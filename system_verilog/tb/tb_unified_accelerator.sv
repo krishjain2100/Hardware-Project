@@ -27,8 +27,10 @@ module tb_unified_accelerator;
     logic [P-1:0] in_mask = '0;
     logic signed [P-1:0][7:0] in_data = '0;
 
+    logic [15:0] out_group_addr = 0;
     logic [15:0] pred_class;
     logic signed [P-1:0][31:0] out_logits;
+    logic [P-1:0] out_logits_mask;
     logic [15:0] gen_token_ids [0:31];
     logic [15:0] gen_tokens_count;
     logic [15:0] last_gen_token;
@@ -48,12 +50,20 @@ module tb_unified_accelerator;
         end
     end
 
+    localparam int MLP_ELEMENTS   = 784;
+    localparam int LENET_ELEMENTS = 1024;
+    localparam int AUDIO_ELEMENTS = 4000;
+    localparam int MLP_ROWS   = (MLP_ELEMENTS + P - 1) / P;
+    localparam int LENET_ROWS = (LENET_ELEMENTS + P - 1) / P;
+    localparam int AUDIO_ROWS = (AUDIO_ELEMENTS + P - 1) / P;
+
     // Buffers for loading datasets
-    logic [P*8-1:0] mlp_img   [0:48];   // 784 bytes = 49 rows
-    logic [P*8-1:0] lenet_img [0:63];   // 1024 bytes = 64 rows
-    logic [P*8-1:0] audio_img [0:249];  // 4000 bytes = 250 rows
+    logic [P*8-1:0] mlp_img   [0:MLP_ROWS-1];
+    logic [P*8-1:0] lenet_img [0:LENET_ROWS-1];
+    logic [P*8-1:0] audio_img [0:AUDIO_ROWS-1];
     logic [15:0]    bert_tok  [0:31];   // 32 token IDs
     logic [15:0]    gpt_tok   [0:31];   // prompt token IDs
+    logic signed [31:0] class_logits [0:9];
 
     string run_only;
     int errors = 0;
@@ -61,6 +71,19 @@ module tb_unified_accelerator;
     string custom_file = "";
     int    custom_param_0 = -1;
     int    custom_param_1 = -1;
+
+    task automatic capture_class_logits(input int class_count);
+        for (int c = 0; c < 10; c++) class_logits[c] = '0;
+        for (int group = 0; group < (class_count + P - 1) / P; group++) begin
+            out_group_addr = group;
+            #1;
+            for (int lane = 0; lane < P; lane++) begin
+                if (out_logits_mask[lane] && (group * P + lane < class_count))
+                    class_logits[group * P + lane] = out_logits[lane];
+            end
+        end
+        out_group_addr = '0;
+    endtask
 
     // -------------------------------------------------------------------------
     // Tasks to test each model
@@ -75,13 +98,14 @@ module tb_unified_accelerator;
         $readmemh(img_file, mlp_img);
         model_sel = 3'b000;
         
-        // Load 49 rows (784 bytes)
-        for (int r = 0; r < 49; r++) begin
+        for (int r = 0; r < MLP_ROWS; r++) begin
             @(negedge clk);
             in_we   = 1'b1;
             in_addr = r;
-            in_mask = '1;
             in_data = mlp_img[r];
+            in_mask = '0;
+            for (int lane = 0; lane < P; lane++)
+                if (r * P + lane < MLP_ELEMENTS) in_mask[lane] = 1'b1;
         end
         @(negedge clk);
         in_we = 1'b0;
@@ -90,12 +114,13 @@ module tb_unified_accelerator;
         start = 1'b0;
 
         while (!done) @(negedge clk);
+        capture_class_logits(10);
         $display("MLP Completed in %0d cycles.", total_cycles);
         $display("Predicted Class: %0d", pred_class);
         $display("Output Logits: %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d",
-            $signed(out_logits[0]), $signed(out_logits[1]), $signed(out_logits[2]), $signed(out_logits[3]),
-            $signed(out_logits[4]), $signed(out_logits[5]), $signed(out_logits[6]), $signed(out_logits[7]),
-            $signed(out_logits[8]), $signed(out_logits[9]));
+            $signed(class_logits[0]), $signed(class_logits[1]), $signed(class_logits[2]), $signed(class_logits[3]),
+            $signed(class_logits[4]), $signed(class_logits[5]), $signed(class_logits[6]), $signed(class_logits[7]),
+            $signed(class_logits[8]), $signed(class_logits[9]));
         if (img_file == "system_verilog/mem/mlp/test_img.hex") begin
             if (pred_class !== 9) begin
                 $error("[FAIL] Expected class 9, got %0d", pred_class);
@@ -118,13 +143,14 @@ module tb_unified_accelerator;
         $readmemh(img_file, lenet_img);
         model_sel = 3'b001;
 
-        // Load 64 rows (1024 bytes)
-        for (int r = 0; r < 64; r++) begin
+        for (int r = 0; r < LENET_ROWS; r++) begin
             @(negedge clk);
             in_we   = 1'b1;
             in_addr = r;
-            in_mask = '1;
             in_data = lenet_img[r];
+            in_mask = '0;
+            for (int lane = 0; lane < P; lane++)
+                if (r * P + lane < LENET_ELEMENTS) in_mask[lane] = 1'b1;
         end
         @(negedge clk);
         in_we = 1'b0;
@@ -133,14 +159,15 @@ module tb_unified_accelerator;
         start = 1'b0;
 
         while (!done) @(negedge clk);
+        capture_class_logits(10);
         $display("LeNet Completed in %0d cycles.", total_cycles);
         $display("Predicted Class: %0d", pred_class);
         $display("Output Logits: %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d",
-            $signed(out_logits[0]), $signed(out_logits[1]), $signed(out_logits[2]), $signed(out_logits[3]),
-            $signed(out_logits[4]), $signed(out_logits[5]), $signed(out_logits[6]), $signed(out_logits[7]),
-            $signed(out_logits[8]), $signed(out_logits[9]));
+            $signed(class_logits[0]), $signed(class_logits[1]), $signed(class_logits[2]), $signed(class_logits[3]),
+            $signed(class_logits[4]), $signed(class_logits[5]), $signed(class_logits[6]), $signed(class_logits[7]),
+            $signed(class_logits[8]), $signed(class_logits[9]));
         if (img_file == "system_verilog/mem/tb_lenet_input.hex") begin
-            if ($signed(out_logits[0]) !== 3584 || $signed(out_logits[3]) !== 3587) begin
+            if ($signed(class_logits[0]) !== 3584 || $signed(class_logits[3]) !== 3587) begin
                 $error("[FAIL] LeNet logits do not match expected golden values!");
                 errors++;
             end else begin
@@ -161,13 +188,14 @@ module tb_unified_accelerator;
         $readmemh(img_file, audio_img);
         model_sel = 3'b010;
 
-        // Load 250 rows (4000 bytes)
-        for (int r = 0; r < 250; r++) begin
+        for (int r = 0; r < AUDIO_ROWS; r++) begin
             @(negedge clk);
             in_we   = 1'b1;
             in_addr = r;
-            in_mask = '1;
             in_data = audio_img[r];
+            in_mask = '0;
+            for (int lane = 0; lane < P; lane++)
+                if (r * P + lane < AUDIO_ELEMENTS) in_mask[lane] = 1'b1;
         end
         @(negedge clk);
         in_we = 1'b0;
@@ -176,14 +204,15 @@ module tb_unified_accelerator;
         start = 1'b0;
 
         while (!done) @(negedge clk);
+        capture_class_logits(10);
         $display("AudioCNN Completed in %0d cycles.", total_cycles);
         $display("Predicted Class: %0d", pred_class);
         $display("Output Logits: %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d",
-            $signed(out_logits[0]), $signed(out_logits[1]), $signed(out_logits[2]), $signed(out_logits[3]),
-            $signed(out_logits[4]), $signed(out_logits[5]), $signed(out_logits[6]), $signed(out_logits[7]),
-            $signed(out_logits[8]), $signed(out_logits[9]));
+            $signed(class_logits[0]), $signed(class_logits[1]), $signed(class_logits[2]), $signed(class_logits[3]),
+            $signed(class_logits[4]), $signed(class_logits[5]), $signed(class_logits[6]), $signed(class_logits[7]),
+            $signed(class_logits[8]), $signed(class_logits[9]));
         if (img_file == "system_verilog/mem/audio_input.hex") begin
-            if ($signed(out_logits[0]) !== 320 || $signed(out_logits[1]) !== -402) begin
+            if ($signed(class_logits[0]) !== 320 || $signed(class_logits[1]) !== -402) begin
                 $error("[FAIL] AudioCNN logits do not match expected golden values!");
                 errors++;
             end else begin
@@ -204,14 +233,22 @@ module tb_unified_accelerator;
         $readmemh(tok_file, bert_tok);
         model_sel = 3'b011;
 
-        // Write 32 token IDs serially
-        for (int t = 0; t < 32; t++) begin
+        // Pack the 32 little-endian 16-bit token IDs into P-byte rows.
+        for (int r = 0; r < (64 + P - 1) / P; r++) begin
             @(negedge clk);
             in_we   = 1'b1;
-            in_addr = t;
+            in_addr = r;
             in_data = '0;
-            in_data[0] = bert_tok[t][7:0];
-            in_data[1] = bert_tok[t][15:8];
+            in_mask = '0;
+            for (int lane = 0; lane < P; lane++) begin
+                if (r * P + lane < 64) begin
+                    in_mask[lane] = 1'b1;
+                    if (((r * P + lane) % 2) == 0)
+                        in_data[lane] = bert_tok[(r * P + lane) / 2][7:0];
+                    else
+                        in_data[lane] = bert_tok[(r * P + lane) / 2][15:8];
+                end
+            end
         end
         @(negedge clk);
         in_we = 1'b0;
@@ -220,9 +257,10 @@ module tb_unified_accelerator;
         start = 1'b0;
 
         while (!done) @(negedge clk);
+        capture_class_logits(2);
         $display("BERT Completed in %0d cycles.", total_cycles);
         $display("Prediction: %0d (%s)", pred_class, (pred_class == 1) ? "POSITIVE" : "NEGATIVE");
-        $display("Logit Neg: %0d | Logit Pos: %0d", $signed(out_logits[0]), $signed(out_logits[1]));
+        $display("Logit Neg: %0d | Logit Pos: %0d", $signed(class_logits[0]), $signed(class_logits[1]));
         $display("[PASS] BERT Transformer execution complete!");
     endtask
 
@@ -243,14 +281,22 @@ module tb_unified_accelerator;
         param_0   = p0[15:0];
         param_1   = p1[15:0];
 
-        // Write prompt token IDs
-        for (int t = 0; t < p0; t++) begin
+        // Pack the prompt's little-endian 16-bit token IDs into P-byte rows.
+        for (int r = 0; r < (2 * p0 + P - 1) / P; r++) begin
             @(negedge clk);
             in_we   = 1'b1;
-            in_addr = t;
+            in_addr = r;
             in_data = '0;
-            in_data[0] = gpt_tok[t][7:0];
-            in_data[1] = gpt_tok[t][15:8];
+            in_mask = '0;
+            for (int lane = 0; lane < P; lane++) begin
+                if (r * P + lane < 2 * p0) begin
+                    in_mask[lane] = 1'b1;
+                    if (((r * P + lane) % 2) == 0)
+                        in_data[lane] = gpt_tok[(r * P + lane) / 2][7:0];
+                    else
+                        in_data[lane] = gpt_tok[(r * P + lane) / 2][15:8];
+                end
+            end
         end
         @(negedge clk);
         in_we = 1'b0;

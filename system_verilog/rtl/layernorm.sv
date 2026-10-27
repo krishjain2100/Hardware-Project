@@ -57,8 +57,6 @@ module layernorm #(
     // ─── Learnable parameters ROM / Registers (supports NUM_LAYERS slices) ───
     logic signed [7:0]  gamma_mem [0:NUM_LAYERS*P-1];
     logic signed [31:0] beta_mem  [0:NUM_LAYERS*P-1];
-    logic signed [P-1:0][7:0]  gamma_rom [0:NUM_LAYERS-1];
-    logic signed [P-1:0][31:0] beta_rom  [0:NUM_LAYERS-1];
 
     initial begin
         for (int l = 0; l < NUM_LAYERS; l++) begin
@@ -69,22 +67,24 @@ module layernorm #(
         end
         if (GAMMA_FILE != "") $readmemh(GAMMA_FILE, gamma_mem, 0, NUM_LAYERS * P - 1);
         if (BETA_FILE != "")  $readmemh(BETA_FILE,  beta_mem,  0, NUM_LAYERS * P - 1);
-        for (int l = 0; l < NUM_LAYERS; l++) begin
-            for (int i = 0; i < P; i++) begin
-                gamma_rom[l][i] = gamma_mem[l * P + i];
-                beta_rom[l][i]  = beta_mem[l * P + i];
-            end
-        end
     end
 
     // Selected weights for active layer
     logic active_layer;
-    assign active_layer = ((layer_id === 1'b1) && (NUM_LAYERS > 1)) ? 1'b1 : 1'b0;
+    assign active_layer = ((layer_id == 1'b1) && (NUM_LAYERS > 1)) ? 1'b1 : 1'b0;
 
     logic signed [P-1:0][7:0]  gamma_active;
     logic signed [P-1:0][31:0] beta_active;
-    assign gamma_active = weights_override ? gamma_in : gamma_rom[active_layer];
-    assign beta_active  = weights_override ? beta_in  : beta_rom[active_layer];
+    always_comb begin
+        for (int i = 0; i < P; i++) begin
+            gamma_active[i] = weights_override
+                            ? gamma_in[i]
+                            : gamma_mem[(active_layer * P) + i];
+            beta_active[i]  = weights_override
+                            ? beta_in[i]
+                            : beta_mem[(active_layer * P) + i];
+        end
+    end
 
     // ─── Reciprocal Square Root ROM ──────────────────────────────────────────
     logic [ROM_AW-1:0] rsqrt_addr;
@@ -149,11 +149,8 @@ module layernorm #(
     logic signed [P-1:0][7:0]  gamma_reg;
     logic signed [P-1:0][31:0] beta_reg;
 
-    logic signed [31:0] sum_acc;
     logic signed [31:0] mean_val;
     logic signed [P-1:0][31:0] diff_reg;
-    logic signed [31:0] var_acc;
-    logic signed [31:0] var_val;
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -166,10 +163,7 @@ module layernorm #(
             pp_in_mask   <= '0;
             pp_in_data   <= '0;
             rsqrt_addr   <= '0;
-            sum_acc      <= '0;
             mean_val     <= '0;
-            var_acc      <= '0;
-            var_val      <= '0;
             diff_reg     <= '0;
             out_mask     <= '0;
             out_data     <= '0;
@@ -200,7 +194,6 @@ module layernorm #(
                     for (int i = 0; i < D; i++) begin
                         if (mask_reg[i]) s = s + $signed(x_reg[i]);
                     end
-                    sum_acc  <= signed'(32'(s));
                     mean_val <= signed'(32'(s)) / $signed(D);
                     state    <= CALC_VAR;
                 end
@@ -217,9 +210,6 @@ module layernorm #(
                         diff_reg[i] <= d;
                         v_sum = v_sum + (d * d);
                     end
-                    var_acc <= signed'(32'(v_sum));
-                    var_val <= signed'(32'(v_sum)) / $signed(D);
-
                     // Issue address to rsqrt ROM lookup table
                     if ((v_sum / $signed(D)) < ROM_DEPTH)
                         rsqrt_addr <= (ROM_AW)'(v_sum / $signed(D));

@@ -1,0 +1,91 @@
+# Batch-mode Vivado synthesis benchmark for a parameterized RTL module.
+#
+# Usage from the repository root:
+#   vivado -mode batch -source system_verilog/vivado/benchmark_module_synth.tcl \
+#     -tclargs <fpga_part> <top> <P> <clock_period_ns> <output_directory>
+
+if {$argc != 5} {
+    puts stderr "Usage: benchmark_module_synth.tcl <fpga_part> <top> <P> <clock_period_ns> <output_directory>"
+    exit 2
+}
+
+set part       [lindex $argv 0]
+set top        [lindex $argv 1]
+set p          [lindex $argv 2]
+set clock_ns   [lindex $argv 3]
+set output_dir [file normalize [lindex $argv 4]]
+set repo_root  [file normalize [file join [file dirname [info script]] ../..]]
+set rtl_dir    [file join $repo_root system_verilog rtl]
+set include_dir [file join $repo_root system_verilog include]
+
+file mkdir $output_dir
+cd $repo_root
+set rtl_sources [glob -nocomplain [file join $rtl_dir *.sv]]
+read_verilog -sv $rtl_sources
+set_property include_dirs [list $include_dir] [current_fileset]
+
+set generics [list P=$p]
+if {$top eq "lenet"} {
+    set mem_dir [file join $repo_root benchmark_mem_sweeps lenet p$p]
+    if {![file isdirectory $mem_dir]} {
+        set mem_dir [file join $repo_root system_verilog mem]
+    }
+    lappend generics \
+        C1_W_FILE=[file join $mem_dir tb_c1_weights.hex] \
+        C1_B_FILE=[file join $mem_dir tb_c1_bias.hex] \
+        C2_W_FILE=[file join $mem_dir tb_c2_weights.hex] \
+        C2_B_FILE=[file join $mem_dir tb_c2_bias.hex] \
+        C3_W_FILE=[file join $mem_dir tb_c3_weights.hex] \
+        C3_B_FILE=[file join $mem_dir tb_c3_bias.hex] \
+        FC1_W_FILE=[file join $mem_dir tb_fc1_weights.hex] \
+        FC1_B_FILE=[file join $mem_dir tb_fc1_bias.hex] \
+        FC2_W_FILE=[file join $mem_dir tb_fc2_weights.hex] \
+        FC2_B_FILE=[file join $mem_dir tb_fc2_bias.hex]
+} elseif {$top eq "audioCNN"} {
+    set mem_dir [file join $repo_root benchmark_mem_sweeps audio p$p]
+    if {![file isdirectory $mem_dir]} {
+        set mem_dir [file join $repo_root system_verilog mem]
+    }
+    lappend generics \
+        C1_W_FILE=[file join $mem_dir audio_c1_weights.hex] \
+        C1_B_FILE=[file join $mem_dir audio_c1_bias.hex] \
+        C2_W_FILE=[file join $mem_dir audio_c2_weights.hex] \
+        C2_B_FILE=[file join $mem_dir audio_c2_bias.hex] \
+        FC1_W_FILE=[file join $mem_dir audio_fc1_weights.hex] \
+        FC1_B_FILE=[file join $mem_dir audio_fc1_bias.hex] \
+        FC2_W_FILE=[file join $mem_dir audio_fc2_weights.hex] \
+        FC2_B_FILE=[file join $mem_dir audio_fc2_bias.hex]
+}
+synth_design -top $top -part $part -generic $generics
+create_clock -name clk -period $clock_ns [get_ports clk]
+
+write_checkpoint -force [file join $output_dir post_synth.dcp]
+report_utilization -hierarchical -file [file join $output_dir utilization_hierarchical.rpt]
+report_utilization -file [file join $output_dir utilization.rpt]
+set utilization_text [report_utilization -return_string]
+report_timing_summary -delay_type max -max_paths 10 -file [file join $output_dir timing_summary.rpt]
+
+set timing_path [get_timing_paths -delay_type max -max_paths 1]
+set wns "NA"
+if {[llength $timing_path] > 0} {
+    set wns [get_property SLACK $timing_path]
+}
+
+# Extract the same architectural totals printed in utilization.rpt.  Counting
+# cells via PRIMITIVE_GROUP is not portable across Vivado versions and returned
+# zero (plus Vivado 12-180 warnings) on 2022.1.
+set lut_count "NA"
+set ff_count "NA"
+set bram_count "NA"
+set dsp_count "NA"
+regexp -line {\|[[:space:]]*CLB LUTs\*?[[:space:]]*\|[[:space:]]*([0-9.]+)} $utilization_text -> lut_count
+regexp -line {\|[[:space:]]*CLB Registers[[:space:]]*\|[[:space:]]*([0-9.]+)} $utilization_text -> ff_count
+regexp -line {\|[[:space:]]*Block RAM Tile[[:space:]]*\|[[:space:]]*([0-9.]+)} $utilization_text -> bram_count
+regexp -line {\|[[:space:]]*DSPs[[:space:]]*\|[[:space:]]*([0-9.]+)} $utilization_text -> dsp_count
+
+set csv [open [file join $output_dir summary.csv] w]
+puts $csv "part,top,p,clock_period_ns,wns_ns,clb_luts,clb_registers,bram_tiles,dsps"
+puts $csv "$part,$top,$p,$clock_ns,$wns,$lut_count,$ff_count,$bram_count,$dsp_count"
+close $csv
+
+puts "BENCHMARK_COMPLETE part=$part top=$top P=$p clock_ns=$clock_ns WNS=$wns LUT=$lut_count FF=$ff_count BRAM=$bram_count DSP=$dsp_count out=$output_dir"

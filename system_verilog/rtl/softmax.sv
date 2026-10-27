@@ -118,10 +118,8 @@ module softmax #(
 
     logic signed [P-1:0][SCORE_WIDTH-1:0] s_reg;
     logic [P-1:0]                         mask_reg;
-    logic signed [SCORE_WIDTH-1:0]        s_max;
     logic [P-1:0][7:0]                    exp_vals;
     logic signed [31:0]                   exp_sum;
-    logic signed [P-1:0][31:0]            div_quotients;
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -136,10 +134,8 @@ module softmax #(
             exp_rom_addr  <= '0;
             s_reg         <= '0;
             mask_reg      <= '0;
-            s_max         <= '0;
             exp_vals      <= '0;
             exp_sum       <= '0;
-            div_quotients <= '0;
             out_mask      <= '0;
             out_data      <= '0;
             out_raw       <= '0;
@@ -174,8 +170,6 @@ module softmax #(
                             end
                         end
                     end
-                    s_max <= max_val;
-
                     // Address into exp_rom: non-negative magnitude u = s_max - s_j >= 0
                     for (int j = 0; j < P; j++) begin
                         if (mask_reg[j]) begin
@@ -216,16 +210,6 @@ module softmax #(
 
                 STEP3_DIVIDE: begin
                     // Step 3 (Division): Fixed-point scaled division: (E_j << DIV_SCALE_BITS) / sum
-                    for (int j = 0; j < P; j++) begin
-                        if (mask_reg[j] && (exp_sum > 0)) begin
-                            logic [47:0] scaled_num;
-                            scaled_num = (48'(exp_vals[j])) << DIV_SCALE_BITS;
-                            div_quotients[j] <= signed'(32'(scaled_num / exp_sum));
-                        end else begin
-                            div_quotients[j] <= 32'sd0;
-                        end
-                    end
-
                     // Pass quotients to post_proc for INT8 requantization and saturation
                     pp_in_valid <= 1'b1;
                     pp_in_base  <= 16'd0;

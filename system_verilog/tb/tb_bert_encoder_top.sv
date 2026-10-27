@@ -119,9 +119,7 @@ module tb_bert_encoder_top #(
                     3'd2: begin
                         embed_cycles = total_cycles - embed_start_cyc;
                         $display("[Cycle %0d] FSM -> S_ENC_L0_LD: Loading BUF_A -> Layer 0 (%0d cycles)", total_cycles, embed_cycles);
-                        $display("  DEBUG BUF_A[0..7] = %0d, %0d, %0d, %0d, %0d, %0d, %0d, %0d",
-                                 dut.buf_a_flat_mem[0], dut.buf_a_flat_mem[1], dut.buf_a_flat_mem[2], dut.buf_a_flat_mem[3],
-                                 dut.buf_a_flat_mem[4], dut.buf_a_flat_mem[5], dut.buf_a_flat_mem[6], dut.buf_a_flat_mem[7]);
+                        $display("  DEBUG BUF_A packed row 0 = %h", dut.u_buf_a.myBram.memory[0]);
                         l0_ld_start_cyc = total_cycles;
                     end
                     3'd3: begin
@@ -132,9 +130,7 @@ module tb_bert_encoder_top #(
                     3'd4: begin
                         l0_cycles = total_cycles - l0_start_cyc;
                         $display("[Cycle %0d] FSM -> S_ENC_L1_LD: Loading BUF_B -> Layer 1 (Layer 0 took %0d cycles)...", total_cycles, l0_cycles);
-                        $display("  DEBUG BUF_B[0..7] = %0d, %0d, %0d, %0d, %0d, %0d, %0d, %0d",
-                                 dut.buf_b_flat_mem[0], dut.buf_b_flat_mem[1], dut.buf_b_flat_mem[2], dut.buf_b_flat_mem[3],
-                                 dut.buf_b_flat_mem[4], dut.buf_b_flat_mem[5], dut.buf_b_flat_mem[6], dut.buf_b_flat_mem[7]);
+                        $display("  DEBUG BUF_B packed row 0 = %h", dut.u_buf_b.myBram.memory[0]);
                         l1_ld_start_cyc = total_cycles;
                     end
                     3'd5: begin

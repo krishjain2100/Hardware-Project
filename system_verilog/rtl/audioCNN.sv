@@ -20,6 +20,7 @@ module audioCNN #(
     input logic [OUT_GROUP_AW-1:0] out_group_addr,
     output logic signed [P-1:0][31:0] out_group_data,
     output logic [P-1:0] out_group_mask,
+    output logic [3:0] pred_class,
     output logic busy,done
 );
     localparam int IH=40,IW=100,IC=1,C1C=8,C2C=16;
@@ -35,6 +36,7 @@ module audioCNN #(
     localparam int FGAW=(((FLAT+P-1)/P)>1)?$clog2((FLAT+P-1)/P):1;
     localparam int HGAW=(((HIDDEN+P-1)/P)>1)?$clog2((HIDDEN+P-1)/P):1;
     localparam int OGAW=(((CLASSES+P-1)/P)>1)?$clog2((CLASSES+P-1)/P):1;
+    localparam int LANE_AW=(P>1)?$clog2(P):1;
 
     typedef enum logic [4:0] {IDLE,C1_START,C1_RUN,C1_DRAIN,P1_START,P1_RUN,
       C2_START,C2_RUN,C2_DRAIN,P2_START,P2_RUN,FL_START,FL_RUN,
@@ -68,7 +70,7 @@ module audioCNN #(
     logic [P-1:0] c1_om,c1_ppm;
     logic signed [P-1:0][31:0] c1_acc,c1_raw;
     logic signed [P-1:0][7:0] c1_ppq;
-    logic [$clog2(P)-1:0] c1_lane;
+    logic [LANE_AW-1:0] c1_lane;
     always_ff @(posedge clk) if(state==C1_RUN) c1_lane<=c1_ia%P;
     convLayer #(.IN_H(IH),.IN_W(IW),.IN_C(IC),.OUT_C(C1C),.KERNEL(3),.P(P),
       .W_FILE(C1_W_FILE),.B_FILE(C1_B_FILE)) conv1(.clk,.reset,.start(c1_go),
@@ -96,7 +98,7 @@ module audioCNN #(
     logic signed [P-1:0][31:0] c2_acc,c2_raw;
     logic signed [P-1:0][7:0] c2_ppq;
     logic [P1AW-1:0] c2_src_row;
-    logic [$clog2(P)-1:0] c2_src_lane_q;
+    logic [LANE_AW-1:0] c2_src_lane_q;
     always_comb begin
       c2_src_row=((c2_ia/C1C)*C1G)+((c2_ia%C1C)/P);
     end
@@ -155,6 +157,7 @@ module audioCNN #(
     // presenting Vivado with an unsupported 3-D RAM pattern.
     logic signed [LOGIT_GROUPS*LOGIT_ROW_W-1:0] logits_flat;
     logic [LOGIT_GROUPS*P-1:0] logit_masks_flat;
+    logic signed [31:0] best_logit;
     mlp_core #(.IN_DIM(HIDDEN),.OUT_DIM(CLASSES),.P(P),.RELU(0),
       .W_FILE(FC2_W_FILE),.B_FILE(FC2_B_FILE)) fc2(.clk,.reset,.start(f2_go),
       .in_group_we(f1_we),.in_group_addr(f1_oa),.in_group_mask(f1_om),.in_group_data(f1_data),
@@ -175,11 +178,26 @@ module audioCNN #(
     assign out_group_mask=logit_masks_flat[out_group_addr*P +: P];
 
     always_ff @(posedge clk) begin
-      if(reset) begin state<=IDLE; done<=0; logits_flat<='0; logit_masks_flat<='0; end
+      if(reset) begin
+        state<=IDLE; done<=0; logits_flat<='0; logit_masks_flat<='0;
+        best_logit<='0; pred_class<='0;
+      end
       else begin
-        done<=0; if(f2_we) begin
+        done<=0;
+        if(start) begin best_logit<='0; pred_class<='0; end
+        if(f2_we) begin
+          logic signed [31:0] next_best;
+          logic [3:0] next_class;
           logits_flat[f2_oa*LOGIT_ROW_W +: LOGIT_ROW_W]<=f2_raw;
           logit_masks_flat[f2_oa*P +: P]<=f2_om;
+          next_best=best_logit; next_class=pred_class;
+          for(int lane=0;lane<P;lane++) begin
+            if(f2_om[lane] && (((f2_oa==0)&&(lane==0)) ||
+                ($signed(f2_raw[lane])>next_best))) begin
+              next_best=f2_raw[lane]; next_class=4'(f2_oa*P+lane);
+            end
+          end
+          best_logit<=next_best; pred_class<=next_class;
         end
         case(state)
           IDLE:if(start)state<=C1_START; C1_START:state<=C1_RUN;

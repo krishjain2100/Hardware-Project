@@ -99,6 +99,7 @@ module bert_encoder_top #(
     localparam int LP             = (P > 1) ? $clog2(P) : 1;
     localparam int DM_GROUPS      = (D_MODEL + P - 1) / P;
     localparam int BUF_DEPTH      = SEQ_LEN * DM_GROUPS;
+    localparam int BUF_AW         = (BUF_DEPTH > 1) ? $clog2(BUF_DEPTH) : 1;
 
     // ─── Top-Level Ping-Pong FSM States ─────────────────────────────────────
     typedef enum logic [2:0] {
@@ -120,8 +121,24 @@ module bert_encoder_top #(
     assign ap_done  = (state == S_DONE);
 
     // ─── Ping-Pong Activation Buffers (BUF_A & BUF_B) ───────────────────────
-    logic signed [7:0] buf_a_flat_mem [0:TOTAL_ELEMENTS-1];
-    logic signed [7:0] buf_b_flat_mem [0:TOTAL_ELEMENTS-1];
+    logic                      buf_a_we, buf_b_we;
+    logic [BUF_AW-1:0]         buf_a_addr, buf_b_addr;
+    logic signed [P-1:0][7:0]  buf_a_row_in, buf_b_row_in;
+    logic signed [P-1:0][7:0]  buf_a_row_out, buf_b_row_out;
+
+    packed_row_ram #(
+        .ELEMENT_WIDTH(8), .P(P), .NUM_ROWS(BUF_DEPTH), .ADDR_WIDTH(BUF_AW)
+    ) u_buf_a (
+        .clk(clk), .we(buf_a_we), .row_addr(buf_a_addr),
+        .row_in(buf_a_row_in), .row_out(buf_a_row_out)
+    );
+
+    packed_row_ram #(
+        .ELEMENT_WIDTH(8), .P(P), .NUM_ROWS(BUF_DEPTH), .ADDR_WIDTH(BUF_AW)
+    ) u_buf_b (
+        .clk(clk), .we(buf_b_we), .row_addr(buf_b_addr),
+        .row_in(buf_b_row_in), .row_out(buf_b_row_out)
+    );
 
     // ─── Module 1: Embedding Layer ──────────────────────────────────────────
     logic                      embed_start, embed_busy, embed_done;
@@ -250,27 +267,50 @@ module bert_encoder_top #(
         .cls_done(cls_done)
     );
 
-    // ─── Ping-Pong Write Connections ────────────────────────────────────────
-    always_ff @(posedge clk) begin
-        if (state == S_EMBED && embed_out_valid) begin
-            for (int l = 0; l < P; l++) begin
-                buf_a_flat_mem[embed_out_row * D_MODEL + embed_out_base_col + l] <= embed_out_data[l];
-            end
-        end else if (state == S_ENC_L1 && enc_out_valid && enc_out_row == 0) begin
-            for (int l = 0; l < P; l++) begin
-                buf_a_flat_mem[enc_out_base_col + l] <= enc_out_data_q[l];
-            end
+    // ─── Loading Counters & Datapath Control ────────────────────────────────
+    logic [15:0] ld_cnt;
+    logic        ld_row_ready;
+
+    // Each activation group is one legal synchronous packed-row RAM access.
+    // During load states, ld_row_ready accounts for the BRAM read latency
+    // before the selected lane is serialized into the encoder input memory.
+    always_comb begin
+        buf_a_we     = 1'b0;
+        buf_a_addr   = BUF_AW'(ld_cnt / P);
+        buf_a_row_in = '0;
+        buf_b_we     = 1'b0;
+        buf_b_addr   = BUF_AW'(ld_cnt / P);
+        buf_b_row_in = '0;
+
+        if ((state == S_EMBED) && embed_out_valid) begin
+            buf_a_we     = 1'b1;
+            buf_a_addr   = BUF_AW'((embed_out_row * DM_GROUPS) + (embed_out_base_col / P));
+            buf_a_row_in = embed_out_data;
+        end else if ((state == S_ENC_L1) && enc_out_valid && (enc_out_row == 0)) begin
+            buf_a_we     = 1'b1;
+            buf_a_addr   = BUF_AW'(enc_out_base_col / P);
+            buf_a_row_in = enc_out_data_q;
         end
 
-        if (state == S_ENC_L0 && enc_out_valid) begin
-            for (int l = 0; l < P; l++) begin
-                buf_b_flat_mem[enc_out_row * D_MODEL + enc_out_base_col + l] <= enc_out_data_q[l];
-            end
+        if ((state == S_ENC_L0) && enc_out_valid) begin
+            buf_b_we     = 1'b1;
+            buf_b_addr   = BUF_AW'((enc_out_row * DM_GROUPS) + (enc_out_base_col / P));
+            buf_b_row_in = enc_out_data_q;
         end
     end
 
-    // ─── Loading Counters & Datapath Control ────────────────────────────────
-    logic [15:0] ld_cnt;
+    // The final BERT layer only emits row zero. Capture those packed groups
+    // directly for the classifier instead of creating asynchronous BRAM reads.
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            cls_vec <= '0;
+        end else if ((state == S_ENC_L1) && enc_out_valid && (enc_out_row == 0)) begin
+            for (int l = 0; l < P; l++) begin
+                if ((enc_out_base_col + l) < D_MODEL)
+                    cls_vec[enc_out_base_col + l] <= enc_out_data_q[l];
+            end
+        end
+    end
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -284,6 +324,7 @@ module bert_encoder_top #(
             enc_x_wdata       <= '0;
             cls_start         <= 1'b0;
             ld_cnt            <= '0;
+            ld_row_ready      <= 1'b0;
             prediction        <= 1'b0;
             logit_pos         <= 32'sd0;
             logit_neg         <= 32'sd0;
@@ -304,52 +345,65 @@ module bert_encoder_top #(
                 S_EMBED: begin
                     if (embed_done) begin
                         ld_cnt <= '0;
+                        ld_row_ready <= 1'b0;
                         state  <= S_ENC_L0_LD;
                     end
                 end
 
                 S_ENC_L0_LD: begin
-                    enc_x_we    <= 1'b1;
-                    enc_x_waddr <= ld_cnt;
-                    enc_x_wdata <= buf_a_flat_mem[ld_cnt];
-
-                    if (ld_cnt + 1 < TOTAL_ELEMENTS) begin
-                        ld_cnt <= ld_cnt + 1;
+                    if (!ld_row_ready) begin
+                        ld_row_ready <= 1'b1;
                     end else begin
-                        enc_layer_id      <= 1'b0; // Layer 0
-                        enc_is_last_layer <= 1'b0; // Compute full 32 rows
-                        enc_start         <= 1'b1;
-                        state             <= S_ENC_L0;
+                        enc_x_we    <= 1'b1;
+                        enc_x_waddr <= ld_cnt;
+                        enc_x_wdata <= buf_a_row_out[ld_cnt % P];
+
+                        if (ld_cnt + 1 < TOTAL_ELEMENTS) begin
+                            ld_cnt <= ld_cnt + 1;
+                            if (((ld_cnt + 1) % P) == 0)
+                                ld_row_ready <= 1'b0;
+                        end else begin
+                            ld_row_ready      <= 1'b0;
+                            enc_layer_id      <= 1'b0; // Layer 0
+                            enc_is_last_layer <= 1'b0; // Compute full 32 rows
+                            enc_start         <= 1'b1;
+                            state             <= S_ENC_L0;
+                        end
                     end
                 end
 
                 S_ENC_L0: begin
                     if (enc_done && !enc_busy) begin
                         ld_cnt <= '0;
+                        ld_row_ready <= 1'b0;
                         state  <= S_ENC_L1_LD;
                     end
                 end
 
                 S_ENC_L1_LD: begin
-                    enc_x_we    <= 1'b1;
-                    enc_x_waddr <= ld_cnt;
-                    enc_x_wdata <= buf_b_flat_mem[ld_cnt];
-
-                    if (ld_cnt + 1 < TOTAL_ELEMENTS) begin
-                        ld_cnt <= ld_cnt + 1;
+                    if (!ld_row_ready) begin
+                        ld_row_ready <= 1'b1;
                     end else begin
-                        enc_layer_id      <= 1'b1; // Layer 1
-                        enc_is_last_layer <= 1'b1; // [CLS] Optimization: only compute Row 0!
-                        enc_start         <= 1'b1;
-                        state             <= S_ENC_L1;
+                        enc_x_we    <= 1'b1;
+                        enc_x_waddr <= ld_cnt;
+                        enc_x_wdata <= buf_b_row_out[ld_cnt % P];
+
+                        if (ld_cnt + 1 < TOTAL_ELEMENTS) begin
+                            ld_cnt <= ld_cnt + 1;
+                            if (((ld_cnt + 1) % P) == 0)
+                                ld_row_ready <= 1'b0;
+                        end else begin
+                            ld_row_ready      <= 1'b0;
+                            enc_layer_id      <= 1'b1; // Layer 1
+                            enc_is_last_layer <= 1'b1; // [CLS] Optimization: only compute Row 0!
+                            enc_start         <= 1'b1;
+                            state             <= S_ENC_L1;
+                        end
                     end
                 end
 
                 S_ENC_L1: begin
                     if (enc_done && !enc_busy) begin
-                        for (int i = 0; i < D_MODEL; i++) begin
-                            cls_vec[i] <= buf_a_flat_mem[i];
-                        end
                         cls_start <= 1'b1;
                         state     <= S_CLASSIFY;
                     end
@@ -369,6 +423,11 @@ module bert_encoder_top #(
                         embed_start <= 1'b1;
                         state       <= S_EMBED;
                     end
+                end
+
+                default: begin
+                    state        <= S_IDLE;
+                    ld_row_ready <= 1'b0;
                 end
             endcase
         end

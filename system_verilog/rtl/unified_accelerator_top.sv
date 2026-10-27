@@ -9,7 +9,7 @@
 //   4. [3'b011] BERT          : SST-2 Sentiment Classification (Bi-directional Transformer)
 //   5. [3'b100] GPT           : TinyStories Generative LM (Causal Transformer Decoder + KV-Cache)
 //
-// Pure SystemVerilog, 100% Synthesizable, Vectorized P=16 INT8/INT32 Architecture.
+// Pure SystemVerilog, 100% Synthesizable, Vectorized INT8/INT32 Architecture.
 // ==============================================================================
 `timescale 1ns / 1ps
 `include "lenet_params.svh"
@@ -44,8 +44,10 @@ module unified_accelerator_top #(
     input  logic signed [P-1:0][7:0]      in_data,
 
     // ── Classification Outputs (MLP, LeNet, AudioCNN, BERT) ─────────────────
+    input  logic [15:0]                   out_group_addr,
     output logic [15:0]                   pred_class,
     output logic signed [P-1:0][31:0]     out_logits,
+    output logic [P-1:0]                  out_logits_mask,
 
     // ── Generative Outputs (GPT TinyStories) ────────────────────────────────
     output logic [15:0]                   gen_token_ids [0:31],
@@ -69,6 +71,15 @@ module unified_accelerator_top #(
     logic [2:0] active_model;
     logic [63:0] cycle_cnt;
 
+    localparam int MLP_IN_GROUPS   = (`MLP_D0 + P - 1) / P;
+    localparam int MLP_IN_AW       = (MLP_IN_GROUPS > 1) ? $clog2(MLP_IN_GROUPS) : 1;
+    localparam int CLASS_GROUPS    = (10 + P - 1) / P;
+    localparam int CLASS_GROUP_AW  = (CLASS_GROUPS > 1) ? $clog2(CLASS_GROUPS) : 1;
+    localparam int LENET_IN_GROUPS = (`CNN_IN_DEPTH + P - 1) / P;
+    localparam int LENET_IN_AW     = (LENET_IN_GROUPS > 1) ? $clog2(LENET_IN_GROUPS) : 1;
+    localparam int AUDIO_IN_GROUPS = (40 * 100 + P - 1) / P;
+    localparam int AUDIO_IN_AW     = (AUDIO_IN_GROUPS > 1) ? $clog2(AUDIO_IN_GROUPS) : 1;
+
     // Submodule Start & Done signals
     logic mlp_start, mlp_busy, mlp_done;
     logic lenet_start, lenet_busy, lenet_done;
@@ -83,9 +94,12 @@ module unified_accelerator_top #(
 
     logic [P-1:0]              lenet_mask;
     logic signed [P-1:0][31:0] lenet_logits;
+    logic [CLASS_GROUP_AW-1:0] lenet_pred_group;
+    logic [P-1:0]              lenet_pred_lane;
 
     logic [P-1:0]              audio_mask;
     logic signed [P-1:0][31:0] audio_logits;
+    logic [3:0]                audio_pred;
 
     logic                      bert_pred;
     logic signed [31:0]        bert_pos, bert_neg;
@@ -103,11 +117,11 @@ module unified_accelerator_top #(
         .clk(clk), .reset(reset),
         .start(mlp_start),
         .in_group_we(in_we && (cur_target_model == MODEL_MLP)),
-        .in_group_addr(in_addr[5:0]),
+        .in_group_addr(in_addr[MLP_IN_AW-1:0]),
         .in_group_mask(in_mask),
         .in_group_data(in_data),
         .busy(mlp_busy), .done(mlp_done),
-        .out_group_addr('0),
+        .out_group_addr(out_group_addr[CLASS_GROUP_AW-1:0]),
         .out_group_data(mlp_logits),
         .out_group_mask(mlp_mask),
         .pred_class(mlp_pred)
@@ -126,15 +140,15 @@ module unified_accelerator_top #(
         .clk(clk), .reset(reset),
         .start(lenet_start),
         .in_group_we(in_we && (cur_target_model == MODEL_LENET)),
-        .in_group_addr(in_addr[5:0]),
+        .in_group_addr(in_addr[LENET_IN_AW-1:0]),
         .in_group_mask(in_mask),
         .in_group_data(in_data),
         .busy(lenet_busy), .done(lenet_done),
-        .out_group_addr('0),
+        .out_group_addr(out_group_addr[CLASS_GROUP_AW-1:0]),
         .out_group_data(lenet_logits),
         .out_group_mask(lenet_mask),
-        .pred_group_addr(),
-        .pred_group_lane()
+        .pred_group_addr(lenet_pred_group),
+        .pred_group_lane(lenet_pred_lane)
     );
 
     // -------------------------------------------------------------------------
@@ -149,16 +163,15 @@ module unified_accelerator_top #(
         .clk(clk), .reset(reset),
         .start(audio_start),
         .in_group_we(in_we && (cur_target_model == MODEL_AUDIOCNN)),
-        .in_group_addr(in_addr[7:0]),
+        .in_group_addr(in_addr[AUDIO_IN_AW-1:0]),
         .in_group_mask(in_mask),
         .in_group_data(in_data),
-        .out_group_addr('0),
+        .out_group_addr(out_group_addr[CLASS_GROUP_AW-1:0]),
         .out_group_data(audio_logits),
         .out_group_mask(audio_mask),
+        .pred_class(audio_pred),
         .busy(audio_busy), .done(audio_done)
     );
-
-    wire [15:0] token_word = {in_data[1], in_data[0]};
 
     logic [10:0] bert_token_reg [0:31];
     logic [8:0]  gpt_prompt_reg  [0:31];
@@ -170,10 +183,24 @@ module unified_accelerator_top #(
                 gpt_prompt_reg[i]  <= '0;
             end
         end else if (in_we) begin
-            if (cur_target_model == MODEL_BERT && in_addr < 32)
-                bert_token_reg[in_addr[4:0]] <= token_word[10:0];
-            if (cur_target_model == MODEL_GPT && in_addr < 32)
-                gpt_prompt_reg[in_addr[4:0]] <= token_word[8:0];
+            // Two adjacent packed bytes form one little-endian token. This
+            // also works for P=1, where a token arrives over two rows.
+            for (int lane = 0; lane < P; lane++) begin
+                if (in_mask[lane] && ((in_addr * P + lane) < 64)) begin
+                    if (cur_target_model == MODEL_BERT) begin
+                        if (((in_addr * P + lane) % 2) == 0)
+                            bert_token_reg[(in_addr * P + lane) / 2][7:0] <= in_data[lane];
+                        else
+                            bert_token_reg[(in_addr * P + lane) / 2][10:8] <= in_data[lane];
+                    end
+                    if (cur_target_model == MODEL_GPT) begin
+                        if (((in_addr * P + lane) % 2) == 0)
+                            gpt_prompt_reg[(in_addr * P + lane) / 2][7:0] <= in_data[lane];
+                        else
+                            gpt_prompt_reg[(in_addr * P + lane) / 2][8] <= in_data[lane];
+                    end
+                end
+            end
         end
     end
 
@@ -181,6 +208,7 @@ module unified_accelerator_top #(
     // 4. Model 3: BERT for SST-2 Sentiment Classification
     // -------------------------------------------------------------------------
     bert_encoder_top #(
+        .P                   (P),
         .TOKEN_EMBED_FILE    ("system_verilog/mem/sst2/token_embed.mem"),
         .POS_EMBED_FILE      ("system_verilog/mem/sst2/pos_embed.mem"),
         .W_CLS_FILE          ("system_verilog/mem/sst2/w_cls.mem"),
@@ -203,9 +231,9 @@ module unified_accelerator_top #(
         .clk(clk), .reset(reset),
         .ap_start(bert_start),
         .token_ids(bert_token_reg),
-        .token_we(in_we && (cur_target_model == MODEL_BERT)),
-        .token_waddr(in_addr),
-        .token_wdata(token_word[10:0]),
+        .token_we(1'b0),
+        .token_waddr('0),
+        .token_wdata('0),
         .ap_done(bert_done),
         .ap_idle(), .ap_ready(),
         .prediction(bert_pred),
@@ -218,6 +246,7 @@ module unified_accelerator_top #(
     // 5. Model 4: GPT Decoder for TinyStories Text Generation
     // -------------------------------------------------------------------------
     gpt_decoder_top #(
+        .P                   (P),
         .TOKEN_EMBED_FILE    ("system_verilog/mem/tinystories/token_embed.mem"),
         .POS_EMBED_FILE      ("system_verilog/mem/tinystories/pos_embed.mem"),
         .WQ_FILE             ("system_verilog/mem/tinystories/top_wq.mem"),
@@ -243,9 +272,9 @@ module unified_accelerator_top #(
         .prompt_len_in(param_0),
         .max_gen_len_in(param_1),
         .prompt_token_ids(gpt_prompt_reg),
-        .prompt_token_we(in_we && (cur_target_model == MODEL_GPT)),
-        .prompt_token_waddr(in_addr),
-        .prompt_token_wdata(token_word[8:0]),
+        .prompt_token_we(1'b0),
+        .prompt_token_waddr('0),
+        .prompt_token_wdata('0),
         .gen_token_ids(gpt_gen_tokens),
         .gen_tokens_count(gpt_tokens_count),
         .last_gen_token(gpt_last_token),
@@ -315,6 +344,11 @@ module unified_accelerator_top #(
                     total_cycles <= cycle_cnt;
                     wrap_state   <= WRAP_IDLE;
                 end
+
+                default: begin
+                    wrap_state <= WRAP_IDLE;
+                    cycle_cnt  <= 64'd0;
+                end
             endcase
         end
     end
@@ -326,6 +360,7 @@ module unified_accelerator_top #(
     // -------------------------------------------------------------------------
     always_comb begin
         out_logits = '0;
+        out_logits_mask = '0;
         pred_class = 16'd0;
         for (int i = 0; i < 32; i++) gen_token_ids[i] = 16'd0;
         gen_tokens_count = 16'd0;
@@ -334,36 +369,37 @@ module unified_accelerator_top #(
         case (active_model)
             MODEL_MLP: begin
                 out_logits = mlp_logits;
+                out_logits_mask = mlp_mask;
                 pred_class = {12'd0, mlp_pred};
             end
 
             MODEL_LENET: begin
-                int best_c;
                 out_logits = lenet_logits;
-                best_c = 0;
-                for (int c = 1; c < 10; c++) begin
-                    if ($signed(lenet_logits[c]) > $signed(lenet_logits[best_c])) begin
-                        best_c = c;
+                out_logits_mask = lenet_mask;
+                pred_class = 16'(lenet_pred_group * P);
+                for (int lane = 0; lane < P; lane++) begin
+                    if (lenet_pred_lane[lane]) begin
+                        pred_class = 16'(lenet_pred_group * P + lane);
                     end
                 end
-                pred_class = 16'(best_c);
             end
 
             MODEL_AUDIOCNN: begin
-                int best_c;
                 out_logits = audio_logits;
-                best_c = 0;
-                for (int c = 1; c < 10; c++) begin
-                    if ($signed(audio_logits[c]) > $signed(audio_logits[best_c])) begin
-                        best_c = c;
-                    end
-                end
-                pred_class = 16'(best_c);
+                out_logits_mask = audio_mask;
+                pred_class = {12'd0, audio_pred};
             end
 
             MODEL_BERT: begin
-                out_logits[0] = bert_neg;
-                out_logits[1] = bert_pos;
+                for (int lane = 0; lane < P; lane++) begin
+                    if ((out_group_addr * P + lane) == 0) begin
+                        out_logits[lane] = bert_neg;
+                        out_logits_mask[lane] = 1'b1;
+                    end else if ((out_group_addr * P + lane) == 1) begin
+                        out_logits[lane] = bert_pos;
+                        out_logits_mask[lane] = 1'b1;
+                    end
+                end
                 pred_class    = {15'd0, bert_pred};
             end
 
@@ -372,6 +408,10 @@ module unified_accelerator_top #(
                 gen_tokens_count = gpt_tokens_count;
                 last_gen_token   = gpt_last_token;
                 pred_class       = gpt_last_token;
+            end
+
+            default: begin
+                // Defaults assigned above provide safe outputs for an invalid model.
             end
         endcase
     end

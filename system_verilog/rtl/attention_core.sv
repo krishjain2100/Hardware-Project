@@ -67,7 +67,7 @@ module attention_core #(
 );
 
 // ─── Derived constants ────────────────────────────────────────────────────────
-localparam int LP          = $clog2(P);
+localparam int LP          = (P > 1) ? $clog2(P) : 1;
 localparam int DK_GROUPS   = (D_K + P - 1) / P;
 localparam int DV_GROUPS   = (D_V + P - 1) / P;
 localparam int SEQ_GROUPS  = (SEQ_LEN + P - 1) / P;
@@ -116,7 +116,7 @@ logic mm_started, mm_finished;
 logic [15:0]   slot_idx;
 logic [AW-1:0] mm_b_base;
 
-assign slot_idx = ((layer_id === 1'b1) && (NUM_LAYERS > 1))
+assign slot_idx = ((layer_id == 1'b1) && (NUM_LAYERS > 1))
                 ? 16'(NUM_HEADS + HEAD_IDX)
                 : 16'(HEAD_IDX);
 

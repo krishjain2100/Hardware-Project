@@ -157,6 +157,8 @@ module lenet #(
     localparam int LOGIT_ROW_W=P*32;
     logic signed [OUT_GROUPS*LOGIT_ROW_W-1:0] logits_flat;
     logic [OUT_GROUPS*P-1:0] logits_mask_flat;
+    logic signed [31:0] best_logit;
+    logic [3:0] best_class;
 
     convLayer #(.DATA_WIDTH(DATA_WIDTH),.IN_H(`CNN_IN_H),.IN_W(`CNN_IN_W),.IN_C(`CNN_IN_C),
       .OUT_C(`CNN_C1_OUT_C),.KERNEL(`CNN_C1_KERNEL),.STRIDE(`CNN_C1_STRIDE),
@@ -340,9 +342,28 @@ module lenet #(
         if (reset) begin
             logits_flat <= '0;
             logits_mask_flat <= '0;
+            best_logit <= '0;
+            best_class <= '0;
+        end else if (start) begin
+            best_logit <= '0;
+            best_class <= '0;
         end else if (fc2_we) begin
+            logic signed [31:0] next_best;
+            logic [3:0] next_class;
             logits_flat[fc2_addr*LOGIT_ROW_W +: LOGIT_ROW_W] <= fc2_raw;
             logits_mask_flat[fc2_addr*P +: P] <= fc2_mask;
+            next_best = best_logit;
+            next_class = best_class;
+            for (int lane = 0; lane < P; lane++) begin
+                if (fc2_mask[lane] &&
+                    (((fc2_addr == 0) && (lane == 0)) ||
+                     ($signed(fc2_raw[lane]) > next_best))) begin
+                    next_best = fc2_raw[lane];
+                    next_class = 4'(fc2_addr * P + lane);
+                end
+            end
+            best_logit <= next_best;
+            best_class <= next_class;
         end
     end
 
@@ -351,6 +372,9 @@ module lenet #(
     assign out_group_data =
         logits_flat[out_group_addr*LOGIT_ROW_W +: LOGIT_ROW_W];
     assign out_group_mask = logits_mask_flat[out_group_addr*P +: P];
-    assign pred_group_addr = '0;
-    assign pred_group_lane = '0;
+    assign pred_group_addr = best_class / P;
+    always_comb begin
+        pred_group_lane = '0;
+        pred_group_lane[best_class % P] = 1'b1;
+    end
 endmodule

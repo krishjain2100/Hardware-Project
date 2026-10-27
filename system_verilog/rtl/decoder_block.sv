@@ -529,6 +529,12 @@ module decoder_block #(
                                 end
                             end
                         end
+                        default: begin
+                            ln1_substate <= 3'd0;
+                            ln1_grp_cnt  <= '0;
+                            ln1_wr_cnt   <= '0;
+                            ln1_wr_en    <= 1'b0;
+                        end
                     endcase
                 end
 
@@ -590,12 +596,26 @@ module decoder_block #(
                                 end
                             end
                         end
+                        default: begin
+                            ln2_substate <= 3'd0;
+                            ln2_grp_cnt  <= '0;
+                            ln2_out_cnt  <= '0;
+                            ln2_out_en   <= 1'b0;
+                        end
                     endcase
                 end
 
                 FINISH: begin
                     done  <= 1'b1;
                     state <= IDLE;
+                end
+
+                default: begin
+                    state        <= IDLE;
+                    ln1_substate <= 3'd0;
+                    ln1_wr_en    <= 1'b0;
+                    ln2_substate <= 3'd0;
+                    ln2_out_en   <= 1'b0;
                 end
             endcase
         end

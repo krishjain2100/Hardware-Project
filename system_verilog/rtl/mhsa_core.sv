@@ -68,7 +68,7 @@ module mhsa_core #(
 );
 
 // ─── Derived constants ────────────────────────────────────────────────────────
-localparam int LP           = $clog2(P);
+localparam int LP           = (P > 1) ? $clog2(P) : 1;
 localparam int DM_GROUPS    = (D_MODEL + P - 1) / P;
 localparam int DV_GROUPS    = (D_V + P - 1) / P;
 localparam int SEQ_GROUPS   = (SEQ_LEN + P - 1) / P;
@@ -248,7 +248,7 @@ logic [15:0]  wo_c_row, wo_c_base;
 logic [P-1:0] wo_c_mask;
 logic signed [P-1:0][31:0] wo_c_data;
 
-assign wo_b_base = ((layer_id === 1'b1) && (NUM_LAYERS > 1)) ? AW'(WO_SLICE) : '0;
+assign wo_b_base = ((layer_id == 1'b1) && (NUM_LAYERS > 1)) ? AW'(WO_SLICE) : '0;
 
 packed_row_rom #(
     .ELEMENT_WIDTH(8), .ELEMENTS_PER_ROW(P),

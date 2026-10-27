@@ -7,7 +7,7 @@ module tb_audio_cnn #(parameter int P=16);
   logic [P-1:0] in_group_mask;
   logic signed [P-1:0][7:0] in_group_data;
   logic signed [P-1:0][31:0] out_group_data;
-  logic [P-1:0] out_group_mask; logic busy,done;
+  logic [P-1:0] out_group_mask; logic [3:0] pred_class; logic busy,done;
   logic [P*8-1:0] input_hex[0:ING-1];
   logic [P*32-1:0] expected[0:OG-1];
   integer cycles=0,errors=0,fd;

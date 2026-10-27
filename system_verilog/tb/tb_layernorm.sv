@@ -145,7 +145,7 @@ module tb_layernorm;
         if (!done) begin
             $display("[FAIL] %s: Timeout waiting for done!", test_name);
             error_count++;
-            return;
+            disable run_test;
         end
 
         // Check output values

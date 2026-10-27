@@ -37,7 +37,7 @@ Vivado 2022.1 rejected the original `lenet.sv:320` because it selected ten bits 
 
 | P | MLP | LeNet | AudioCNN | BERT | GPT | Status / cycles |
 |---:|---:|---:|---:|---:|---:|---|
-| 1 | — | Pass / 426,922 | — | — | — | Unified testbench does not elaborate; dedicated LeNet test passes. |
+| 1 | — | Pass / 426,922 | Pass / 1,456,336 | — | — | Dedicated LeNet and AudioCNN tests pass; other workloads remain pending. |
 | 2 | — | Pass / 213,934 | Pass / 731,928 | Pending | Pending | Unified testbench does not elaborate; dedicated model tests pass. |
 | 4 | — | Pass / 117,870 | Pass / 369,756 | Pending | Pending | Unified testbench does not elaborate; dedicated model tests pass. |
 | 8 | — | Pass / 59,510 | Pass / 188,670 | Pending | Pending | Unified testbench does not elaborate; dedicated model tests pass. |
@@ -78,10 +78,11 @@ At `P=16`, Conv1 is 49.9% and Conv2 is 37.0% of total cycles. Conv1 stops improv
 
 ### AudioCNN parallelism and stage cycles
 
-`P=1` is unsupported by the current AudioCNN RTL (`$clog2(P)-1` creates an invalid lane width) and its vector generator deliberately rejects it. All other points match the Python golden logits exactly. Stages are measured from each `*_START` state to the next stage's `*_START`; the one remaining cycle is final controller overhead.
+All six `P` values match the Python golden logits exactly. For `P=1`, lane-index signals use a one-bit fallback because `$clog2(1)` is zero. Stages are measured from each `*_START` state to the next stage's `*_START`; the one remaining cycle is final controller overhead.
 
 | P | Conv1 | Pool1 | Conv2 | Pool2 | Flatten | FC1 | FC2 | Control | Total | Latency at 100 MHz (ms) | Speedup vs P=2 |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 271,863 | 44,689 | 921,258 | 17,665 | 11,778 | 188,429 | 653 | 1 | 1,456,336 | 14.56336 | 0.503x |
 | 2 | 137,799 | 22,345 | 461,034 | 8,833 | 7,362 | 94,221 | 333 | 1 | 731,928 | 7.31928 | 1.000x |
 | 4 | 70,767 | 11,173 | 230,922 | 4,417 | 5,154 | 47,117 | 205 | 1 | 369,756 | 3.69756 | 1.979x |
 | 8 | 37,251 | 5,587 | 115,866 | 2,209 | 4,050 | 23,565 | 141 | 1 | 188,670 | 1.88670 | 3.879x |
@@ -171,7 +172,7 @@ The full unified top is synthesized once at canonical `P=16`; it instantiates al
 | LeNet | 8 | Pending | | | | | | |
 | LeNet | 16 | 13,350 | 9,171 | 37.5 | 128 | +2.483 | 133.03 | Pass |
 | LeNet | 32 | Pending | | | | | | |
-| AudioCNN | 1 | — | — | — | — | — | — | Unsupported by RTL |
+| AudioCNN | 1 | Pending | | | | | | Functional simulation passes |
 | AudioCNN | 2 | Pending | | | | | | |
 | AudioCNN | 4 | Pending | | | | | | |
 | AudioCNN | 8 | Pending | | | | | | |

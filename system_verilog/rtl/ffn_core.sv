@@ -161,7 +161,7 @@ module ffn_core #(
     logic [15:0]  mm_a_row;
 
     always_comb begin
-        if ((layer_id === 1'b1) && (NUM_LAYERS > 1)) begin
+        if ((layer_id == 1'b1) && (NUM_LAYERS > 1)) begin
             mm_b_base = (state == FC1_STAGE) ? AW'(W1_SLICE) : AW'(W2_SLICE);
         end else begin
             mm_b_base = '0;
@@ -218,8 +218,8 @@ module ffn_core #(
     assign mm_b_data = (state == FC1_STAGE) ? w1_rdata : w2_rdata;
 
     // ─── Bias Addition Pipeline ─────────────────────────────────────────────
-    assign b1_raddr = (((layer_id === 1'b1) && (NUM_LAYERS > 1)) ? AW'(DFF_GROUPS) : '0) + AW'(mm_c_base >> LP);
-    assign b2_raddr = (((layer_id === 1'b1) && (NUM_LAYERS > 1)) ? AW'(DM_GROUPS)  : '0) + AW'(mm_c_base >> LP);
+    assign b1_raddr = (((layer_id == 1'b1) && (NUM_LAYERS > 1)) ? AW'(DFF_GROUPS) : '0) + AW'(mm_c_base >> LP);
+    assign b2_raddr = (((layer_id == 1'b1) && (NUM_LAYERS > 1)) ? AW'(DM_GROUPS)  : '0) + AW'(mm_c_base >> LP);
 
     logic        d_valid;
     logic [15:0] d_row;

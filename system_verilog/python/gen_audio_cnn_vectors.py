@@ -10,8 +10,8 @@ ap.add_argument("wav",nargs="?",help="WAV to evaluate; default is the generated 
 ap.add_argument("-p","--parallelism",type=int,default=16,dest="p")
 args=ap.parse_args()
 P=args.p
-if P<2:
-    ap.error("P must be at least 2")
+if P<1:
+    ap.error("P must be at least 1")
 rng=np.random.default_rng(8085)
 
 def sample_wav(path):
