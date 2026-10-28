@@ -29,6 +29,8 @@ module mlp_core #(
     output logic signed [P-1:0][7:0] out_group_data
 );
     localparam int AW = (IN_DIM > 1) ? $clog2(IN_DIM) : 1;
+    localparam bit P_IS_POW2 = (P & (P-1)) == 0;
+    localparam int P_SHIFT = $clog2(P);
     localparam int KW = AW;
     localparam int W_DEPTH = OUT_GROUPS*IN_DIM;
     localparam int BW = (W_DEPTH > 1) ? $clog2(W_DEPTH) : 1;
@@ -46,8 +48,10 @@ module mlp_core #(
     logic [IN_GAW-1:0] input_row_addr;
     logic signed [P-1:0][7:0] input_row_data;
     logic [(P > 1 ? $clog2(P) : 1)-1:0] input_lane;
-    assign input_row_addr = busy ? mm_a_addr/P : in_group_addr;
-    always_ff @(posedge clk) input_lane <= mm_a_addr % P;
+    assign input_row_addr = busy ?
+        (P_IS_POW2 ? (mm_a_addr >> P_SHIFT) : (mm_a_addr / P)) : in_group_addr;
+    always_ff @(posedge clk)
+        input_lane <= P_IS_POW2 ? (mm_a_addr & (P-1)) : (mm_a_addr % P);
     assign mm_a_data = input_row_data[input_lane];
 
     packed_row_ram #(
@@ -83,7 +87,7 @@ module mlp_core #(
     logic [P-1:0] d_mask;
     logic signed [P-1:0][31:0] d_data;
     assign bias_we = 1'b0;
-    assign bias_addr = mm_group_base/P;
+    assign bias_addr = P_IS_POW2 ? (mm_group_base >> P_SHIFT) : (mm_group_base/P);
 
     packed_row_ram #(
         .ELEMENT_WIDTH(32), .P(P), .NUM_ROWS(OUT_GROUPS),
@@ -95,7 +99,7 @@ module mlp_core #(
     always_ff @(posedge clk) begin
         if (reset) d_valid <= 1'b0;
         else d_valid <= mm_group_valid;
-        d_base <= mm_group_base/P;
+        d_base <= P_IS_POW2 ? (mm_group_base >> P_SHIFT) : (mm_group_base/P);
         d_mask <= mm_group_mask;
         d_data <= mm_group_data;
     end

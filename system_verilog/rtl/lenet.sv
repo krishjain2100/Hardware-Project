@@ -37,6 +37,8 @@ module lenet #(
     localparam int IN_DEPTH=`CNN_IN_DEPTH;
     localparam int IN_AW=(IN_DEPTH>1)?$clog2(IN_DEPTH):1;
     localparam int IN_GROUPS=(IN_DEPTH+P-1)/P;
+    localparam bit P_IS_POW2 = (P & (P-1)) == 0;
+    localparam int P_SHIFT = $clog2(P);
     localparam int OUT_GROUPS=(`CNN_CLASSES+P-1)/P;
     // Reusable ping/pong buffers use the maximum activation capacity in the
     // model.  Each layer occupies only the prefix needed by its tensor; this
@@ -262,9 +264,9 @@ module lenet #(
                                S_DONE, S_WAIT} state_t;
     state_t state, next_state;
 
-    assign c1_input_lane=c1_in_addr%P;
-    assign c2_input_lane=c2_in_addr%P;
-    assign c3_input_lane=c3_in_addr%P;
+    assign c1_input_lane=P_IS_POW2 ? (c1_in_addr & (P-1)) : (c1_in_addr%P);
+    assign c2_input_lane=P_IS_POW2 ? (c2_in_addr & (P-1)) : (c2_in_addr%P);
+    assign c3_input_lane=P_IS_POW2 ? (c3_in_addr & (P-1)) : (c3_in_addr%P);
     always_ff @(posedge clk) begin
         if (reset) input_lane_q <= '0;
         else if (state == S_RUN_C1) input_lane_q <= c1_input_lane;
@@ -274,7 +276,9 @@ module lenet #(
     // During loading, expose the host address. During inference, Conv1 owns
     // the read address so its im2col requests select the correct packed row.
     assign currentCLayer = (state == S_RUN_C1) ? c1_in_addr : c2_in_addr[IN_AW-1:0];
-    assign input_read_addr = busy ? (currentCLayer / P) : in_group_addr;
+    assign input_read_addr = busy ?
+        (P_IS_POW2 ? (currentCLayer >> P_SHIFT) : (currentCLayer / P)) :
+        in_group_addr;
     logic [P-1:0][DATA_WIDTH-1:0] c1_store_data;
     generate
         for (genvar lane = 0; lane < P; lane++) begin : gen_c1_store_lane
@@ -327,8 +331,10 @@ module lenet #(
                        c2_relu_data : c1_relu_data;
     assign pong_we   = ((state == S_POOL) && pool_out_we) ||
                        ((state == S_POOL2) && pool2_out_we);
-    assign pong_addr = (state == S_RUN_C2) ? (c2_in_addr / P) :
-                       ((state == S_RUN_C3) ? (c3_in_addr / P) :
+    assign pong_addr = (state == S_RUN_C2) ?
+                       (P_IS_POW2 ? (c2_in_addr >> P_SHIFT) : (c2_in_addr / P)) :
+                       ((state == S_RUN_C3) ?
+                       (P_IS_POW2 ? (c3_in_addr >> P_SHIFT) : (c3_in_addr / P)) :
                        ((state == S_POOL2) ? pool2_out_addr : pool_out_addr));
     assign pong_in   = (state == S_POOL2) ? pool2_out_data : pool_out_data;
     assign pool_start = (state == S_POOL) && !pool_busy;
@@ -372,9 +378,9 @@ module lenet #(
     assign out_group_data =
         logits_flat[out_group_addr*LOGIT_ROW_W +: LOGIT_ROW_W];
     assign out_group_mask = logits_mask_flat[out_group_addr*P +: P];
-    assign pred_group_addr = best_class / P;
+    assign pred_group_addr = P_IS_POW2 ? (best_class >> P_SHIFT) : (best_class / P);
     always_comb begin
         pred_group_lane = '0;
-        pred_group_lane[best_class % P] = 1'b1;
+        pred_group_lane[P_IS_POW2 ? (best_class & (P-1)) : (best_class % P)] = 1'b1;
     end
 endmodule

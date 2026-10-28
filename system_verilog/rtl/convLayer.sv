@@ -44,9 +44,19 @@ module convLayer #(
     localparam int M_DIM = OUT_H * OUT_W;
     localparam int K_DIM = KERNEL * KERNEL * IN_C;
     localparam int GROUPS = (OUT_C + P - 1) / P;
+    localparam bit P_IS_POW2 = (P & (P-1)) == 0;
+    localparam int P_SHIFT = $clog2(P);
     localparam int MM_A_DEPTH = M_DIM * K_DIM;
     localparam int MM_AW = (MM_A_DEPTH > 1) ? $clog2(MM_A_DEPTH) : 1;
     localparam int MM_KW = (K_DIM > 1) ? $clog2(K_DIM) : 1;
+    localparam int XW = (OUT_W > 1) ? $clog2(OUT_W) : 1;
+    localparam int YW = (OUT_H > 1) ? $clog2(OUT_H) : 1;
+    localparam int KW = (KERNEL > 1) ? $clog2(KERNEL) : 1;
+    localparam int CW = (IN_C > 1) ? $clog2(IN_C) : 1;
+    localparam int IXW = (IN_W + 2*PADDING > 1) ? $clog2(IN_W + 2*PADDING) : 1;
+    localparam int IYW = (IN_H + 2*PADDING > 1) ? $clog2(IN_H + 2*PADDING) : 1;
+    localparam int BASE_W = (IN_DEPTH + 2*PADDING*(IN_W+1)*IN_C > 1) ?
+                            $clog2(IN_DEPTH + 2*PADDING*(IN_W+1)*IN_C) : 1;
     localparam logic [15:0] M_DIM_16 = M_DIM;
     localparam logic [15:0] K_DIM_16 = K_DIM;
     localparam logic [15:0] OUT_C_16 = OUT_C;
@@ -65,47 +75,96 @@ module convLayer #(
     logic [BIAS_AW-1:0] bias_rom_addr;
     logic mm_busy;
     logic mm_done;
+    logic mm_a_issue, mm_a_advance_row;
 
-    // Coordinates decoded from the logical A-matrix address.
-    integer patch_index;
-    integer kernel_index;
-    integer out_y;
-    integer out_x;
-    integer kernel_y;
-    integer kernel_x;
-    integer in_channel;
-    integer image_y;
-    integer image_x;
+    // The matrix engine visits K_DIM terms in HWC order for each output
+    // group. These counters follow its ISSUE cycles, including group rewinds.
+    logic [XW-1:0] out_x;
+    logic [YW-1:0] out_y;
+    logic [KW-1:0] kernel_x, kernel_y;
+    logic [CW-1:0] in_channel;
+    logic [IXW-1:0] origin_x;
+    logic [IYW-1:0] origin_y;
+    logic [BASE_W-1:0] row_base, window_base, kernel_offset;
+    logic [IXW:0] image_x;
+    logic [IYW:0] image_y;
     logic is_padding;
+    logic padding_q;
     logic signed [7:0] mm_a_data;
 
     // A has shape (OUT_H*OUT_W) x (KERNEL*KERNEL*IN_C).
-    // No im2col RAM is created: every A address is translated to an image
-    // address as matmul requests it.
+    // Counters form the image address without dividing the logical matrix
+    // address. No im2col RAM is needed.
     always_comb begin
-        patch_index = mm_a_addr / K_DIM;
-        kernel_index = mm_a_addr % K_DIM;
-
-        out_y = patch_index / OUT_W;
-        out_x = patch_index % OUT_W;
-
-        in_channel = kernel_index % IN_C;
-        kernel_y = (kernel_index / IN_C) / KERNEL;
-        kernel_x = (kernel_index / IN_C) % KERNEL;
-
-        image_y = out_y*STRIDE + kernel_y - PADDING;
-        image_x = out_x*STRIDE + kernel_x - PADDING;
-        is_padding = image_y < 0 || image_y >= IN_H ||
-                     image_x < 0 || image_x >= IN_W;
+        image_y = {1'b0, origin_y} + kernel_y;
+        image_x = {1'b0, origin_x} + kernel_x;
+        is_padding = image_y < PADDING || image_y >= IN_H + PADDING ||
+                     image_x < PADDING || image_x >= IN_W + PADDING;
 
         if (is_padding) begin
             in_addr = '0;
-            mm_a_data = '0;
         end 
         else begin
             // Input image is stored in HWC order.
-            in_addr = ((image_y*IN_W + image_x)*IN_C) + in_channel;
-            mm_a_data = in_data;
+            in_addr = IN_AW'(window_base + kernel_offset -
+                             PADDING*(IN_W+1)*IN_C);
+        end
+    end
+    // The image RAM is synchronous: its data and this padding bit both refer
+    // to the request issued on the previous edge.
+    always_ff @(posedge clk) begin
+        if (reset) padding_q <= 1'b0;
+        else padding_q <= is_padding;
+    end
+    assign mm_a_data = padding_q ? 8'sd0 : in_data;
+
+    always_ff @(posedge clk) begin
+        if (reset || start) begin
+            out_x <= '0;
+            out_y <= '0;
+            kernel_x <= '0;
+            kernel_y <= '0;
+            in_channel <= '0;
+            origin_x <= '0;
+            origin_y <= '0;
+            row_base <= '0;
+            window_base <= '0;
+            kernel_offset <= '0;
+        end else if (mm_a_issue) begin
+            if (in_channel == IN_C-1) begin
+                in_channel <= '0;
+                if (kernel_x == KERNEL-1) begin
+                    kernel_x <= '0;
+                    if (kernel_y == KERNEL-1) begin
+                        kernel_y <= '0;
+                        kernel_offset <= '0;
+                    end else begin
+                        kernel_y <= kernel_y + 1'b1;
+                        kernel_offset <= kernel_offset +
+                                         (IN_W-KERNEL)*IN_C + 1;
+                    end
+                end else begin
+                    kernel_x <= kernel_x + 1'b1;
+                    kernel_offset <= kernel_offset + 1'b1;
+                end
+            end else begin
+                in_channel <= in_channel + 1'b1;
+                kernel_offset <= kernel_offset + 1'b1;
+            end
+            if (mm_a_advance_row) begin
+                if (out_x == OUT_W-1) begin
+                    out_x <= '0;
+                    out_y <= out_y + 1'b1;
+                    origin_x <= '0;
+                    origin_y <= origin_y + STRIDE;
+                    row_base <= row_base + STRIDE*IN_W*IN_C;
+                    window_base <= row_base + STRIDE*IN_W*IN_C;
+                end else begin
+                    out_x <= out_x + 1'b1;
+                    origin_x <= origin_x + STRIDE;
+                    window_base <= window_base + STRIDE*IN_C;
+                end
+            end
         end
     end
 
@@ -124,7 +183,9 @@ module convLayer #(
     ) u_biases (
         .clk(clk), .row_addr(bias_rom_addr), .row_data(bias_data)
     );
-    assign bias_rom_addr = mm_c_group_base_col / P;
+    assign bias_rom_addr = P_IS_POW2 ?
+                           (mm_c_group_base_col >> P_SHIFT) :
+                           (mm_c_group_base_col / P);
 
     matmul #(
         .MATMUL_IMPL(2),
@@ -145,6 +206,8 @@ module convLayer #(
         .a_data(mm_a_data),
         .a_idx('0),
         .a_row(mm_a_row),
+        .a_issue(mm_a_issue),
+        .a_advance_row(mm_a_advance_row),
         .a_nnz(K_DIM_16),
         .b_addr(mm_b_addr),
         .b_data(weight_data),
@@ -179,7 +242,9 @@ module convLayer #(
         else begin
             done <= 1'b0;
             result_valid <= mm_c_group_valid;
-            result_group_addr <= mm_c_group_row*GROUPS + mm_c_group_base_col/P;
+            result_group_addr <= mm_c_group_row*GROUPS +
+                (P_IS_POW2 ? (mm_c_group_base_col >> P_SHIFT) :
+                             (mm_c_group_base_col / P));
             result_mask <= mm_c_group_mask;
             result_data <= mm_c_group_data;
             if (start) mm_finished <= 1'b0;

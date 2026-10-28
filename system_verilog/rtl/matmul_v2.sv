@@ -23,6 +23,10 @@ module matmul_v2 #(
     input logic [KW-1:0] a_idx,
     //which a row currently being processed
     output logic [15:0] a_row,
+    // Address-generator strobes for dense clients. Both describe the request
+    // presented to the A memory on this cycle.
+    output logic a_issue,
+    output logic a_advance_row,
     //how many non-zero elements in the current row (when zero skip enabled)
     input logic [15:0] a_nnz,
     
@@ -71,6 +75,9 @@ module matmul_v2 #(
 
     assign busy = (state != IDLE);
     assign a_addr = a_rbase + j;
+    assign a_issue = (state == ISSUE);
+    assign a_advance_row = a_issue && is_last &&
+                           (cb + P >= n_r) && (a_row != m_r - 1'b1);
     assign len_m1 = (row_len == 0) ? 16'd0 : row_len - 16'd1;
     assign is_last = (j == len_m1);
 

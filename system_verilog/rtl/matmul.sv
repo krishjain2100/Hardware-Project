@@ -14,6 +14,7 @@ module matmul #(
     input logic signed [7:0] a_data,
     input logic [KW-1:0] a_idx,
     output logic [15:0] a_row,
+    output logic a_issue, a_advance_row,
     input logic [15:0] a_nnz,
     output logic [BW-1:0] b_addr,
     input logic [P-1:0][7:0] b_data,
