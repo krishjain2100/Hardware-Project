@@ -4,6 +4,8 @@
 
 See [`WRAPPER_README.md`](WRAPPER_README.md) for full architectural specifications, memory-mapped host I/O protocols, port definitions, and hardware cycle count benchmarks.
 
+If full-design Vivado synthesis is too slow, follow [`SYNTHESIS_ESTIMATION.md`](SYNTHESIS_ESTIMATION.md) to synthesize smaller physical modules and extrapolate LUT, FF, BRAM, and DSP totals without double-counting folded transformer layers.
+
 The synthesizable top-level wrapper [`rtl/unified_accelerator_top.sv`](rtl/unified_accelerator_top.sv) integrates all **5 course workloads** into a single master SoC accelerator:
 1. **FashionMNIST 3-Layer MLP** (`model_sel = 3'b000`)
 2. **Image Dataset LeNet-5 CNN** (`model_sel = 3'b001`)

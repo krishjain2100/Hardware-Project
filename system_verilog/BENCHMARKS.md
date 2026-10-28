@@ -11,7 +11,7 @@ This file tracks the original baseline and the corrected RTL state. Numbers are 
 - Timing evaluation: Vivado post-synthesis WNS at one fixed clock constraint
 - Power: Vivado vectorless post-synthesis estimate, labelled as an estimate
 - Original comparison revision: `99c2e75` (`Wrapper Done`)
-- Corrected benchmark revision: `1b9e5fe` (`clean up`), with the SystemVerilog fixes introduced by parent `982f809` (`benchmark fixes`)
+- Corrected benchmark revision: `8030bc4` (`fixes`), based on `1b9e5fe` with the SystemVerilog fixes introduced by `982f809`
 - Optimization state: interface, memory-layout, warning-remediation, and correctness fixes are present and itemized in `BENCHMARK_PROCEDURE.md`; corrected results are not silently compared with the original RTL
 
 - FPGA part: `xcu250-figd2104-2L-e`
@@ -40,14 +40,14 @@ The active trained-weight baseline is **PASS** for both transformers at their ca
 
 | P | MLP | LeNet | AudioCNN | BERT (trained) | GPT (trained) | Corrected result |
 |---:|---:|---:|---:|---:|---:|---|
-| 1 | — | Pass / 426,922 | Pass / 1,456,336 | — | — | Dedicated LeNet and AudioCNN tests pass; other workloads remain pending. |
-| 2 | — | Pass / 213,934 | Pass / 731,928 | Pending | Pending | Unified testbench elaborates; transformer tables have not been repacked and verified for this `P`. |
-| 4 | — | Pass / 117,870 | Pass / 369,756 | Pending | Pending | Unified testbench elaborates; transformer tables have not been repacked and verified for this `P`. |
-| 8 | — | Pass / 59,510 | Pass / 188,670 | Pending | Pending | Unified testbench elaborates; transformer tables have not been repacked and verified for this `P`. |
-| 16 | Pending | Pass / 40,876 | Pass / 117,646 | **PASS / 97,622** | **PASS / 72,390** | Both transformer tops pass bit-exactly against their trained/quantized integer goldens. |
-| 32 | Pending | Pass / 38,916 | Pass / 114,610 | Pending | Pending | Unified testbench elaborates; transformer tables have not been repacked and verified for this `P`. |
+| 1 | Unavailable | Pass / 426,922 | Pass / 1,456,336 | N/A | N/A | MLP checkpoint absent; transformer flow is canonical `P=16`. |
+| 2 | Unavailable | Pass / 213,934 | Pass / 731,928 | N/A | N/A | Unified testbench elaborates, but transformer tables are not defined for this `P`. |
+| 4 | Unavailable | Pass / 117,870 | Pass / 369,756 | N/A | N/A | Unified testbench elaborates, but transformer tables are not defined for this `P`. |
+| 8 | Unavailable | Pass / 59,510 | Pass / 188,670 | N/A | N/A | Unified testbench elaborates, but transformer tables are not defined for this `P`. |
+| 16 | Unavailable | Pass / 40,876 | Pass / 117,646 | **PASS / 97,622** | **PASS / 72,390** | Both transformer tops pass bit-exactly against their trained/quantized integer goldens. |
+| 32 | Unavailable | Pass / 38,916 | Pass / 114,610 | N/A | N/A | Unified testbench elaborates, but transformer tables are not defined for this `P`. |
 
-`—` means the transformer flow is canonical `P=16` only, so no valid trained-weight result exists at that `P`. `Pending` means the required trained artifact or simulator run is still outstanding. Remote synthesis status is tracked separately below and does not change these functional PASS results.
+`Unavailable` records the missing trained MLP checkpoint rather than implying a run is still active. `N/A` means the trained transformer export and architecture are canonical `P=16`, so another `P` would require a separately repacked and verified model. Remote synthesis status is tracked separately below and does not change these functional PASS results.
 
 ### LeNet parallelism tradeoff
 
@@ -169,20 +169,43 @@ The full unified top is synthesized once at canonical `P=16`; it instantiates al
 
 | Model | P | LUT | FF | BRAM tiles | DSP | WNS (ns) | Estimated Fmax (MHz) | Status |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
-| LeNet | 1 | Pending | | | | | | |
-| LeNet | 2 | Pending | | | | | | |
-| LeNet | 4 | Pending | | | | | | |
-| LeNet | 8 | Pending | | | | | | |
-| LeNet | 16 | 13,350 | 9,171 | 37.5 | 128 | +2.483 | 133.03 | Historical original+cast result |
-| LeNet | 32 | Pending | | | | | | |
-| AudioCNN | 1 | Pending | | | | | | Functional simulation passes |
-| AudioCNN | 2 | Pending | | | | | | |
-| AudioCNN | 4 | Pending | | | | | | |
-| AudioCNN | 8 | Pending | | | | | | |
-| AudioCNN | 16 | Pending | | | | | | |
-| AudioCNN | 32 | Pending | | | | | | |
+| LeNet | 1 | 2,449 | 2,101 | 23.5 | 7 | +2.187 | 127.99 | Pass |
+| LeNet | 2 | 3,415 | 2,683 | 27 | 17 | +2.125 | 126.98 | Pass |
+| LeNet | 4 | 5,280 | 4,056 | 33 | 33 | +1.899 | 123.44 | Pass |
+| LeNet | 8 | 9,151 | 6,825 | 40.5 | 64 | -0.656 | 93.84 | Pass; misses 100 MHz |
+| LeNet | 16 | 16,163 | 11,813 | 50.5 | 128 | -9.152 | 52.21 | Pass; misses 100 MHz |
+| LeNet | 32 | 29,912 | 22,239 | 70 | 256 | -26.380 | 27.49 | Pass; misses 100 MHz |
+| AudioCNN | 1 | 810 | 1,043 | 2 | 0 | +6.576 | 292.06 | Pass |
+| AudioCNN | 2 | 1,060 | 1,132 | 3 | 4 | +6.576 | 292.06 | Pass |
+| AudioCNN | 4 | 4,581 | 3,490 | 68 | 24 | +1.558 | 118.46 | Pass |
+| AudioCNN | 8 | 7,694 | 5,884 | 73.5 | 48 | -1.337 | 88.21 | Pass; misses 100 MHz |
+| AudioCNN | 16 | 12,170 | 8,983 | 77 | 82 | -9.683 | 50.81 | Pass; misses 100 MHz |
+| AudioCNN | 32 | 21,137 | 15,507 | 100 | 150 | -27.730 | 26.50 | Pass; misses 100 MHz |
 
-LeNet `P=16` is the first completed per-model Vivado point, produced from the original RTL plus the required address cast. Its 7.517 ns post-synthesis critical-path delay is calculated as `10.000 - 2.483`, giving the 133.03 MHz estimate. The design has not been placed or routed, so this is not a routed Fmax. The raw report also shows 12,798 LUTs as logic and 552 LUTs as memory; its 37.5 BRAM tiles comprise 36 RAMB36 plus three RAMB18 blocks. It is not a corrected-revision resource result.
+The earlier original-plus-address-cast LeNet `P=16` point (13,350 LUTs, 9,171 registers, 37.5 BRAM tiles, 128 DSPs, and +2.483 ns WNS) is retained only as historical evidence in `BENCHMARK_PROCEDURE.md`. It is not substituted for the corrected-revision result above. These are pre-place-and-route figures; estimated Fmax is calculated as `1000 / (10 - WNS)` and is not a routed Fmax.
+
+### Per-model minimum latency and board replication
+
+The selected XCU250 provides 1,728,000 LUTs, 3,456,000 FFs, 2,688 BRAM tiles, and 12,288 DSPs. Estimated minimum compute latency combines the measured accelerator cycles with the post-synthesis timing estimate: `cycles / (estimated Fmax in MHz * 1000)` milliseconds. It is therefore a pre-place-and-route estimate, not a timing-closed guarantee.
+
+| Model | P | Cycles | Estimated Fmax (MHz) | Estimated minimum latency (ms) | LUT use | FF use | BRAM use | DSP use | Ideal max instances | Limiting resource | Ideal aggregate throughput (inferences/s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
+| LeNet | 1 | 426,922 | 127.99 | 3.33559 | 0.142% | 0.061% | 0.874% | 0.057% | 114 | BRAM | 34,177 |
+| LeNet | 2 | 213,934 | 126.98 | 1.68479 | 0.198% | 0.078% | 1.004% | 0.138% | 99 | BRAM | 58,761 |
+| LeNet | 4 | 117,870 | 123.44 | 0.95488 | 0.306% | 0.117% | 1.228% | 0.269% | 81 | BRAM | 84,827 |
+| LeNet | 8 | 59,510 | 93.84 | 0.63416 | 0.530% | 0.197% | 1.507% | 0.521% | 66 | BRAM | 104,075 |
+| LeNet | 16 | 40,876 | 52.21 | 0.78292 | 0.935% | 0.342% | 1.879% | 1.042% | 53 | BRAM | 67,695 |
+| LeNet | 32 | 38,916 | 27.49 | 1.41564 | 1.731% | 0.643% | 2.604% | 2.083% | 38 | BRAM | 26,843 |
+| AudioCNN | 1 | 1,456,336 | 292.06 | 4.98643 | 0.047% | 0.030% | 0.074% | 0.000% | 1,344 | BRAM | 269,532 |
+| AudioCNN | 2 | 731,928 | 292.06 | 2.50609 | 0.061% | 0.033% | 0.112% | 0.033% | 896 | BRAM | 357,529 |
+| AudioCNN | 4 | 369,756 | 118.46 | 3.12136 | 0.265% | 0.101% | 2.530% | 0.195% | 39 | BRAM | 12,495 |
+| AudioCNN | 8 | 188,670 | 88.21 | 2.13887 | 0.445% | 0.170% | 2.734% | 0.391% | 36 | BRAM | 16,831 |
+| AudioCNN | 16 | 117,646 | 50.81 | 2.31541 | 0.704% | 0.260% | 2.865% | 0.667% | 34 | BRAM | 14,684 |
+| AudioCNN | 32 | 114,610 | 26.50 | 4.32491 | 1.223% | 0.449% | 3.720% | 1.221% | 26 | BRAM | 6,012 |
+
+`Ideal max instances` is `floor(min(board capacity / one-instance use))` across LUTs, FFs, BRAMs, and DSPs. `Ideal aggregate throughput` assumes all those instances run independently and continuously at the listed estimated Fmax. Both are resource-arithmetic upper bounds: replicated placement/routing, clock distribution, memory and I/O bandwidth, host interfaces, power, and board infrastructure can reduce the realizable count and frequency. In particular, the sharp AudioCNN BRAM jump from `P=2` to `P=4` reflects the measured synthesis result and makes `P=2` the arithmetic throughput optimum, while LeNet's corresponding optimum is `P=8`.
+
+Resource use rises monotonically with `P`, while the functional cycle tables show sharply diminishing throughput returns above `P=8` or `P=16`. For LeNet, moving from `P=16` to `P=32` improves latency only 4.8% (40,876 to 38,916 cycles) but increases LUTs 85.1%, registers 88.3%, BRAM tiles 38.6%, and DSPs 100%. For AudioCNN, the same change improves latency only 2.6% (117,646 to 114,610 cycles) while increasing LUTs 73.7%, registers 72.6%, BRAM tiles 29.9%, and DSPs 82.9%.
 
 The first reporting-script version incorrectly queried the `PRIMITIVE_GROUP` cell property and generated four `[Vivado 12-180] No cells matched ...` warnings, producing zeros in `summary.csv`. Those zeros were discarded. The values above come from the authoritative `utilization.rpt`; the script now parses those architectural totals directly.
 
@@ -190,16 +213,16 @@ The first reporting-script version incorrectly queried the `PRIMITIVE_GROUP` cel
 
 | P | Synthesis | LUT | FF | BRAM | DSP | WNS (ns) | Estimated Fmax (MHz) | Vectorless power (W) |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|
-| 1 | Pending | | | | | | | |
-| 2 | Pending | | | | | | | |
-| 4 | Pending | | | | | | | |
-| 8 | Pending | | | | | | | |
-| 16 | Pending | | | | | | | |
-| 32 | Pending | | | | | | | |
+| 1 | N/A | | | | | | | |
+| 2 | N/A | | | | | | | |
+| 4 | N/A | | | | | | | |
+| 8 | N/A | | | | | | | |
+| 16 | **Completed** | 423,405 | 124,161 | 525.5 | 4,630 | -24.699 | 28.82 | 11.405 |
+| 32 | N/A | | | | | | | |
 
 Raw Vivado reports will be retained under a directory named by revision, part, clock, and `P`. A failed synthesis is a benchmark result and will include its Vivado error rather than a blank or estimated resource count.
 
-Vivado is not installed locally. The corrected-revision `P=16` unified synthesis is therefore running on the IITD course server with Vivado 2022.1; pending resource, timing, power, and warning-removal cells remain blank until the batch run completes rather than being estimated from simulation.
+The corrected-revision unified `P=16` run completed on the IITD course server with Vivado 2022.1: 0 errors and 0 critical warnings. It does not meet the 10 ns constraint. `10.000 - (-24.699) = 34.699 ns` gives the post-synthesis critical-path estimate and 28.82 MHz estimated Fmax. Vectorless power is 11.405 W (8.288 W dynamic and 3.117 W device static); this is a tool estimate, not measured board power. The remaining unified `P` rows are intentionally not extrapolated because only canonical `P=16` has valid transformer packing.
 
 ## Optimization comparisons
 

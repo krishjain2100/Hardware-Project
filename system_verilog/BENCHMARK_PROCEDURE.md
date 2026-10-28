@@ -5,7 +5,7 @@ This document records how the baseline numbers in `BENCHMARKS.md` were obtained.
 ## 1. Baseline source and scope
 
 - Original baseline revision: `99c2e75` (`Wrapper Done`)
-- Corrected benchmark revision: `1b9e5fe` (`clean up`); the SystemVerilog fixes under test are from its parent, `982f809` (`benchmark fixes`)
+- Corrected benchmark revision: `8030bc4` (`fixes`), based on `1b9e5fe`; the main SystemVerilog fixes under test were introduced by `982f809` (`benchmark fixes`)
 - RTL top: `system_verilog/rtl/unified_accelerator_top.sv`
 - Testbench: `system_verilog/tb/tb_unified_accelerator.sv`
 - Requested sweep: `P = 1, 2, 4, 8, 16, 32`
@@ -135,7 +135,7 @@ Speed grade: -2L
 
 The fixed baseline clock constraint is 10.000 ns (100 MHz). All `P` points and later optimization comparisons must use the same part, clock, Vivado version, and synthesis flow.
 
-Vivado is unavailable locally, so the corrected `P=16` unified synthesis was launched interactively on `vivado.cse.iitd.ac.in` with Vivado 2022.1. The current RTL, trained memory images, and batch scripts were uploaded as a 1.6 MB archive and extracted under `~/Hardware-Project-benchmark`; the stale remote checkout was not modified. Results are copied into the ledger only after Vivado completes, and no resource, timing, power, or warning-removal value is inferred from simulation while it runs.
+Vivado is unavailable locally, so the corrected `P=16` unified synthesis was launched interactively on `vivado.cse.iitd.ac.in` with Vivado 2022.1. The current RTL, trained memory images, and batch scripts were uploaded as a 1.6 MB archive and extracted under `~/Hardware-Project-benchmark`; the stale remote checkout was not modified. The payload was the working tree immediately before `8030bc4`; that commit additionally made the already-default `0.125` Softmax exponent step explicit at the module boundary, without changing the synthesized value or datapath. The run completed successfully with 0 errors and 0 critical warnings. Final totals are 423,405 CLB LUTs, 124,161 CLB registers, 525.5 BRAM tiles, and 4,630 DSPs. WNS is -24.699 ns at 10 ns, giving a 34.699 ns post-synthesis critical-path estimate and 28.82 MHz estimated Fmax. Vectorless power is 11.405 W: 8.288 W dynamic plus 3.117 W device static.
 
 ## 6. Vivado batch synthesis
 
@@ -390,7 +390,7 @@ The post-fix transformer unit sweep is clean: `tb_layernorm.sv` and `tb_softmax.
 
 ## 10. Fixed and remaining warning status
 
-Warning status has three levels. **Verified fixed** means the corrected flow completed and the specific failure is known to be gone. **Implemented; synthesis pending** means the source pattern was removed and functional regression is available, but a fresh Vivado log is still required before closing the warning. **Remaining** means work is still proposed. This avoids claiming that an RTL edit removed a synthesis warning before Vivado confirms it.
+Warning status has three levels. **Verified fixed** means the corrected flow completed and the specific failure is known to be gone. **Implemented** means the source pattern was changed but the corrected log still contains the warning class elsewhere. **Remaining** means work is still proposed. The completed unified log contains 416 final warnings: 100 each of `[Synth 8-7129]`, `[Synth 8-3917]`, and `[Synth 8-3332]` before message suppression, 82 `[Synth 8-6014]`, 26 `[Synth 8-3936]`, seven `[Synth 8-4767]`, and one `[Synth 8-7257]`. It contains no `[Synth 8-524]`, `[Synth 8-5856]`, `[Synth 8-10225]`, `[Synth 8-3848]`, or `[Vivado 12-180]` message.
 
 ### Verified fixed
 
@@ -399,19 +399,22 @@ Warning status has three levels. **Verified fixed** means the corrected flow com
 | Out-of-range `c2_pp_addr[9:0]` / `[Synth 8-524]` | Replaced by the explicit `PING_AW'(c2_pp_addr)` zero-extension; standalone LeNet synthesis then completed at `P=16`. |
 | Invalid zero-width lane index at `P=1` | LeNet and AudioCNN dedicated simulations elaborate and pass at `P=1`. |
 | Unified wrapper/testbench fixed ten-logit indexing | Unified elaboration now succeeds for `P=1, 2, 4, 8, 16, 32`; output rows use a valid-lane mask. |
+| Flattened logit arrays / `[Synth 8-5856]`, `[Synth 8-10225]` | Both warning classes occur zero times in the completed corrected unified log. |
+| LayerNorm duplicate parameter arrays / `[Synth 8-3848]` | The warning occurs zero times; LayerNorm, BERT, and GPT regressions pass. |
+| Summary-script queries / `[Vivado 12-180]` | The warning occurs zero times and `summary.csv` contains populated architectural totals. |
 
-### Implemented; fresh Vivado confirmation pending
+### Corrected-run warning audit
 
 | Priority | Status | Warning / symptom | Likely root cause | Fix | Expected tradeoff | Required verification |
 |---:|:---:|---|---|---|---|---|
-| 1 | **Implemented** | `[Synth 8-4767]` on BERT/GPT `buf_a_flat_mem_reg` and `buf_b_flat_mem_reg` | Multiple lane writes in one process plus scalar reads prevent a legal one/two-port BRAM template. | Transformer activations now use packed `P×8` `packed_row_ram` buffers. The loaders explicitly wait for the synchronous row read and then serialize its lanes. | Large FF/LUT reduction and faster synthesis; adds one synchronous-read cycle per packed row. | Bit-exact BERT/GPT simulation; cycle delta; BRAM increase; FF/LUT decrease; ensure no new write hazards. |
-| 2 | **Implemented** | `[Synth 8-4767]` on `flatten_hwc.flat_mem_reg` | The output combinationally reads `P` independent scalar elements, producing too many asynchronous ports for BRAM inference. | The scalar flatten memory was removed and `flatten_hwc` now streams/repacks valid HWC lanes directly. | Removes a large register array and the separate full-buffer output pass. | AudioCNN bit-exact logits for every `P`; stage-cycle comparison; BRAM/LUT/FF comparison. |
-| 3 | **Implemented** | `[Synth 8-5856]` / `[Synth 8-10225]` on 3D logit arrays | Packed-lane × unpacked-depth arrays with variable indexing do not match Vivado RAM templates. | Logit storage was flattened so the unsupported 3D RAM pattern is no longer described. | Cleaner inference and warnings; small resource effect for ten logits. | All output groups and argmax correct at `P<10`, `P=16`, and `P=32`. |
-| 4 | **Implemented** | `[Synth 8-3848]` on `gamma_rom`/`beta_rom` | Vivado does not reliably propagate an `initial` copy from `gamma_mem`/`beta_mem` into a second unpacked packed array. | The duplicate packed arrays were removed; active LayerNorm parameters are selected directly from the initialized `gamma_mem` and `beta_mem` arrays. | Prevents undriven duplicate entries and removes duplicate storage. | LayerNorm unit test plus BERT/GPT bit-exact tests; inspect synthesized ROM contents/netlist. |
-| 5 | **Implemented; functional regression passes** | `[Synth 8-6014]` removes LayerNorm/Softmax state and datapath registers | Several registers duplicated calculations but never fed an output or control decision. | Dead `sum_acc`, `var_acc`, `var_val`, `s_max`, and `div_quotients` state was removed; the live mean, variance-address, and post-processing paths remain connected. | Lower source complexity and fewer misleading removal warnings; no intended cycle change. | LayerNorm and Softmax both pass 80/80. A controlled rollback produced the same Softmax mismatches; correcting the stale `1.0` testbench exponent step to the RTL's documented `0.125` step made all focused checks pass. Fresh Vivado warning confirmation remains required. |
-| 8 | **Implemented** | `[Synth 8-589]` replaces `===` with `==` | Synthesizable control used four-state simulation equality. | Synthesizable layer-selection controls now use `==`; reset/valid logic provides known hardware values. | Aligns simulation and synthesis semantics; no intended resource/cycle change. | X assertions, reset tests, and bit-exact regressions. |
-| 9 | **Implemented** | `[Synth 8-155]` incomplete case statements | Some FSM/output cases omitted an explicit default. | Safe recovery/default branches were added to the reported decoder and unified-wrapper case statements. | Better illegal-state recovery and lint cleanliness; sometimes adds a small mux. | FSM transition assertions and reset/restart tests. |
-| 10 | **Implemented** | Summary-script zero counters / `[Vivado 12-180]` cell queries | `PRIMITIVE_GROUP` queries are not portable across Vivado versions. | Architectural totals are now parsed from `report_utilization -return_string`; the incorrect zero summaries were discarded. | Reporting-only change. | Fresh Vivado run must produce populated `summary.csv` without the four no-cell warnings. |
+| 1 | **Verified for targeted buffers** | `[Synth 8-4767]` on BERT/GPT `buf_a_flat_mem_reg` and `buf_b_flat_mem_reg` | Multiple lane writes in one process plus scalar reads prevent a legal one/two-port BRAM template. | Transformer activations now use packed `P×8` `packed_row_ram` buffers. The loaders explicitly wait for the synchronous row read and then serialize its lanes. | Large FF/LUT reduction and faster synthesis; adds one synchronous-read cycle per packed row. | The named flat memories no longer exist and BERT/GPT pass bit-exactly. Seven `[Synth 8-4767]` warnings remain on unrelated one-word RAMs. |
+| 2 | **Verified for targeted buffer** | `[Synth 8-4767]` on `flatten_hwc.flat_mem_reg` | The output combinationally reads `P` independent scalar elements, producing too many asynchronous ports for BRAM inference. | The scalar flatten memory was removed and `flatten_hwc` now streams/repacks valid HWC lanes directly. | Removes a large register array and the separate full-buffer output pass. | The named flat memory is absent; AudioCNN passes for all six `P` values. |
+| 3 | **Verified fixed** | `[Synth 8-5856]` / `[Synth 8-10225]` on 3D logit arrays | Packed-lane × unpacked-depth arrays with variable indexing do not match Vivado RAM templates. | Logit storage was flattened so the unsupported 3D RAM pattern is no longer described. | Cleaner inference and warnings; small resource effect for ten logits. | Both warning classes are absent; all output-group elaboration checks pass. |
+| 4 | **Verified fixed** | `[Synth 8-3848]` on `gamma_rom`/`beta_rom` | Vivado does not reliably propagate an `initial` copy from `gamma_mem`/`beta_mem` into a second unpacked packed array. | The duplicate packed arrays were removed; active LayerNorm parameters are selected directly from the initialized `gamma_mem` and `beta_mem` arrays. | Prevents undriven duplicate entries and removes duplicate storage. | Warning absent; LayerNorm 80/80, BERT, and GPT pass. |
+| 5 | **Verified for removed state** | `[Synth 8-6014]` removes LayerNorm/Softmax state and datapath registers | Several registers duplicated calculations but never fed an output or control decision. | Dead `sum_acc`, `var_acc`, `var_val`, `s_max`, and `div_quotients` state was removed; the live mean, variance-address, and post-processing paths remain connected. | Lower source complexity and fewer misleading removal warnings; no intended cycle change. | LayerNorm and Softmax both pass 80/80. A controlled rollback produced the same mismatches; correcting the stale `1.0` testbench exponent step to `0.125` made all checks pass. `[Synth 8-6014]` remains 82 times for other unused sequential elements. |
+| 8 | **Verified fixed** | `[Synth 8-589]` replaces `===` with `==` | Synthesizable control used four-state simulation equality. | Synthesizable layer-selection controls now use `==`; reset/valid logic provides known hardware values. | Aligns simulation and synthesis semantics; no intended resource/cycle change. | The corrected unified log contains zero `[Synth 8-589]` messages; bit-exact transformer regressions pass. |
+| 9 | **Incomplete; 3 remain** | `[Synth 8-155]` incomplete case statements | Some FSM/output cases omitted an explicit default. | Safe recovery/default branches were added to the reported decoder and unified-wrapper case statements. | Better illegal-state recovery and lint cleanliness; sometimes adds a small mux. | Three messages remain at `encoder_block.sv:458`, `:477`, and `:539`; these require state-transition review before editing. |
+| 10 | **Verified fixed** | Summary-script zero counters / `[Vivado 12-180]` cell queries | `PRIMITIVE_GROUP` queries are not portable across Vivado versions. | Architectural totals are now parsed from `report_utilization -return_string`; the incorrect zero summaries were discarded. | Reporting-only change. | Warning absent; CSV reports 423,405 LUTs, 124,161 registers, 525.5 BRAM tiles, and 4,630 DSPs. |
 
 ### Remaining warnings
 
@@ -419,6 +422,7 @@ Warning status has three levels. **Verified fixed** means the corrected flow com
 |---:|---|---|---|
 | 6 | `[Synth 8-7129]` on `a_idx`/`a_nnz` when `ZERO_SKIP=0` | Generate sparse ports and address logic only when zero-skip is enabled, or tie unused inputs explicitly. | Dense matmul regression and a fresh warning-count comparison. |
 | 7 | `[Synth 8-7129]` on high address bits and `[Synth 8-3936]` width trimming | Parameterize ports/counters with the actual `$clog2(depth)` and use explicit sized casts at boundaries. | All-six-`P` elaboration, address-boundary tests, and post-synthesis resources. |
+| 9 | Three remaining `[Synth 8-155]` incomplete-case messages at `encoder_block.sv:458`, `:477`, and `:539` | Add safe defaults only after reviewing those three state/output cases. | Reset/restart and illegal-state tests plus a zero-count corrected log. |
 | — | `[Synth 8-3332]` on discarded product bits | Range-check the exact requantization slice before narrowing any multiplier pipeline. | Bit-exact arithmetic regression plus DSP/LUT/timing comparison. |
 | — | Expected constant/unused output lanes | Keep documented unless they indicate a real disconnected path; not every trim warning is a defect. | Inspect hierarchy and compare every valid output lane. |
 
@@ -438,7 +442,7 @@ vivado -mode batch \
 
 Initial sweep tops are `lenet` and `audioCNN`, because their functional tests pass across the supported `P` values and their cycle tradeoffs are already measured. BERT and GPT pass bit-exactly at canonical `P=16`; other transformer `P` points are not full-system results until weights are repacked and each configuration passes its own regression.
 
-The first completed point is LeNet `P=16`:
+The historical original-plus-address-cast LeNet `P=16` point was:
 
 ```text
 CLB LUTs:      13,350
@@ -448,4 +452,6 @@ DSPs:             128
 WNS at 10 ns:    +2.483 ns
 ```
 
-This corresponds to a 7.517 ns post-synthesis data-path delay and an estimated 133.03 MHz Fmax. The BRAM total is 36 RAMB36 plus three RAMB18 primitives. These are pre-place-and-route figures.
+This corresponds to a 7.517 ns post-synthesis data-path delay and an estimated 133.03 MHz Fmax. The BRAM total is 36 RAMB36 plus three RAMB18 primitives. It is not the corrected result.
+
+The corrected sweep completed for every requested LeNet and AudioCNN `P`. Full values are in `BENCHMARKS.md`. LeNet ranges from 2,449 LUTs / 7 DSPs at `P=1` to 29,912 LUTs / 256 DSPs at `P=32`; AudioCNN ranges from 810 LUTs / 0 DSPs to 21,137 LUTs / 150 DSPs. Both designs meet 100 MHz through `P=4` and first miss it at `P=8`. All figures are post-synthesis, pre-place-and-route estimates from the same part, clock, tool version, and per-`P` memory packing.
