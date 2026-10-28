@@ -4,7 +4,10 @@ module matmul_v2 #(
     parameter bit ZERO_SKIP = 1'b1,
     parameter int AW = 10,
     parameter int BW = 14,
-    parameter int KW = 10
+    parameter int KW = 10,
+    // reduction terms consumed per cycle; each a_data/b_data word then holds
+    // K_PAR terms (dense mode only)
+    parameter int K_PAR = 1
 ) (
     //contorl
     input logic clk,
@@ -18,7 +21,7 @@ module matmul_v2 #(
 
     //it wants to read from A
     output logic [AW-1:0] a_addr,
-    input logic signed [7:0] a_data,
+    input logic [K_PAR-1:0][7:0] a_data,
     //when zero skip enbaled -- original index of the elements
     input logic [KW-1:0] a_idx,
     //which a row currently being processed
@@ -35,7 +38,7 @@ module matmul_v2 #(
     //which addr to read
     output logic [BW-1:0] b_addr,
     //packed word from rom
-    input logic [P-1:0][7:0] b_data,
+    input logic [K_PAR*P-1:0][7:0] b_data,
 
     // One completed group of up to P adjacent output columns.
     output logic c_group_valid,
@@ -66,9 +69,14 @@ module matmul_v2 #(
     logic [BW-1:0] s0_gbase;
     logic s1_v, s1_first, s1_last;
     logic [15:0] s1_cb, s1_row;
-    logic signed [7:0] s1_x;
+    logic [K_PAR-1:0][7:0] s1_x;
     logic s2_last;
     logic [15:0] s2_cb, s2_row;
+    // the adder tree adds one stage before the accumulator
+    logic s3_last;
+    logic [15:0] s3_cb, s3_row;
+    logic out_last;
+    logic [15:0] out_cb, out_row;
     logic [P*32-1:0] acc_flat;
     logic [15:0] len_m1;
     logic is_last;
@@ -87,9 +95,22 @@ module matmul_v2 #(
         assign b_addr = s0_gbase + s0_k;
     end
 
-    mac_array #(.P(P), .WIDTH_IN(8), .WIDTH_ACC(32)) u_mac (
-        .clk, .en(s1_v), .first(s1_first), .x(s1_x), .w(b_data), .acc_flat
-    );
+    if (K_PAR == 1) begin : g_mac
+        mac_array #(.P(P), .WIDTH_IN(8), .WIDTH_ACC(32)) u_mac (
+            .clk, .en(s1_v), .first(s1_first), .x(s1_x), .w(b_data), .acc_flat
+        );
+        assign out_last = s2_last;
+        assign out_cb = s2_cb;
+        assign out_row = s2_row;
+    end else begin : g_mac_tree
+        initial if (ZERO_SKIP) $fatal(1, "matmul_v2: K_PAR > 1 needs ZERO_SKIP = 0");
+        mac_tree_array #(.P(P), .K_PAR(K_PAR), .WIDTH_IN(8), .WIDTH_ACC(32)) u_mac (
+            .clk, .en(s1_v), .first(s1_first), .x(s1_x), .w(b_data), .acc_flat
+        );
+        assign out_last = s3_last;
+        assign out_cb = s3_cb;
+        assign out_row = s3_row;
+    end
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -101,6 +122,7 @@ module matmul_v2 #(
             s0_v <= 1'b0;
             s1_v <= 1'b0;
             s2_last <= 1'b0;
+            s3_last <= 1'b0;
             c_group_valid <= 1'b0;
             c_group_mask <= '0;
             done <= 1'b0;
@@ -154,7 +176,7 @@ module matmul_v2 #(
                         j <= j + 1'b1;
                     end
                 end
-                FLUSH: if (!s0_v && !s1_v && !s2_last && !c_group_valid) begin
+                FLUSH: if (!s0_v && !s1_v && !s2_last && !s3_last && !c_group_valid) begin
                     done <= 1'b1;
                     state <= IDLE;
                 end
@@ -166,19 +188,22 @@ module matmul_v2 #(
             s1_last <= s0_last;
             s1_cb <= s0_cb;
             s1_row <= s0_row;
-            s1_x <= s0_zero ? 8'sd0 : a_data;
+            s1_x <= s0_zero ? '0 : a_data;
             s2_last <= s1_v & s1_last;
             s2_cb <= s1_cb;
             s2_row <= s1_row;
+            s3_last <= s2_last;
+            s3_cb <= s2_cb;
+            s3_row <= s2_row;
 
             c_group_valid <= 1'b0;
-            if (s2_last) begin
+            if (out_last) begin
                 c_group_valid <= 1'b1;
-                c_group_row <= s2_row;
-                c_group_base_col <= s2_cb;
+                c_group_row <= out_row;
+                c_group_base_col <= out_cb;
                 c_group_data <= acc_flat;
                 for (int lane = 0; lane < P; lane++)
-                    c_group_mask[lane] <= (s2_cb + lane < n_r);
+                    c_group_mask[lane] <= (out_cb + lane < n_r);
             end
         end
     end

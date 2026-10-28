@@ -15,3 +15,6 @@ system_verilog/data/
 *.pt
 *DS_*
 benchmark_results/
+*.mem
+*.ubyte
+data/

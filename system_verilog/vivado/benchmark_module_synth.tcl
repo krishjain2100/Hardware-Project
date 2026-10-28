@@ -2,10 +2,13 @@
 #
 # Usage from the repository root:
 #   vivado -mode batch -source system_verilog/vivado/benchmark_module_synth.tcl \
-#     -tclargs <fpga_part> <top> <P> <clock_period_ns> <output_directory>
+#     -tclargs <fpga_part> <top> <P> <clock_period_ns> <output_directory> [K_PAR]
+#
+# K_PAR (lenet only) sets the conv reduction parallelism and selects the
+# matching benchmark_mem_sweeps/lenet/p<P>_k<K_PAR>/ memories.
 
-if {$argc != 5} {
-    puts stderr "Usage: benchmark_module_synth.tcl <fpga_part> <top> <P> <clock_period_ns> <output_directory>"
+if {$argc != 5 && $argc != 6} {
+    puts stderr "Usage: benchmark_module_synth.tcl <fpga_part> <top> <P> <clock_period_ns> <output_directory> ?K_PAR?"
     exit 2
 }
 
@@ -14,6 +17,7 @@ set top        [lindex $argv 1]
 set p          [lindex $argv 2]
 set clock_ns   [lindex $argv 3]
 set output_dir [file normalize [lindex $argv 4]]
+set k_par      [expr {$argc == 6 ? [lindex $argv 5] : ""}]
 set repo_root  [file normalize [file join [file dirname [info script]] ../..]]
 set rtl_dir    [file join $repo_root system_verilog rtl]
 set include_dir [file join $repo_root system_verilog include]
@@ -26,7 +30,16 @@ set_property include_dirs [list $include_dir] [current_fileset]
 
 set generics [list P=$p]
 if {$top eq "lenet"} {
-    set mem_dir [file join $repo_root benchmark_mem_sweeps lenet p$p]
+    if {$k_par ne ""} {
+        lappend generics K_PAR=$k_par
+        set mem_dir [file join $repo_root benchmark_mem_sweeps lenet p${p}_k${k_par}]
+        if {![file isdirectory $mem_dir]} {
+            puts stderr "missing $mem_dir; run prepare_sweep.sh with K_PAR=$k_par"
+            exit 2
+        }
+    } else {
+        set mem_dir [file join $repo_root benchmark_mem_sweeps lenet p$p]
+    }
     if {![file isdirectory $mem_dir]} {
         set mem_dir [file join $repo_root system_verilog mem]
     }
@@ -87,8 +100,8 @@ regexp -line {\|[[:space:]]*Block RAM Tile[[:space:]]*\|[[:space:]]*([0-9.]+)} $
 regexp -line {\|[[:space:]]*DSPs[[:space:]]*\|[[:space:]]*([0-9.]+)} $utilization_text -> dsp_count
 
 set csv [open [file join $output_dir summary.csv] w]
-puts $csv "part,top,p,clock_period_ns,wns_ns,clb_luts,clb_registers,bram_tiles,dsps"
-puts $csv "$part,$top,$p,$clock_ns,$wns,$lut_count,$ff_count,$bram_count,$dsp_count"
+puts $csv "part,top,p,k_par,clock_period_ns,wns_ns,clb_luts,clb_registers,bram_tiles,dsps"
+puts $csv "$part,$top,$p,$k_par,$clock_ns,$wns,$lut_count,$ff_count,$bram_count,$dsp_count"
 close $csv
 
 puts "BENCHMARK_COMPLETE part=$part top=$top P=$p clock_ns=$clock_ns WNS=$wns LUT=$lut_count FF=$ff_count BRAM=$bram_count DSP=$dsp_count out=$output_dir"

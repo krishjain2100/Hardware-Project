@@ -24,7 +24,7 @@ Before launching Vivado, inspect `system_verilog/LENET_BENCHMARK.md`, `system_ve
 ## Workflow
 
 1. Record `git rev-parse HEAD` and `git status --short`. Preserve unrelated user changes.
-2. Run `scripts/prepare_sweep.sh` from this skill. It regenerates lane-packed memories for each requested `P`, snapshots the ten explicit ROM inputs under `benchmark_mem_sweeps/lenet/p<P>/`, and runs the self-checking RTL simulation. Stop rather than synthesize a configuration whose simulation fails.
+2. Run `scripts/prepare_sweep.sh` from this skill. It regenerates lane-packed memories for each requested `P`, snapshots the ten explicit ROM inputs under `benchmark_mem_sweeps/lenet/p<P>/`, and runs the self-checking RTL simulation. Stop rather than synthesize a configuration whose simulation fails. The conv reduction parallelism comes from the `K_PAR` environment variable (default 5, capped at `P+1` by `lenet`); snapshots go to `benchmark_mem_sweeps/lenet/p<P>_k<K_PAR>/`, and the synthesis Tcl takes the same value as an optional sixth argument.
 3. Transfer the exact working tree to an isolated remote directory. Use the SSH instructions supplied by the user; never copy credentials into reports, scripts, commits, or the skill.
 4. For every requested `P`, run the complete top directly:
 

@@ -6,6 +6,8 @@
 module lenet #(
     parameter int DATA_WIDTH=8, 
     parameter int P=16,
+    // conv reduction terms per cycle (capped at P+1, see KP below)
+    parameter int K_PAR=5,
     parameter int IN_GROUP_AW=(((`CNN_IN_DEPTH+P-1)/P)>1)?$clog2((`CNN_IN_DEPTH+P-1)/P):1,
     parameter int OUT_GROUP_AW=(((`CNN_CLASSES+P-1)/P)>1)?$clog2((`CNN_CLASSES+P-1)/P):1,
     parameter int MATMUL_IMPL=2, 
@@ -40,12 +42,16 @@ module lenet #(
     localparam bit P_IS_POW2 = (P & (P-1)) == 0;
     localparam int P_SHIFT = $clog2(P);
     localparam int OUT_GROUPS=(`CNN_CLASSES+P-1)/P;
+    // a conv request reads K_PAR contiguous values from two adjacent packed
+    // rows, so at most P+1 values can be fetched in one cycle
+    localparam int KP = (K_PAR < P+1) ? K_PAR : P+1;
     // Reusable ping/pong buffers use the maximum activation capacity in the
     // model.  Each layer occupies only the prefix needed by its tensor; this
     // keeps the top-level architecture unchanged when layer sizes evolve.
-    // A packed row is indexed by spatial position and channel group, not by
-    // raw element count.  This distinction matters when OUT_C < P (Conv1
-    // needs 28*28 rows although it contains only 6 valid lanes per row).
+    // Conv outputs (ping) use one packed row per spatial position and channel
+    // group, so Conv1 needs 28*28 rows although only 6 lanes are valid.  The
+    // pools write compact HWC rows (row = scalar address / P) into pong,
+    // which is the layout the next conv layer reads.
     localparam int C1_ROWS=`CNN_C1_OUT_H*`CNN_C1_OUT_W*((`CNN_C1_OUT_C+P-1)/P);
     localparam int P1_ROWS=`CNN_P1_OUT_H*`CNN_P1_OUT_W*((`CNN_P1_OUT_C+P-1)/P);
     localparam int C2_ROWS=`CNN_C2_OUT_H*`CNN_C2_OUT_W*((`CNN_C2_OUT_C+P-1)/P);
@@ -78,22 +84,52 @@ module lenet #(
     localparam int FC1_OUT_GROUPS=(`CNN_FC1_OUT+P-1)/P;
     localparam int FC1_OUT_GAW=(FC1_OUT_GROUPS>1)?$clog2(FC1_OUT_GROUPS):1;
 
-    logic signed [P-1:0][DATA_WIDTH-1:0] input_row;
+    logic signed [P-1:0][DATA_WIDTH-1:0] input_row, input_row_b;
     logic [(P>1?$clog2(P):1)-1:0] input_lane_q;
     logic [IN_GROUP_AW-1:0] input_read_addr;
-    packed_row_ram #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P),.NUM_ROWS(IN_GROUPS),.ADDR_WIDTH(IN_GROUP_AW))
-    input_ram(.clk(clk),.we(in_group_we&&!busy),.row_addr(input_read_addr),.row_in(in_group_data),.row_out(input_row));
 
     logic ping_we,pong_we;
     logic [PING_AW-1:0] ping_addr;
     logic [PONG_AW-1:0] pong_addr;
-    logic signed [P-1:0][DATA_WIDTH-1:0] ping_in,pong_in,ping_out,pong_out;
+    logic signed [P-1:0][DATA_WIDTH-1:0] ping_in,pong_in,ping_out,pong_out,pong_out_b;
 
     packed_row_ram #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P),.NUM_ROWS(PING_ROWS),.ADDR_WIDTH(PING_AW))
     pingBuffer(.clk(clk),.we(ping_we),.row_addr(ping_addr),.row_in(ping_in),.row_out(ping_out));
 
-    packed_row_ram #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P),.NUM_ROWS(PONG_ROWS),.ADDR_WIDTH(PONG_AW))
-    pongBuffer(.clk(clk),.we(pong_we),.row_addr(pong_addr),.row_in(pong_in),.row_out(pong_out));
+    // conv layers read the input image (conv1) and the pong buffer (conv2/3).
+    // with KP > 1 they also need the row after the addressed one.
+    if (KP > 1) begin : g_two_rows
+        packed_row_ram_2r #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P),.NUM_ROWS(IN_GROUPS),.ADDR_WIDTH(IN_GROUP_AW))
+        input_ram(.clk(clk),.we(in_group_we&&!busy),.row_addr(input_read_addr),.row_in(in_group_data),
+                  .row_out(input_row),.row_addr_b(input_read_addr+1'b1),.row_out_b(input_row_b));
+
+        packed_row_ram_2r #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P),.NUM_ROWS(PONG_ROWS),.ADDR_WIDTH(PONG_AW))
+        pongBuffer(.clk(clk),.we(pong_we),.row_addr(pong_addr),.row_in(pong_in),
+                   .row_out(pong_out),.row_addr_b(pong_addr+1'b1),.row_out_b(pong_out_b));
+    end else begin : g_one_row
+        packed_row_ram #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P),.NUM_ROWS(IN_GROUPS),.ADDR_WIDTH(IN_GROUP_AW))
+        input_ram(.clk(clk),.we(in_group_we&&!busy),.row_addr(input_read_addr),.row_in(in_group_data),.row_out(input_row));
+
+        packed_row_ram #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P),.NUM_ROWS(PONG_ROWS),.ADDR_WIDTH(PONG_AW))
+        pongBuffer(.clk(clk),.we(pong_we),.row_addr(pong_addr),.row_in(pong_in),.row_out(pong_out));
+
+        assign input_row_b = '0;
+        assign pong_out_b = '0;
+    end
+
+    // pick KP values starting at lane input_lane_q of {row_b, row}
+    logic [KP-1:0][DATA_WIDTH-1:0] c1_window, pong_window;
+    always_comb begin
+        for (int i = 0; i < KP; i++) begin
+            if (input_lane_q + i < P) begin
+                c1_window[i] = input_row[input_lane_q + i];
+                pong_window[i] = pong_out[input_lane_q + i];
+            end else begin
+                c1_window[i] = input_row_b[input_lane_q + i - P];
+                pong_window[i] = pong_out_b[input_lane_q + i - P];
+            end
+        end
+    end
     
     logic [IN_AW-1:0] currentCLayer;
     //conv1
@@ -164,9 +200,9 @@ module lenet #(
 
     convLayer #(.DATA_WIDTH(DATA_WIDTH),.IN_H(`CNN_IN_H),.IN_W(`CNN_IN_W),.IN_C(`CNN_IN_C),
       .OUT_C(`CNN_C1_OUT_C),.KERNEL(`CNN_C1_KERNEL),.STRIDE(`CNN_C1_STRIDE),
-      .PADDING(`CNN_C1_PADDING),.P(P),.W_FILE(C1_W_FILE),.B_FILE(C1_B_FILE)) 
+      .PADDING(`CNN_C1_PADDING),.P(P),.K_PAR(KP),.W_FILE(C1_W_FILE),.B_FILE(C1_B_FILE)) 
       conv1(
-      .clk(clk),.reset(reset),.start(c1_start),.in_addr(c1_in_addr),.in_data(input_row[input_lane_q]),
+      .clk(clk),.reset(reset),.start(c1_start),.in_addr(c1_in_addr),.in_data(c1_window),
       .out_group_we(c1_we),.out_group_addr(c1_out_addr),.out_group_mask(c1_mask),
       .out_group_data(c1_odata),.done(c1_done),.busy(c1_busy));
 
@@ -185,7 +221,7 @@ module lenet #(
     );
 
     poolWrapper #(.DATA_WIDTH(DATA_WIDTH), .P(P), .IN_H(`CNN_C1_OUT_H),
-      .IN_W(`CNN_C1_OUT_W), .CHANNELS(`CNN_C1_OUT_C),
+      .IN_W(`CNN_C1_OUT_W), .CHANNELS(`CNN_C1_OUT_C), .COMPACT_OUT(1'b1),
       .OUT_ADDR_WIDTH(PONG_AW), .IN_ADDR_WIDTH(PING_AW)) pool1 (
       .clk(clk), .reset(reset), .start(pool_start), .busy(pool_busy), .done(pool_done),
       .in_addr(pool_in_addr), .in_data(ping_out), .out_we(pool_out_we),
@@ -193,9 +229,9 @@ module lenet #(
 
     convLayer #(.DATA_WIDTH(DATA_WIDTH),.IN_H(`CNN_P1_OUT_H),.IN_W(`CNN_P1_OUT_W),.IN_C(`CNN_P1_OUT_C),
       .OUT_C(`CNN_C2_OUT_C),.KERNEL(`CNN_C2_KERNEL),.STRIDE(`CNN_C2_STRIDE),
-      .PADDING(`CNN_C2_PADDING),.P(P),.W_FILE(C2_W_FILE),.B_FILE(C2_B_FILE)) 
+      .PADDING(`CNN_C2_PADDING),.P(P),.K_PAR(KP),.W_FILE(C2_W_FILE),.B_FILE(C2_B_FILE)) 
       conv2(
-      .clk(clk),.reset(reset),.start(c2_start),.in_addr(c2_in_addr),.in_data(pong_out[input_lane_q]),
+      .clk(clk),.reset(reset),.start(c2_start),.in_addr(c2_in_addr),.in_data(pong_window),
       .out_group_we(c2_we),.out_group_addr(c2_out_addr),.out_group_mask(c2_mask),
       .out_group_data(c2_odata),.done(c2_done),.busy(c2_busy));
 
@@ -214,7 +250,7 @@ module lenet #(
     );
 
     poolWrapper #(.DATA_WIDTH(DATA_WIDTH), .P(P), .IN_H(`CNN_C2_OUT_H),
-      .IN_W(`CNN_C2_OUT_W), .CHANNELS(`CNN_C2_OUT_C),
+      .IN_W(`CNN_C2_OUT_W), .CHANNELS(`CNN_C2_OUT_C), .COMPACT_OUT(1'b1),
       .OUT_ADDR_WIDTH(PONG_AW), .IN_ADDR_WIDTH(PING_AW)) pool2 (
       .clk(clk), .reset(reset), .start(pool2_start), .busy(pool2_busy), .done(pool2_done),
       .in_addr(pool2_in_addr), .in_data(ping_out), .out_we(pool2_out_we),
@@ -222,10 +258,10 @@ module lenet #(
 
     convLayer #(.DATA_WIDTH(DATA_WIDTH),.IN_H(`CNN_P2_OUT_H),.IN_W(`CNN_P2_OUT_W),
       .IN_C(`CNN_P2_OUT_C),.OUT_C(`CNN_C3_OUT_C),.KERNEL(`CNN_C3_KERNEL),
-      .STRIDE(`CNN_C3_STRIDE),.PADDING(`CNN_C3_PADDING),.P(P),
+      .STRIDE(`CNN_C3_STRIDE),.PADDING(`CNN_C3_PADDING),.P(P),.K_PAR(KP),
       .W_FILE(C3_W_FILE),.B_FILE(C3_B_FILE)) conv3 (
       .clk(clk),.reset(reset),.start(c3_start),.in_addr(c3_in_addr),
-      .in_data(pong_out[input_lane_q]),.out_group_we(c3_we),
+      .in_data(pong_window),.out_group_we(c3_we),
       .out_group_addr(c3_out_addr),.out_group_mask(c3_mask),
       .out_group_data(c3_odata),.done(c3_done),.busy(c3_busy));
 
