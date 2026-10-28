@@ -8,6 +8,9 @@ module convLayer #(
     parameter int STRIDE=1,
     parameter int PADDING=0,
     parameter int P=16,
+    // reduction terms per cycle. K_PAR > 1 reads K_PAR contiguous HWC values
+    // of one kernel row per request and needs PADDING == 0.
+    parameter int K_PAR=1,
     parameter W_FILE="",
     parameter B_FILE="",
     parameter int IN_DEPTH =IN_H*IN_W*IN_C,
@@ -17,7 +20,8 @@ module convLayer #(
 
     parameter int IN_AW=(IN_DEPTH > 1) ? $clog2(IN_DEPTH) : 1,
     parameter int OUT_AW=(OUT_DEPTH > 1) ? $clog2(OUT_DEPTH) : 1,
-    parameter int WEIGHT_ROWS=((OUT_C+P-1)/P)*KERNEL*KERNEL*IN_C,
+    parameter int ROW_CHUNKS=(KERNEL*IN_C+K_PAR-1)/K_PAR,
+    parameter int WEIGHT_ROWS=((OUT_C+P-1)/P)*KERNEL*ROW_CHUNKS,
     parameter int WEIGHT_AW=(WEIGHT_ROWS > 1) ? $clog2(WEIGHT_ROWS) : 1,
     parameter int BIAS_GROUPS=(OUT_C+P-1)/P,
     parameter int BIAS_AW=(BIAS_GROUPS > 1) ? $clog2(BIAS_GROUPS) : 1,
@@ -30,7 +34,8 @@ module convLayer #(
 
     //input img
     output logic [IN_AW-1:0] in_addr,
-    input logic signed [DATA_WIDTH-1:0] in_data,
+    // in_data[i] holds the value at in_addr + i, one cycle after the request
+    input logic [K_PAR-1:0][DATA_WIDTH-1:0] in_data,
 
     output logic out_group_we,
     output logic [OUT_GROUP_AW-1:0] out_group_addr,
@@ -42,7 +47,10 @@ module convLayer #(
 );
 
     localparam int M_DIM = OUT_H * OUT_W;
-    localparam int K_DIM = KERNEL * KERNEL * IN_C;
+    localparam int ROW_TERMS = KERNEL * IN_C;
+    localparam int LAST_CHUNK_TERMS = ROW_TERMS - (ROW_CHUNKS-1)*K_PAR;
+    // with K_PAR > 1 the engine reduction index walks chunks, not single terms
+    localparam int K_DIM = (K_PAR == 1) ? KERNEL * KERNEL * IN_C : KERNEL * ROW_CHUNKS;
     localparam int GROUPS = (OUT_C + P - 1) / P;
     localparam bit P_IS_POW2 = (P & (P-1)) == 0;
     localparam int P_SHIFT = $clog2(P);
@@ -53,6 +61,7 @@ module convLayer #(
     localparam int YW = (OUT_H > 1) ? $clog2(OUT_H) : 1;
     localparam int KW = (KERNEL > 1) ? $clog2(KERNEL) : 1;
     localparam int CW = (IN_C > 1) ? $clog2(IN_C) : 1;
+    localparam int CHW = (ROW_CHUNKS > 1) ? $clog2(ROW_CHUNKS) : 1;
     localparam int IXW = (IN_W + 2*PADDING > 1) ? $clog2(IN_W + 2*PADDING) : 1;
     localparam int IYW = (IN_H + 2*PADDING > 1) ? $clog2(IN_H + 2*PADDING) : 1;
     localparam int BASE_W = (IN_DEPTH + 2*PADDING*(IN_W+1)*IN_C > 1) ?
@@ -70,7 +79,7 @@ module convLayer #(
     logic [15:0] mm_c_group_row, mm_c_group_base_col;
     logic [P-1:0] mm_c_group_mask;
     logic signed [P-1:0][31:0] mm_c_group_data;
-    logic [P-1:0][DATA_WIDTH-1:0] weight_data;
+    logic [K_PAR*P-1:0][DATA_WIDTH-1:0] weight_data;
     logic signed [P-1:0][31:0] bias_data;
     logic [BIAS_AW-1:0] bias_rom_addr;
     logic mm_busy;
@@ -90,7 +99,12 @@ module convLayer #(
     logic [IYW:0] image_y;
     logic is_padding;
     logic padding_q;
-    logic signed [7:0] mm_a_data;
+    logic [K_PAR-1:0][7:0] mm_a_data;
+    logic [CHW-1:0] chunk;
+    logic [K_PAR-1:0] chunk_mask, chunk_mask_q;
+
+    initial if (K_PAR > 1 && PADDING != 0)
+        $fatal(1, "convLayer: K_PAR > 1 needs PADDING = 0");
 
     // A has shape (OUT_H*OUT_W) x (KERNEL*KERNEL*IN_C).
     // Counters form the image address without dividing the logical matrix
@@ -116,7 +130,21 @@ module convLayer #(
         if (reset) padding_q <= 1'b0;
         else padding_q <= is_padding;
     end
-    assign mm_a_data = padding_q ? 8'sd0 : in_data;
+
+    // the last chunk of a kernel row may be partly empty
+    always_comb begin
+        for (int i = 0; i < K_PAR; i++)
+            chunk_mask[i] = (chunk != ROW_CHUNKS-1) || (i < LAST_CHUNK_TERMS);
+    end
+    always_ff @(posedge clk) begin
+        if (reset) chunk_mask_q <= '0;
+        else chunk_mask_q <= chunk_mask;
+    end
+
+    always_comb begin
+        for (int i = 0; i < K_PAR; i++)
+            mm_a_data[i] = (padding_q || !chunk_mask_q[i]) ? 8'd0 : in_data[i];
+    end
 
     always_ff @(posedge clk) begin
         if (reset || start) begin
@@ -125,13 +153,30 @@ module convLayer #(
             kernel_x <= '0;
             kernel_y <= '0;
             in_channel <= '0;
+            chunk <= '0;
             origin_x <= '0;
             origin_y <= '0;
             row_base <= '0;
             window_base <= '0;
             kernel_offset <= '0;
         end else if (mm_a_issue) begin
-            if (in_channel == IN_C-1) begin
+            if (K_PAR > 1) begin
+                // one chunk of K_PAR contiguous terms per request
+                if (chunk == ROW_CHUNKS-1) begin
+                    chunk <= '0;
+                    if (kernel_y == KERNEL-1) begin
+                        kernel_y <= '0;
+                        kernel_offset <= '0;
+                    end else begin
+                        kernel_y <= kernel_y + 1'b1;
+                        kernel_offset <= kernel_offset + IN_W*IN_C -
+                                         (ROW_CHUNKS-1)*K_PAR;
+                    end
+                end else begin
+                    chunk <= chunk + 1'b1;
+                    kernel_offset <= kernel_offset + K_PAR;
+                end
+            end else if (in_channel == IN_C-1) begin
                 in_channel <= '0;
                 if (kernel_x == KERNEL-1) begin
                     kernel_x <= '0;
@@ -169,9 +214,10 @@ module convLayer #(
     end
 
     // B has shape K_DIM x OUT_C. Each ROM row stores P adjacent output
-    // channels, matching the packed input expected by matmul_v2.
+    // channels, matching the packed input expected by matmul_v2. With K_PAR > 1
+    // a row holds K_PAR such groups, term i of the chunk in lanes i*P..i*P+P-1.
     packed_row_rom #(
-        .ELEMENT_WIDTH(DATA_WIDTH), .ELEMENTS_PER_ROW(P),
+        .ELEMENT_WIDTH(DATA_WIDTH), .ELEMENTS_PER_ROW(K_PAR*P),
         .NUM_ROWS(WEIGHT_ROWS), .ADDR_WIDTH(WEIGHT_AW), .INIT_FILE(W_FILE)
     ) u_weights (
         .clk(clk), .row_addr(mm_b_addr), .row_data(weight_data)
@@ -193,7 +239,8 @@ module convLayer #(
         .ZERO_SKIP(1'b0),
         .AW(MM_AW),
         .BW(WEIGHT_AW),
-        .KW(MM_KW)
+        .KW(MM_KW),
+        .K_PAR(K_PAR)
     ) u_matmul (
         .clk(clk),
         .reset(reset),

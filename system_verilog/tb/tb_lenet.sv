@@ -1,7 +1,8 @@
 `timescale 1ns/1ps
 `include "lenet_params.svh"
 module tb_lenet #(
- parameter int P=16
+ parameter int P=16,
+ parameter int K_PAR=5
 );
  localparam int DW=8,IG=(`CNN_IN_DEPTH+P-1)/P,IAW=(IG>1)?$clog2(IG):1;
  localparam int OG=(`CNN_CLASSES+P-1)/P,OAW=(OG>1)?$clog2(OG):1;
@@ -15,12 +16,22 @@ module tb_lenet #(
  logic [P*32-1:0] expected [0:OG-1];
  integer errors=0,cycles=0;
  logic [4:0] last_state;
- lenet #(.P(P),
+ lenet #(.P(P),.K_PAR(K_PAR),
   .C1_W_FILE("system_verilog/mem/tb_c1_weights.hex"),.C1_B_FILE("system_verilog/mem/tb_c1_bias.hex"),
   .C2_W_FILE("system_verilog/mem/tb_c2_weights.hex"),.C2_B_FILE("system_verilog/mem/tb_c2_bias.hex"),
   .C3_W_FILE("system_verilog/mem/tb_c3_weights.hex"),.C3_B_FILE("system_verilog/mem/tb_c3_bias.hex"),
   .FC1_W_FILE("system_verilog/mem/tb_fc1_weights.hex"),.FC1_B_FILE("system_verilog/mem/tb_fc1_bias.hex"),
   .FC2_W_FILE("system_verilog/mem/tb_fc2_weights.hex"),.FC2_B_FILE("system_verilog/mem/tb_fc2_bias.hex")) dut(.*);
+ // +dump=<file> writes every raw conv/fc output group, to compare two builds
+ integer dump_fd=0; string dump_name;
+ initial if($value$plusargs("dump=%s",dump_name))dump_fd=$fopen(dump_name,"w");
+ always @(negedge clk) if(dump_fd) begin
+  if(dut.c1_we)$fdisplay(dump_fd,"c1 %0d %h",dut.c1_out_addr,dut.c1_odata);
+  if(dut.c2_we)$fdisplay(dump_fd,"c2 %0d %h",dut.c2_out_addr,dut.c2_odata);
+  if(dut.c3_we)$fdisplay(dump_fd,"c3 %0d %h",dut.c3_out_addr,dut.c3_odata);
+  if(dut.fc1_we)$fdisplay(dump_fd,"fc1 %0d %h",dut.fc1_addr,dut.fc1_raw);
+  if(dut.fc2_we)$fdisplay(dump_fd,"fc2 %0d %h",dut.fc2_addr,dut.fc2_raw);
+ end
  initial begin
   $readmemh("system_verilog/mem/tb_lenet_input.hex",image);
   $readmemh("system_verilog/mem/tb_lenet_expected_logits.hex",expected);
@@ -47,6 +58,7 @@ module tb_lenet #(
     end
    end
   end
+  if(dump_fd)$fclose(dump_fd);
   if(errors)$fatal(1,"LeNet failed: %0d logit errors",errors);
   $display("PASS LeNet final logits (%0d cycles)",cycles);$finish;
  end

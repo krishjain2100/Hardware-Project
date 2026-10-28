@@ -1,37 +1,57 @@
 #!/usr/bin/env python3
-"""Generate deterministic P=16 LeNet memories and final-logit golden data."""
+"""Generate deterministic LeNet memories and final-logit golden data for one P/K_PAR."""
 from pathlib import Path
 import argparse
+import random
 
 MEM = Path(__file__).resolve().parents[1] / "mem"
 MEM.mkdir(exist_ok=True)
 P = 16
+KP = 1      # conv reduction terms per ROM row, set from --kpar
+RNG = None  # random fixture when --seed is given
 
 def pack(values, bits):
     mask = (1 << bits) - 1
     word = sum((int(v) & mask) << (i * bits) for i, v in enumerate(values))
-    return f"{word:0{P*bits//4}x}"
+    return f"{word:0{len(values)*bits//4}x}"
 
 def sat_relu(x):
     return max(0, max(-128, min(127, x)))
 
-def make_weights(name, kdim, out_c, seed):
+def make_weights(name, kdim, out_c, seed, row_terms=None):
     # Layout consumed by convLayer/mlp_core: output-group, reduction index, lane.
+    # conv layers (row_terms = kernel*in_c) with KP > 1 store one chunk of KP
+    # terms of a kernel row per ROM row: term i of the chunk in lanes i*P..i*P+P-1.
     rows = []
     matrix = [[0] * out_c for _ in range(kdim)]
     for k in range(kdim):
         for oc in range(out_c):
-            matrix[k][oc] = ((k * 3 + oc * 5 + seed) % 3) - 1
+            if RNG: matrix[k][oc] = RNG.randint(-2, 2)
+            else: matrix[k][oc] = ((k * 3 + oc * 5 + seed) % 3) - 1
+    def lanes(k, group):
+        return [matrix[k][group*P+l] if k is not None and group*P+l < out_c else 0 for l in range(P)]
+    kp = KP if row_terms else 1
     for group in range((out_c + P - 1) // P):
-        for k in range(kdim):
-            rows.append([matrix[k][group*P+l] if group*P+l < out_c else 0 for l in range(P)])
+        if kp == 1:
+            for k in range(kdim):
+                rows.append(lanes(k, group))
+        else:
+            chunks = (row_terms + kp - 1) // kp
+            for ky in range(kdim // row_terms):
+                for ch in range(chunks):
+                    row = []
+                    for i in range(kp):
+                        t = ch*kp + i
+                        row += lanes(ky*row_terms + t if t < row_terms else None, group)
+                    rows.append(row)
     text = "\n".join(pack(r, 8) for r in rows) + "\n"
     (MEM / f"{name}_weights_p{P}.hex").write_text(text)
     (MEM / f"tb_{name}_weights.hex").write_text(text)
     return matrix
 
 def make_bias(name, out_c, seed):
-    values = [((i * 7 + seed) % 9) - 4 for i in range(out_c)]
+    if RNG: values = [RNG.randint(-8, 8) for _ in range(out_c)]
+    else: values = [((i * 7 + seed) % 9) - 4 for i in range(out_c)]
     rows = []
     for base in range(0, out_c, P): rows.append(values[base:base+P] + [0] * (P-len(values[base:base+P])))
     text = "\n".join(pack(r, 32) for r in rows) + "\n"
@@ -86,6 +106,9 @@ def input_image(args):
             for x in range(28): padded[(y+2)*32+x+2] = q28[y*28+x]
         print(f"MNIST test index {args.index}, label {label}")
         return padded
+    if RNG:
+        print("using random input and weights")
+        return [RNG.randint(-8, 8) for _ in range(32*32)]
     print("using deterministic offline input (pass --mnist-root to use MNIST)")
     return [((i*3) % 17)-8 for i in range(32*32)]
 
@@ -94,15 +117,19 @@ ap.add_argument("--p",type=int,default=16)
 ap.add_argument("--mnist-root",type=Path)
 ap.add_argument("--index",type=int,default=0)
 ap.add_argument("--download",action="store_true")
+ap.add_argument("--kpar",type=int,default=5,help="lenet K_PAR (capped at P+1 like the RTL)")
+ap.add_argument("--seed",type=int,help="random k-dependent weights and input")
 args=ap.parse_args()
 P = args.p
+KP = min(args.kpar, P+1)
+if args.seed is not None: RNG = random.Random(args.seed)
 image = input_image(args)
 (MEM / "tb_lenet_input.hex").write_text("\n".join(
     pack(image[b:b+P] + [0]*(P-len(image[b:b+P])), 8) for b in range(0,len(image),P)) + "\n")
 
-c1w=make_weights("c1",25,6,1); c1b=make_bias("c1",6,1)
-c2w=make_weights("c2",150,16,2); c2b=make_bias("c2",16,2)
-c3w=make_weights("c3",400,120,3); c3b=make_bias("c3",120,3)
+c1w=make_weights("c1",25,6,1,5); c1b=make_bias("c1",6,1)
+c2w=make_weights("c2",150,16,2,30); c2b=make_bias("c2",16,2)
+c3w=make_weights("c3",400,120,3,80); c3b=make_bias("c3",120,3)
 f1w=make_weights("fc1",120,84,4); f1b=make_bias("fc1",84,4)
 f2w=make_weights("fc2",84,10,5); f2b=make_bias("fc2",10,5)
 
