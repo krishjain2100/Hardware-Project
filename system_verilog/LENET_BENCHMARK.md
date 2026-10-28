@@ -483,3 +483,133 @@ BRAM is still the replication limit at every P. Because line-buffer mode uses sl
 Raw artifacts are on the Vivado host under `~/Hardware-Project-lenet-priority3/benchmark_results/lenet_priority3_lb_k5_71ab27d_xcu250_2L_100mhz/`, including the `post_synth.dcp` checkpoints, and locally under `benchmark_results/lenet_priority3_lb_k5_71ab27d_xcu250_2L_100mhz/` without the checkpoints. Each `P` directory contains the utilization (flat and hierarchical), timing, high-fanout, clock-utilization and vectorless-power reports, the CSV summary, the log and the journal. The transferred source archive SHA-256 is `cb9e0ae9d03489044f9220d86b57472f1ae18d13aeba28bfec211ce40376abfc`; the returned artifact archive (checkpoints excluded) SHA-256 is `50738eb97e0b517b18455679fb60d5379be6f28fb8651c5006520350e53c1707`.
 
 Reproduce with `K_PAR=5 .agents/skills/benchmark-lenet/scripts/prepare_sweep.sh 1 2 4 8 16` (`LINE_BUF` defaults to 1). Then, on the Vivado host, run the baseline command with `5 1` appended to the Tcl arguments: `-tclargs xcu250-figd2104-2L-e lenet <P> 10.0 <out> 5 1`. To rerun Priority 2 from this tree, use `LINE_BUF=0` for the sweep and `5 0` for the Tcl.
+
+## Priorities 4 + 5: fused Conv → ReLU → pool, and layer-local lane widths
+
+RTL commit `60612eb6b9d53df0b8110ee0aafa115cf4f5730c` (`optim 4,5`), on top of `b017788` (`optim 3`, the Priority 3 line-buffer RTL). Priorities 4 and 5 were implemented together and benchmarked once, as a single combined step. **The previous version for every comparison is Priority 3** (the section above): same part, Vivado version, clock, `K_PAR=5`, `LINE_BUF=1` and flow.
+
+### Design
+
+- **Fused pooling (Priority 4).** A new `pool_stream` module sits after each of Conv1 and Conv2's `post_proc → ReLU`. Conv groups arrive in `(row, column, channel group)` order. For each group, the even column is held in a register. On even rows, the horizontal max is written to a half-row buffer (`OUT_W/2 × groups` entries). On odd rows, the vertical max is formed with that buffer entry, and the pooled group is written one cycle later. Pooled rows leave in raster order, so the write address is a counter. The separate `S_POOL`/`S_POOL2` passes and the `poolWrapper` instances are removed from `lenet`. The full Conv1/Conv2 maps are never stored.
+- **Buffers.** Pool1 writes `p1Buffer`, which Conv2's line buffer reads. Pool2 writes `p2Buffer`, which Conv3 reads. The old ping/pong buffers were both sized for the 28×28 Conv1 map (`784·⌈6/P⌉` P-lane rows each). The new buffers hold only the pooled maps: `196·G1` rows of Conv1's width and `25·G2` rows of Conv2's width. Activation storage falls from 75,264–200,704 bits to 12,608 bits at every P (-83% to -94%).
+- **Layer-local widths (Priority 5, option A).** Each layer gets its own lane count, `lanes = ⌈C / ⌈C/P⌉⌉`: the fewest lanes that keep the group count of a `P`-lane layer. Cycles are therefore unchanged by construction, and dead lanes disappear wherever the lane count divides `C`. That covers every layer at `P=16`, and every layer except FC1 at `P=8` and FC2 at `P=4`. MAC arrays, weight/bias ROM rows, `post_proc`, ReLU, pooling and buffers are all built at the layer's width. `convLayer` gains `IN_P` (the producer's row width, read by its line buffer), and `mlp_core` gains `IN_P` (its input-group width). The host interfaces stay `P` lanes wide. Logits are stored per class and presented as `P`-lane groups, so `tb_lenet` and the external ports are unchanged.
+
+| P | Conv1 | Conv2 | Conv3 | FC1 | FC2 |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 1 | 1 | 1 | 1 |
+| 2 | 2 | 2 | 2 | 2 | 2 |
+| 4 | 3 (was 4) | 4 | 4 | 4 | 4 |
+| 8 | 6 (was 8) | 8 | 8 | 8 | 5 (was 8) |
+| 16 | 6 (was 16) | 16 | 15 (was 16) | 14 (was 16) | 10 (was 16) |
+
+- **Non-power-of-two lanes.** Widths of 3, 5, 6, 10, 14 and 15 rule out shift/mask addressing. `convLayer` and `mlp_core` now take the output-group index (bias ROM address) and output address from counters. The engine emits groups in order, so no division by `P` is needed. Only `mlp_core`'s scalar input row/lane select still divides (by 14 or 15 at `P=16`), on a 7-bit address.
+- **`post_proc` alignment fix.** `out_group_q` was computed combinationally from a pipeline stage that already held the *next* input. It was correct only because every caller held its input for at least two cycles. The counter-based bias address changes the bias one cycle sooner, which exposed this. `out_group_q` is now registered together with `out_group_raw`, with the same latency. The other `post_proc` users see identical values whenever their input was held (`tb_mlp` passes).
+- **Scope.** `lenet` now builds only the line-buffer front end (`LINE_BUF=0` stops at elaboration). `convLayer`'s RAM-read path and `poolWrapper` are unchanged for other users. `gen_lenet_golden.py` writes ROMs in the per-layer widths, plus the expected pooled maps (`tb_lenet_pool1.hex`, `tb_lenet_pool2.hex`).
+
+### Functional verification
+
+1. **Default fixture, K_PAR=5.** `prepare_sweep.sh 1 2 4 8 16` passes at every P with the baseline logits `[3584, -1, -3586, 3587, 2, -3583, 3581, -4, -3580, 3584]`.
+2. **Pooled maps.** `tb_lenet` now also compares the full contents of `p1Buffer` and `p2Buffer` after inference with the Python pooled maps in the RTL layout. This checks the fused pool, the group order and the per-layer packing directly, not only through the logits.
+3. **Random fixtures.** Seeds 7, 11 and 23 (random weights that depend on the reduction index, random biases and inputs) pass the pooled-map and logit checks at all of `P = 1, 2, 4, 8, 16`, 15 runs in total.
+4. **Other users.** `tb_conv_address_counter` and `tb_mlp` pass. (`tb_conv_layer` has not elaborated since Priority 3 added `convLayer.in_row_addr`; this change does not affect it.)
+
+### Cycles
+
+| P | Result | Cycles | 100 MHz latency (ms) | Priority 3 cycles | Change vs P3 | Speedup vs P3 | Priority 2 cycles | Change vs P2 |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | PASS | 93,333 | 0.93333 | 102,789 | -9.20% | 1.101x | 235,885 | -60.43% |
+| 2 | PASS | 46,822 | 0.46822 | 51,550 | -9.17% | 1.101x | 82,757 | -43.42% |
+| 4 | PASS | 25,617 | 0.25617 | 28,569 | -10.33% | 1.115x | 28,913 | -11.40% |
+| 8 | PASS | 13,066 | 0.13066 | 14,542 | -10.15% | 1.113x | 15,033 | -13.08% |
+| 16 | PASS | 8,797 | 0.08797 | 10,123 | -13.10% | 1.151x | 10,639 | -17.31% |
+
+Stage cycles use the same `tb_lenet.sv` state-trace accounting as earlier sections; every row sums to its total. Pool1 and Pool2 are now 0 because they overlap their convolutions. Each fused convolution costs one extra drain cycle (the pooled-row register).
+
+| P | Conv1 (+pool) | Pool1 | Conv2 (+pool) | Pool2 | Conv3 | FC1 | FC2 | Control | Total |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 23,775 | 0 | 48,596 | 0 | 10,013 | 10,092 | 852 | 5 | 93,333 |
+| 2 | 12,015 | 0 | 24,305 | 0 | 5,013 | 5,052 | 432 | 5 | 46,822 |
+| 4 | 8,095 | 0 | 12,208 | 0 | 2,513 | 2,532 | 264 | 5 | 25,617 |
+| 8 | 4,175 | 0 | 6,111 | 0 | 1,263 | 1,332 | 180 | 5 | 13,066 |
+| 16 | 4,175 | 0 | 3,111 | 0 | 678 | 732 | 96 | 5 | 8,797 |
+
+The Priority 3 stage table above, measured independently, matches this run's Priority 3 reference simulation exactly. The layer-width change adds no cycles: every layer keeps its group count. The whole cycle saving comes from fusing the pools, which removes `Pool1 + Pool2 - 2` cycles.
+
+### Direct post-synthesis results
+
+Same part (`xcu250-figd2104-2L-e`), Vivado 2022.1, 10.000 ns constraint and `benchmark_module_synth.tcl` flow (`-tclargs ... lenet <P> 10.0 <out> 5 1`), with the ROMs regenerated in the per-layer layout under `benchmark_mem_sweeps/lenet/p<P>_k5_lb/`. Points ran sequentially.
+
+| P | LUT | FF | BRAM tiles | DSP | WNS (ns) | Critical path (ns) | Estimated Fmax (MHz) | 100 MHz status | Vectorless power (W) | Estimated latency at Fmax (ms) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| 1 | 5,191 | 8,375 | 22.5 | 6 | +4.655 | 5.345 | 187.09 | Met | 3.045 | 0.49886 |
+| 2 | 6,893 | 9,033 | 27 | 16 | +4.600 | 5.400 | 185.19 | Met | 3.100 | 0.25284 |
+| 4 | 10,205 | 10,384 | 35 | 30 | +4.882 | 5.118 | 195.39 | Met | 3.197 | 0.13111 |
+| 8 | 16,611 | 12,811 | 48.5 | 60 | +4.067 | 5.933 | 168.55 | Met | 3.396 | 0.07752 |
+| 16 | 25,881 | 16,871 | 50 | 102 | -1.944 | 11.944 | 83.72 | Missed | 3.647 | 0.10507 |
+
+All five runs completed with no errors or critical warnings, and each log binds all ten ROM files from `p<P>_k5_lb/`. `Critical path = 10.000 - WNS`; estimated Fmax is `1000 / critical path`. Estimated latency combines that post-synthesis estimate with the measured cycles. It is not a routed or board-measured latency, and power is Vivado's vectorless estimate.
+
+Change against the matching **Priority 3** row:
+
+| P | LUT change | FF change | BRAM change | DSP change | WNS change (ns) | Estimated Fmax change | Cycle change | Estimated latency change | Power change (W) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | +409 (+8.55%) | +1,109 (+15.26%) | -1.5 (-6.25%) | -1 (-14.29%) | 0.000 | 0.00% | -9.20% | **-9.20%** | 0.000 |
+| 2 | +245 (+3.69%) | +1,082 (+13.61%) | -1.5 (-5.26%) | -1 (-5.88%) | 0.000 | 0.00% | -9.17% | **-9.17%** | -0.002 |
+| 4 | -266 (-2.54%) | +812 (+8.48%) | -2.5 (-6.67%) | -3 (-9.09%) | 0.000 | 0.00% | -10.33% | **-10.33%** | -0.010 |
+| 8 | -1,430 (-7.93%) | +80 (+0.63%) | -5.5 (-10.19%) | -4 (-6.25%) | +3.405 | +57.39% | -10.15% | **-42.91%** | -0.035 |
+| 16 | -6,843 (-20.91%) | -1,795 (-9.62%) | -19 (-27.54%) | -26 (-20.31%) | +7.761 | +64.98% | -13.10% | **-47.33%** | -0.138 |
+
+**Where the changes come from** (from this run's hierarchical reports; the Priority 3 hierarchical reports are not on this account, so the P3 side uses the top-level rows and the line-buffer table in the Priority 3 section):
+
+- **Fused pools (Priority 4): cost in FFs/LUTs, saving in BRAM and cycles.** Each `pool_stream` uses 280–484 LUTs and 666–802 FFs, because its half-row buffer and held column map to registers. With the registered `post_proc` `q` (`8 × lanes` FFs per layer), this accounts for the +1.1k FFs and +0.2–0.4k LUTs at `P=1` and `P=2`. At those widths Priority 5 changes no lane counts, so they show the pure Priority 4 cost. In exchange, the two activation buffers shrink from Conv1-map size to pooled-map size, using only 1–2 RAMB18/RAMB36 each (-1.5 BRAM tiles at `P=1, 2`), and 9–13% of the cycles disappear.
+- **Layer-local widths (Priority 5): saving everywhere it applies.** From `P=4` up, the narrower layers outweigh the pool cost. At `P=16`, Conv1 falls from a 16×5 to a 6×5 MAC tree (ROM row 80 → 30 bytes), Conv3 from 16 to 15 lanes, FC1 from 16 to 14 and FC2 from 16 to 10. That removes 6,843 LUTs (-21%), 1,795 FFs (-10%; accumulators, `post_proc` stages) and 19 BRAM tiles (-28%; narrower ROMs plus the smaller buffers). At `P=8` (Conv1 8 → 6, FC2 8 → 5) the savings are -1,430 LUTs and -5.5 BRAM tiles, and FFs are flat.
+- **DSP (-1 to -26).** DSPs are the `post_proc` requantization multipliers, whose count scales with each layer's lane count. At `P=16` the lanes summed over the five layers fall from 80 to 61, and DSPs from 128 to 102. The -1 at `P=1, 2`, where lane counts are unchanged, cannot be attributed without the Priority 3 hierarchical reports.
+- **Timing at `P<=4` is unchanged** (identical WNS). The worst paths, Conv3 ROM → adder tree at `P=1, 2` and class selection at `P=4` with 4 FC2 lanes in both versions, are untouched by this change, so the gain there is purely cycles.
+
+### Timing bottleneck
+
+| P | Worst path | Logic levels | Data-path delay (ns) | Estimated routing share |
+|---:|---|---:|---:|---:|
+| 1 | Conv3 weight ROM → adder-tree `sum_q` | 18 | 5.190 | 40.6% |
+| 2 | Conv3 weight ROM → adder-tree `sum_q` | 18 | 5.245 | 37.5% |
+| 4 | `fc2` logits → `best_class` (class selection) | 18 | 4.877 | 73.3% |
+| 8 | `fc2` logits → `best_class` (class selection) | 21 | 5.692 | 73.1% |
+| 16 | `fc2` mask → `best_logit` (class selection) | 46 | 11.789 | 75.5% |
+
+`P=8` now meets 100 MHz with +4.067 ns of slack, against +0.662 ns in Priority 3. The class-selection loop is still the worst path, but FC2 has 5 lanes instead of 8, and the path falls from 35 to 21 logic levels. At `P=16` the same loop covers 10 lanes instead of 16 (46 levels, against 75). WNS improves from -9.705 to -1.944 ns and estimated Fmax from 50.75 to 83.72 MHz (+65%), but 100 MHz is still missed. Pipelining the class selection remains the fix. The new `pool_stream` and counter logic do not appear on any worst path.
+
+### Capacity for parallel LeNet copies
+
+Same method as the earlier capacity tables. Max copies is the smallest per-resource limit. `Max inferences/s = max copies × estimated Fmax / cycles`, an upper bound with batch 1 per copy and no host, I/O, routing or power limit.
+
+| P | LUT-limited copies | FF-limited copies | BRAM-limited copies | DSP-limited copies | Max copies | Limiting resource | BRAM per copy (% of device) | Estimated Fmax (MHz) | Cycles | Per-copy inferences/s | Max inferences/s at estimated Fmax | Max inferences/s at 100 MHz |
+|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | 332 | 412 | 119 | 2,048 | **119** | BRAM | 0.84% | 187.09 | 93,333 | 2,005 | **238,542** | 127,500 |
+| 2 | 250 | 382 | 99 | 768 | **99** | BRAM | 1.00% | 185.19 | 46,822 | 3,955 | **391,554** | 211,439 |
+| 4 | 169 | 332 | 76 | 409 | **76** | BRAM | 1.30% | 195.39 | 25,617 | 7,627 | **579,676** | 296,678 |
+| 8 | 104 | 269 | 55 | 204 | **55** | BRAM | 1.80% | 168.55 | 13,066 | 12,900 | **709,489** | 420,940 |
+| 16 | 66 | 204 | 53 | 120 | **53** | BRAM | 1.86% | 83.72 | 8,797 | 9,517 | **504,419** | n/a (misses 100 MHz) |
+
+### Trade-off: Priority 3 → Priorities 4 + 5
+
+| P | Max copies | Per-copy inferences/s | Max inferences/s at estimated Fmax | Single-image latency at estimated Fmax (ms) |
+|---:|---:|---:|---:|---:|
+| 1 | 112 → 119 (+6.2%) | 1,820 → 2,005 (1.10x) | 203,856 → 238,542 (**1.17x**) | 0.54941 → 0.49886 |
+| 2 | 94 → 99 (+5.3%) | 3,592 → 3,955 (1.10x) | 337,680 → 391,554 (**1.16x**) | 0.27837 → 0.25284 |
+| 4 | 71 → 76 (+7.0%) | 6,839 → 7,627 (1.12x) | 485,583 → 579,676 (**1.19x**) | 0.14622 → 0.13111 |
+| 8 | 49 → 55 (+12.2%) | 7,364 → 12,900 (1.75x) | 360,843 → 709,489 (**1.97x**) | 0.13579 → 0.07752 |
+| 16 | 38 → 53 (+39.5%) | 5,013 → 9,517 (1.90x) | 190,501 → 504,419 (**2.65x**) | 0.19947 → 0.10507 |
+
+BRAM still limits replication at every P, but each copy uses less of it, so more copies fit (+5% to +40%), and each copy is also faster. The two effects multiply into 1.16–2.65x whole-device throughput.
+
+### Priorities 4 + 5 conclusions
+
+- **Cycles.** Fusing the pools removes the whole Pool1 + Pool2 pass: -9.2% to -13.1% cycles against Priority 3 (`P=16`: 10,123 → 8,797). The layer-local widths add no cycles.
+- **Latency.** At `P<=4` timing is unchanged, so latency falls by exactly the cycle saving (9–10%). At `P=8` and `P=16`, FC2's narrower class-selection loop also raises estimated Fmax by 57–65%, so latency falls 43–47%.
+- **Best points.** `P=8` is now the best point on both metrics. It has the lowest single-image latency (0.07752 ms, against Priority 3's best of 0.13579 ms, also at `P=8`) with a comfortable +4.067 ns margin instead of +0.662 ns. It also has the highest chip-filled throughput (709,489 inferences/s, 1.46x Priority 3's best of 485,583 at `P=4`). `P=16` has fewer cycles but is still held back by class selection at 83.7 MHz.
+- **Cost.** BRAM falls 5–28% and DSPs 6–20% at every P. LUTs fall from `P=4` up (-21% at `P=16`). Only at `P=1, 2`, where no lanes can be trimmed, do the pool units cost +4–9% LUTs and +14–15% FFs. Neither resource limits replication there.
+- **Next bottlenecks.** (1) Pipelining the class-selection loop would let `P=16` reach 100 MHz or better. (2) BRAM still limits replication. The conv weight ROMs, especially Conv3 (22 RAMB36 at `P=16`), are now the largest consumers. (3) Conv2 is the largest stage at `P<=8` and Conv1 at `P=16`. Overlapping Conv1/pool1 with Conv2 (stage 3 of the Priority 4 plan) is the next cycle target. Priority 3's suggestion to read Conv3 straight from RAM (about -3.5k FFs) still applies.
+
+**Provenance.** Fresh direct runs of the complete `lenet` top. The synthesized sources match commit `60612eb` (`git diff 60612eb` shows no RTL, generator or testbench changes). The transferred source archive SHA-256 is `3c9254f1e18b72997d507580fdc0a4db133821183df6d99e3c3ea54020876e15`, and the returned artifact archive SHA-256 is `90e7868c4608ae677057888dd763c1fd357989fe89772fae80ec7bdc52607e74`. Raw artifacts are on the Vivado host under `~/Hardware-Project-lenet-priority45/benchmark_results/lenet_priority45_k5_xcu250_2L_100mhz/` and locally under `benchmark_results/lenet_priority45_k5_xcu250_2L_100mhz/`. Each `P` directory holds the checkpoint, flat and hierarchical utilization, timing, high-fanout, clock-utilization and vectorless-power reports, the CSV summary, the log and the journal. `P=32` was not run.
+
+Reproduce with `K_PAR=5 .agents/skills/benchmark-lenet/scripts/prepare_sweep.sh 1 2 4 8 16`. Then, on the Vivado host, run `benchmark_module_synth.tcl` with `-tclargs xcu250-figd2104-2L-e lenet <P> 10.0 <out> 5 1`.
