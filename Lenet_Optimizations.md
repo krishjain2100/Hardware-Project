@@ -199,6 +199,11 @@ less activation-memory traffic.
 This is an adaptation of Eyeriss's reuse principle, not a claim that this small
 RTL implements the complete Eyeriss row-stationary architecture.
 
+**Status:** implemented as `conv_line_buffer.sv` (`lenet` parameter
+`LINE_BUF=1`, the default), together with removal of the per-output `ROW`
+bubble in `matmul_v2` (`STREAM_ROWS`). Measurements and trade-offs are in
+`system_verilog/LENET_BENCHMARK.md`, section "Priority 3".
+
 ## Priority 4: fuse Conv -> requantize -> ReLU -> pool
 
 The current controller completes an entire convolution, writes it to ping RAM,
