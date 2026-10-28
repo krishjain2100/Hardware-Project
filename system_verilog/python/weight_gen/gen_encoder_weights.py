@@ -186,7 +186,7 @@ def main():
     ap.add_argument("--fc1-shift", type=int, default=3)
     ap.add_argument("--fc2-shift", type=int, default=3)
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--outdir", type=str, default="/tmp/encoder_sv")
+    ap.add_argument("--outdir", type=str, default="mem/blocks/encoder")
     args = ap.parse_args()
 
     T = args.seq_len

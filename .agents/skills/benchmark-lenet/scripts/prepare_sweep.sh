@@ -50,12 +50,12 @@ for p in "${parallelism[@]}"; do
     *) echo "unsupported LeNet P: $p" >&2; exit 2 ;;
   esac
 
-  python3 system_verilog/python/gen_lenet_golden.py --p "$p" --kpar "$k_par" --line-buf "$line_buf" \
+  python3 system_verilog/python/weight_gen/gen_lenet_golden.py --p "$p" --kpar "$k_par" --line-buf "$line_buf" \
     --c1-kpar "$c1_k_par" --c2-kpar "$c2_k_par" --c3-kpar "$c3_k_par"
   sweep_dir="benchmark_mem_sweeps/lenet/p${p}_${factor_suffix}${suffix}"
   mkdir -p "$sweep_dir"
   for rom in "${rom_files[@]}"; do
-    cp "system_verilog/mem/$rom" "$sweep_dir/$rom"
+    cp "system_verilog/mem/lenet/$rom" "$sweep_dir/$rom"
   done
 
   sim="${TMPDIR:-/tmp}/tb_lenet_p${p}_${factor_suffix}${suffix}.vvp"

@@ -69,7 +69,7 @@
 `define BERT_LN2_SHIFT        6'd8     // Cancels rsqrt Q8.8 scaling (2^8 = 256), leaving Q3.4 gamma scale 16.0
 
 // ─── 5. Default Hex Memory ROM Tables ───────────────────────────────────────
-`define BERT_MEM_DIR               "mem/sst2"
+`define BERT_MEM_DIR               "mem/bert"
 `define BERT_TOKEN_EMBED_FILE      "token_embed.mem"
 `define BERT_POS_EMBED_FILE        "pos_embed.mem"
 `define BERT_EMBED_LN_GAMMA_FILE   "top_embed_ln_gamma.mem"

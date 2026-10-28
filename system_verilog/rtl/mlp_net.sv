@@ -188,7 +188,7 @@ module mlp_net #(
             next_class = pred_class;
             for (int lane = 0; lane < P; lane++) begin
                 if (l2_out_mask[lane] && (l2_out_addr * P + lane < OUT_DIM) &&
-                    ((l2_out_addr == 0 && lane == 0) || l2_out_raw[lane] > next_best)) begin
+                    ((l2_out_addr == 0 && lane == 0) || $signed(l2_out_raw[lane]) > next_best)) begin
                     next_best = l2_out_raw[lane];
                     next_class = 4'(l2_out_addr * P + lane);
                 end

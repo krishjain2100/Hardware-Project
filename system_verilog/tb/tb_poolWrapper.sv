@@ -29,6 +29,7 @@ module tb_poolWrapper;
         repeat(3) @(negedge clk); reset=0;
         @(negedge clk); start=1; @(negedge clk); start=0;
         while (!done) begin @(negedge clk); if ($time>2_000_000) $fatal(1,"Pool timeout"); end
+        @(negedge clk); // done comes with the last out_we; let that write land in got
         // Verify every valid channel against the corresponding 2x2 window.
         for (int oy=0;oy<OH;oy++) for (int ox=0;ox<OW;ox++) for (int l=0;l<C;l++) begin
             int e, a0, a1, a2, a3;

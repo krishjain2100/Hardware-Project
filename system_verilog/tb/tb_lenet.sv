@@ -28,11 +28,11 @@ module tb_lenet #(
  logic [4:0] last_state;
  lenet #(.P(P),.K_PAR(K_PAR),.C1_K_PAR(C1_K_PAR),
   .C2_K_PAR(C2_K_PAR),.C3_K_PAR(C3_K_PAR),.LINE_BUF(LINE_BUF),
-  .C1_W_FILE("system_verilog/mem/tb_c1_weights.hex"),.C1_B_FILE("system_verilog/mem/tb_c1_bias.hex"),
-  .C2_W_FILE("system_verilog/mem/tb_c2_weights.hex"),.C2_B_FILE("system_verilog/mem/tb_c2_bias.hex"),
-  .C3_W_FILE("system_verilog/mem/tb_c3_weights.hex"),.C3_B_FILE("system_verilog/mem/tb_c3_bias.hex"),
-  .FC1_W_FILE("system_verilog/mem/tb_fc1_weights.hex"),.FC1_B_FILE("system_verilog/mem/tb_fc1_bias.hex"),
-  .FC2_W_FILE("system_verilog/mem/tb_fc2_weights.hex"),.FC2_B_FILE("system_verilog/mem/tb_fc2_bias.hex")) dut(.*);
+  .C1_W_FILE("system_verilog/mem/lenet/tb_c1_weights.hex"),.C1_B_FILE("system_verilog/mem/lenet/tb_c1_bias.hex"),
+  .C2_W_FILE("system_verilog/mem/lenet/tb_c2_weights.hex"),.C2_B_FILE("system_verilog/mem/lenet/tb_c2_bias.hex"),
+  .C3_W_FILE("system_verilog/mem/lenet/tb_c3_weights.hex"),.C3_B_FILE("system_verilog/mem/lenet/tb_c3_bias.hex"),
+  .FC1_W_FILE("system_verilog/mem/lenet/tb_fc1_weights.hex"),.FC1_B_FILE("system_verilog/mem/lenet/tb_fc1_bias.hex"),
+  .FC2_W_FILE("system_verilog/mem/lenet/tb_fc2_weights.hex"),.FC2_B_FILE("system_verilog/mem/lenet/tb_fc2_bias.hex")) dut(.*);
  // +dump=<file> writes every raw conv/fc output group, to compare two builds
  integer dump_fd=0; string dump_name;
  initial if($value$plusargs("dump=%s",dump_name))dump_fd=$fopen(dump_name,"w");
@@ -44,10 +44,10 @@ module tb_lenet #(
   if(dut.fc2_we)$fdisplay(dump_fd,"fc2 %0d %h",dut.fc2_addr,dut.fc2_raw);
  end
  initial begin
-  $readmemh("system_verilog/mem/tb_lenet_input.hex",image);
-  $readmemh("system_verilog/mem/tb_lenet_expected_logits.hex",expected);
-  $readmemh("system_verilog/mem/tb_lenet_pool1.hex",exp_pool1);
-  $readmemh("system_verilog/mem/tb_lenet_pool2.hex",exp_pool2);
+  $readmemh("system_verilog/mem/lenet/tb_lenet_input.hex",image);
+  $readmemh("system_verilog/mem/lenet/tb_lenet_expected_logits.hex",expected);
+  $readmemh("system_verilog/mem/lenet/tb_lenet_pool1.hex",exp_pool1);
+  $readmemh("system_verilog/mem/lenet/tb_lenet_pool2.hex",exp_pool2);
   in_group_mask='1;in_group_data='0;in_group_addr='0;last_state='1;
   repeat(3)@(negedge clk);reset=0;
   for(int i=0;i<IG;i++)begin @(negedge clk);in_group_we=1;in_group_addr=i;in_group_data=image[i];end

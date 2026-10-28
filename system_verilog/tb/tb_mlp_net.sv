@@ -47,6 +47,7 @@ module tb_mlp_net #(parameter int P = 16);
             $display("  Class %0d logit: %0d", i, $signed(out_group_data[i]));
         end
         $display("Predicted Class: %0d (Expected: 9 - Ankle boot)", pred_class);
+        if (pred_class != 4'd9) $fatal(1, "FAIL FashionMNIST MLP: predicted class %0d, expected 9", pred_class);
         $display("PASS FashionMNIST MLP (cycles: %0d)", cycles);
         $finish;
     end

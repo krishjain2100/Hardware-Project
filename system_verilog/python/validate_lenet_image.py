@@ -6,7 +6,7 @@ import re
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-ROM = ROOT / "mem/trained_lenet/p8_k5"
+ROM = ROOT / "mem/lenet/trained/p8_k5"
 P = 8
 KPAR = 5
 
@@ -64,7 +64,7 @@ def pool(inp):
 
 
 def reference(image_id):
-    rows=unpack_rows(ROOT/f"mem/tb_custom_input{image_id}.hex",P,8)
+    rows=unpack_rows(ROOT/f"mem/lenet/tb_custom_input{image_id}.hex",P,8)
     flat=np.array(rows,dtype=np.int64).reshape(-1)[:1024]
     x=flat.reshape(32,32,1)
     x=pool(conv(x,1,6,5,"c1",0))

@@ -9,7 +9,7 @@ from pathlib import Path
 import argparse
 import re
 
-MEM = Path(__file__).resolve().parents[1] / "mem"
+MEM = Path(__file__).resolve().parents[1] / "mem" / "lenet"
 ap = argparse.ArgumentParser()
 ap.add_argument("log", type=Path)
 ap.add_argument("--p", type=int, default=8)

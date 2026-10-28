@@ -9,10 +9,10 @@ VOCAB=${1:-2048}
 SEQ=${2:-16}
 DM=${3:-16}
 P=${4:-16}
-OUTDIR=/tmp/embedding_sv
+OUTDIR=mem/blocks/embedding
 
 echo "==> 1. Generating Embedding ROMs and golden output"
-python3 python/gen_embedding_weights.py \
+python3 python/weight_gen/gen_embedding_weights.py \
     --vocab-size "$VOCAB" --seq-len "$SEQ" --d-model "$DM" --p "$P" \
     --outdir "$OUTDIR"
 

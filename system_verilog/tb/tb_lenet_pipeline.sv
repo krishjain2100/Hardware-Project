@@ -53,11 +53,11 @@ module tb_lenet_pipeline #(
 
     lenet #(.P(P),.K_PAR(K_PAR),.C1_K_PAR(C1_K_PAR),
       .C2_K_PAR(C2_K_PAR),.C3_K_PAR(C3_K_PAR),
-      .C1_W_FILE("system_verilog/mem/tb_c1_weights.hex"),.C1_B_FILE("system_verilog/mem/tb_c1_bias.hex"),
-      .C2_W_FILE("system_verilog/mem/tb_c2_weights.hex"),.C2_B_FILE("system_verilog/mem/tb_c2_bias.hex"),
-      .C3_W_FILE("system_verilog/mem/tb_c3_weights.hex"),.C3_B_FILE("system_verilog/mem/tb_c3_bias.hex"),
-      .FC1_W_FILE("system_verilog/mem/tb_fc1_weights.hex"),.FC1_B_FILE("system_verilog/mem/tb_fc1_bias.hex"),
-      .FC2_W_FILE("system_verilog/mem/tb_fc2_weights.hex"),.FC2_B_FILE("system_verilog/mem/tb_fc2_bias.hex")) dut(.*);
+      .C1_W_FILE("system_verilog/mem/lenet/tb_c1_weights.hex"),.C1_B_FILE("system_verilog/mem/lenet/tb_c1_bias.hex"),
+      .C2_W_FILE("system_verilog/mem/lenet/tb_c2_weights.hex"),.C2_B_FILE("system_verilog/mem/lenet/tb_c2_bias.hex"),
+      .C3_W_FILE("system_verilog/mem/lenet/tb_c3_weights.hex"),.C3_B_FILE("system_verilog/mem/lenet/tb_c3_bias.hex"),
+      .FC1_W_FILE("system_verilog/mem/lenet/tb_fc1_weights.hex"),.FC1_B_FILE("system_verilog/mem/lenet/tb_fc1_bias.hex"),
+      .FC2_W_FILE("system_verilog/mem/lenet/tb_fc2_weights.hex"),.FC2_B_FILE("system_verilog/mem/lenet/tb_fc2_bias.hex")) dut(.*);
 
     task automatic load_image(input integer image_id);
         begin
@@ -129,14 +129,14 @@ module tb_lenet_pipeline #(
     endtask
 
     initial begin
-        $readmemh("system_verilog/mem/tb_pipeline_image0_input.hex",image0);
-        $readmemh("system_verilog/mem/tb_pipeline_image1_input.hex",image1);
-        $readmemh("system_verilog/mem/tb_pipeline_image0_logits.hex",logits0);
-        $readmemh("system_verilog/mem/tb_pipeline_image1_logits.hex",logits1);
-        $readmemh("system_verilog/mem/tb_pipeline_image0_pool1.hex",pool10);
-        $readmemh("system_verilog/mem/tb_pipeline_image1_pool1.hex",pool11);
-        $readmemh("system_verilog/mem/tb_pipeline_image0_pool2.hex",pool20);
-        $readmemh("system_verilog/mem/tb_pipeline_image1_pool2.hex",pool21);
+        $readmemh("system_verilog/mem/lenet/tb_pipeline_image0_input.hex",image0);
+        $readmemh("system_verilog/mem/lenet/tb_pipeline_image1_input.hex",image1);
+        $readmemh("system_verilog/mem/lenet/tb_pipeline_image0_logits.hex",logits0);
+        $readmemh("system_verilog/mem/lenet/tb_pipeline_image1_logits.hex",logits1);
+        $readmemh("system_verilog/mem/lenet/tb_pipeline_image0_pool1.hex",pool10);
+        $readmemh("system_verilog/mem/lenet/tb_pipeline_image1_pool1.hex",pool11);
+        $readmemh("system_verilog/mem/lenet/tb_pipeline_image0_pool2.hex",pool20);
+        $readmemh("system_verilog/mem/lenet/tb_pipeline_image1_pool2.hex",pool21);
         in_group_mask='1;
         in_group_addr='0;
         in_group_data='0;

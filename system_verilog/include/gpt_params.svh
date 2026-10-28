@@ -67,7 +67,7 @@
 `define GPT_LM_HEAD_SHIFT     6'd0   // LM Head keeps full logits for argmax
 
 // ─── 5. Default Hex Memory ROM Tables ───────────────────────────────────────
-`define GPT_MEM_DIR                "mem/tinystories"
+`define GPT_MEM_DIR                "mem/gpt"
 `define GPT_TOKEN_EMBED_FILE       "token_embed.mem"
 `define GPT_POS_EMBED_FILE         "pos_embed.mem"
 `define GPT_EMBED_LN_GAMMA_FILE    "top_embed_ln_gamma.mem"

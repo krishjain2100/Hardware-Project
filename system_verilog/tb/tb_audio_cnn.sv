@@ -31,10 +31,10 @@ module tb_audio_cnn #(parameter int P=16, parameter int C1_K_PAR=3, C2_K_PAR=3);
     end
   end
   audioCNN #(.P(P),.C1_K_PAR(C1_K_PAR),.C2_K_PAR(C2_K_PAR),
-    .C1_W_FILE("system_verilog/mem/audio_c1_weights.hex"),.C1_B_FILE("system_verilog/mem/audio_c1_bias.hex"),
-    .C2_W_FILE("system_verilog/mem/audio_c2_weights.hex"),.C2_B_FILE("system_verilog/mem/audio_c2_bias.hex"),
-    .FC1_W_FILE("system_verilog/mem/audio_fc1_weights.hex"),.FC1_B_FILE("system_verilog/mem/audio_fc1_bias.hex"),
-    .FC2_W_FILE("system_verilog/mem/audio_fc2_weights.hex"),.FC2_B_FILE("system_verilog/mem/audio_fc2_bias.hex")) dut(.*);
+    .C1_W_FILE("system_verilog/mem/audio/audio_c1_weights.hex"),.C1_B_FILE("system_verilog/mem/audio/audio_c1_bias.hex"),
+    .C2_W_FILE("system_verilog/mem/audio/audio_c2_weights.hex"),.C2_B_FILE("system_verilog/mem/audio/audio_c2_bias.hex"),
+    .FC1_W_FILE("system_verilog/mem/audio/audio_fc1_weights.hex"),.FC1_B_FILE("system_verilog/mem/audio/audio_fc1_bias.hex"),
+    .FC2_W_FILE("system_verilog/mem/audio/audio_fc2_weights.hex"),.FC2_B_FILE("system_verilog/mem/audio/audio_fc2_bias.hex")) dut(.*);
   function automatic string state_name(input logic [3:0] s);
     case(s)
       0:state_name="IDLE";1:state_name="CONV_START";2:state_name="CONV_RUN";
@@ -45,10 +45,10 @@ module tb_audio_cnn #(parameter int P=16, parameter int C1_K_PAR=3, C2_K_PAR=3);
     endcase
   endfunction
   initial begin
-    $readmemh("system_verilog/mem/audio_input.hex",input_hex);
-    $readmemh("system_verilog/mem/audio_expected.hex",expected);
-    $readmemh("system_verilog/mem/audio_pool1_expected.hex",expected_p1);
-    $readmemh("system_verilog/mem/audio_pool2_expected.hex",expected_p2);
+    $readmemh("system_verilog/mem/audio/audio_input.hex",input_hex);
+    $readmemh("system_verilog/mem/audio/audio_expected.hex",expected);
+    $readmemh("system_verilog/mem/audio/audio_pool1_expected.hex",expected_p1);
+    $readmemh("system_verilog/mem/audio/audio_pool2_expected.hex",expected_p2);
     in_group_data='0;in_group_mask='1;in_group_addr='0;out_group_addr='0;
     repeat(4)@(negedge clk);reset=0;
     for(int i=0;i<ING;i++)begin
@@ -67,7 +67,7 @@ module tb_audio_cnn #(parameter int P=16, parameter int C1_K_PAR=3, C2_K_PAR=3);
       end
       if(cycles>5_000_000)$fatal(1,"audioCNN timeout state=%0d",dut.state);
     end
-    fd=$fopen("system_verilog/mem/audio_rtl_logits.txt","w");
+    fd=$fopen("system_verilog/mem/audio/audio_rtl_logits.txt","w");
     if (p1_count!=P1R || p2_count!=P2R)
       $fatal(1,"pool row counts: P1=%0d/%0d P2=%0d/%0d",p1_count,P1R,p2_count,P2R);
     for(int group=0;group<OG;group++)begin

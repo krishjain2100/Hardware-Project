@@ -9,7 +9,7 @@ LAYERS=[(25,6),(150,16),(400,120),(120,84),(84,10)]
 def hx(x): return f"{x&255:02x}"
 def main():
     ap=argparse.ArgumentParser(); ap.add_argument("--p",type=int,default=4)
-    ap.add_argument("--seed",type=int,default=8085); ap.add_argument("--out",type=Path,default=Path(__file__).parents[1]/"mem")
+    ap.add_argument("--seed",type=int,default=8085); ap.add_argument("--out",type=Path,default=Path(__file__).resolve().parents[2]/"mem"/"lenet")
     a=ap.parse_args(); a.out.mkdir(parents=True,exist_ok=True); rng=random.Random(a.seed); rows=[]
     for k,n in LAYERS:
         w=[[rng.randint(-2,2) for _ in range(n)] for _ in range(k)]

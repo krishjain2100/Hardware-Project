@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-SCRIPT=system_verilog/python/train_weights.py
+SCRIPT=system_verilog/python/weight_gen/train_weights.py
 if python3 -c 'import torch, numpy' >/dev/null 2>&1; then
   exec python3 "$SCRIPT" "$@"
 fi
@@ -11,7 +11,7 @@ fi
 for candidate in "$HOME"/.local/share/uv/python/cpython-3.11.*-linux-x86_64-gnu/bin/python3.11; do
   if [[ -x "$candidate" ]]; then
     if "$candidate" -c 'import sys,glob,os; sys.path[:0]=glob.glob(os.path.expanduser("~/.cache/uv/archive-v0/*")); import torch,numpy' >/dev/null 2>&1; then
-      exec "$candidate" -c 'import sys,glob,os,runpy; sys.path[:0]=glob.glob(os.path.expanduser("~/.cache/uv/archive-v0/*")); sys.argv=["train_weights.py",*sys.argv[1:]]; runpy.run_path("system_verilog/python/train_weights.py",run_name="__main__")' "$@"
+      exec "$candidate" -c 'import sys,glob,os,runpy; sys.path[:0]=glob.glob(os.path.expanduser("~/.cache/uv/archive-v0/*")); sys.argv=["train_weights.py",*sys.argv[1:]]; runpy.run_path("system_verilog/python/weight_gen/train_weights.py",run_name="__main__")' "$@"
     fi
   fi
 done

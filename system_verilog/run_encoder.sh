@@ -17,10 +17,10 @@ SCALE_SHIFT=${7:-7}
 WO_SHIFT=${8:-3}
 FC1_SHIFT=${9:-3}
 FC2_SHIFT=${10:-3}
-OUTDIR=/tmp/encoder_sv
+OUTDIR=mem/blocks/encoder
 
 echo "==> 1. Generating Encoder weights, biases, and golden reference outputs"
-python3 python/gen_encoder_weights.py \
+python3 python/weight_gen/gen_encoder_weights.py \
     --seq-len "$SEQ" --d-model "$DM" --num-heads "$HEADS" --d-ff "$DFF" --p "$P" \
     --proj-shift "$PROJ_SHIFT" --scale-shift "$SCALE_SHIFT" --wo-shift "$WO_SHIFT" \
     --fc1-shift "$FC1_SHIFT" --fc2-shift "$FC2_SHIFT" \

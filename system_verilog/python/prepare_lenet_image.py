@@ -8,7 +8,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 ap = argparse.ArgumentParser()
 ap.add_argument("image", type=Path)
-ap.add_argument("--out", type=Path, default=ROOT / "mem/tb_custom_input.hex")
+ap.add_argument("--out", type=Path, default=ROOT / "mem/lenet/tb_custom_input.hex")
 ap.add_argument("--invert", action="store_true", help="force black-on-white inversion")
 ap.add_argument("--no-auto-invert", action="store_true")
 args = ap.parse_args()

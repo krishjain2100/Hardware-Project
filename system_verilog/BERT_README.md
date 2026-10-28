@@ -154,7 +154,7 @@ The `[CLS]` optimization achieves a **91.4% cycle reduction** on Layer 1, cuttin
 ## 7. PyTorch Model Training & Hardware-Aligned Weight Export
 
 The repository contains an in-tree PyTorch training pipeline directly aligned with our synthesizable hardware RTL:
-* **Script:** [`python/train_sst2.py`](python/train_sst2.py)
+* **Script:** [`python/weight_gen/train_bert.py`](python/weight_gen/train_bert.py)
 * **Launcher:** [`train_sst2.sh`](train_sst2.sh)
 
 ### 7.1 Running Model Training

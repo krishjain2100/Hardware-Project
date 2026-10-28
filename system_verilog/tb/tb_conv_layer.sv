@@ -19,8 +19,6 @@ module tb_conv_layer;
     localparam int WEIGHT_ROWS = GROUPS*K_DIM;
     localparam int IN_AW = (IN_DEPTH > 1) ? $clog2(IN_DEPTH) : 1;
     localparam int OUT_AW = (OUT_DEPTH > 1) ? $clog2(OUT_DEPTH) : 1;
-    localparam int WEIGHT_AW = (WEIGHT_ROWS > 1) ? $clog2(WEIGHT_ROWS) : 1;
-    localparam int BIAS_AW = (GROUPS > 1) ? $clog2(GROUPS) : 1;
     localparam int OUT_GROUP_AW = (OUT_H*OUT_W*GROUPS > 1) ?
                                   $clog2(OUT_H*OUT_W*GROUPS) : 1;
 
@@ -31,10 +29,6 @@ module tb_conv_layer;
 
     logic [IN_AW-1:0] in_addr;
     logic signed [7:0] in_data;
-    logic [WEIGHT_AW-1:0] weight_addr;
-    logic [P-1:0][7:0] weight_data;
-    logic [BIAS_AW-1:0] bias_addr;
-    logic signed [P-1:0][31:0] bias_data;
     logic out_group_we;
     logic [OUT_GROUP_AW-1:0] out_group_addr;
     logic [P-1:0] out_group_mask;
@@ -48,12 +42,9 @@ module tb_conv_layer;
     logic signed [31:0] expected [0:OUT_DEPTH-1];
     logic signed [31:0] received [0:OUT_DEPTH-1];
 
-    // Model one-cycle image, packed-weight, and bias RAM latency.
-    always_ff @(posedge clk) begin
-        in_data <= image[in_addr];
-        weight_data <= weights[weight_addr];
-        bias_data <= packed_biases[bias_addr];
-    end
+    // Model one-cycle image RAM latency. Weights and biases live in the
+    // layer's own ROMs and are loaded below.
+    always_ff @(posedge clk) in_data <= image[in_addr];
 
     convLayer #(
         .IN_H(IN_H), .IN_W(IN_W), .IN_C(IN_C),
@@ -136,7 +127,12 @@ module tb_conv_layer;
             end
         end
 
+        // after time 0, so the bram's own zero-init cannot overwrite them
         repeat (3) @(posedge clk);
+        for (int row = 0; row < WEIGHT_ROWS; row++)
+            dut.u_weights.myBram.memory[row] = weights[row];
+        for (int group_idx = 0; group_idx < GROUPS; group_idx++)
+            dut.u_biases.myBram.memory[group_idx] = packed_biases[group_idx];
         @(negedge clk) reset = 1'b0;
         @(negedge clk) start = 1'b1;
         @(negedge clk) start = 1'b0;

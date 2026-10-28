@@ -26,7 +26,7 @@ def main() -> None:
     if args.limit <= 0 or args.batch_size <= 0:
         parser.error("--limit and --batch-size must be positive")
 
-    source_dir = Path(__file__).resolve().parents[4] / "python"
+    source_dir = Path(__file__).resolve().parents[4] / "python" / "weight_gen"
     sys.path.insert(0, str(source_dir))
     import train_tinystories as reference
 

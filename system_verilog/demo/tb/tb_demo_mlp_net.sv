@@ -33,7 +33,7 @@ module tb_demo_mlp_net;
         .L2_W_FILE(L2_W), .L2_B_FILE(L2_B)
     ) dut (.*);
 
-    // trained data from python/gen_demo_vectors.py
+    // trained data from python/weight_gen/gen_demo_vectors.py
     logic [7:0] image [0:NUM_IMG*D0-1];
     logic signed [7:0] exp_h1 [0:NUM_IMG*D1-1];
     logic signed [7:0] exp_h2 [0:NUM_IMG*D2-1];

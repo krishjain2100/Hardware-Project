@@ -134,7 +134,7 @@ module tb_unified_accelerator;
     endtask
 
     task automatic test_lenet();
-        string img_file = "system_verilog/mem/tb_lenet_input.hex";
+        string img_file = "system_verilog/mem/lenet/tb_lenet_input.hex";
         if ($value$plusargs("INPUT_FILE=%s", custom_file)) img_file = custom_file;
         $display("\n=======================================================");
         $display("==> Running Model 1: Image LeNet-5 CNN");
@@ -166,7 +166,7 @@ module tb_unified_accelerator;
             $signed(class_logits[0]), $signed(class_logits[1]), $signed(class_logits[2]), $signed(class_logits[3]),
             $signed(class_logits[4]), $signed(class_logits[5]), $signed(class_logits[6]), $signed(class_logits[7]),
             $signed(class_logits[8]), $signed(class_logits[9]));
-        if (img_file == "system_verilog/mem/tb_lenet_input.hex") begin
+        if (img_file == "system_verilog/mem/lenet/tb_lenet_input.hex") begin
             if ($signed(class_logits[0]) !== 3584 || $signed(class_logits[3]) !== 3587) begin
                 $error("[FAIL] LeNet logits do not match expected golden values!");
                 errors++;
@@ -179,7 +179,7 @@ module tb_unified_accelerator;
     endtask
 
     task automatic test_audiocnn();
-        string img_file = "system_verilog/mem/audio_input.hex";
+        string img_file = "system_verilog/mem/audio/audio_input.hex";
         if ($value$plusargs("INPUT_FILE=%s", custom_file)) img_file = custom_file;
         $display("\n=======================================================");
         $display("==> Running Model 2: Audio Spectrogram CNN");
@@ -211,7 +211,7 @@ module tb_unified_accelerator;
             $signed(class_logits[0]), $signed(class_logits[1]), $signed(class_logits[2]), $signed(class_logits[3]),
             $signed(class_logits[4]), $signed(class_logits[5]), $signed(class_logits[6]), $signed(class_logits[7]),
             $signed(class_logits[8]), $signed(class_logits[9]));
-        if (img_file == "system_verilog/mem/audio_input.hex") begin
+        if (img_file == "system_verilog/mem/audio/audio_input.hex") begin
             if ($signed(class_logits[0]) !== 320 || $signed(class_logits[1]) !== -402) begin
                 $error("[FAIL] AudioCNN logits do not match expected golden values!");
                 errors++;
@@ -224,7 +224,7 @@ module tb_unified_accelerator;
     endtask
 
     task automatic test_bert();
-        string tok_file = "system_verilog/mem/sst2/input_tokens.mem";
+        string tok_file = "system_verilog/mem/bert/input_tokens.mem";
         if ($value$plusargs("INPUT_FILE=%s", custom_file)) tok_file = custom_file;
         $display("\n=======================================================");
         $display("==> Running Model 3: SST-2 Sentiment BERT Transformer");
@@ -265,7 +265,7 @@ module tb_unified_accelerator;
     endtask
 
     task automatic test_gpt();
-        string tok_file = "system_verilog/mem/tinystories/prompt_tokens.mem";
+        string tok_file = "system_verilog/mem/gpt/prompt_tokens.mem";
         int p0 = 6;
         int p1 = 11;
         if ($value$plusargs("INPUT_FILE=%s", custom_file)) tok_file = custom_file;
@@ -313,7 +313,7 @@ module tb_unified_accelerator;
         $write("Newly generated tokens: ");
         for (int i = p0; i < p1; i++) $write("%0d ", gen_token_ids[i]);
         $write("\n");
-        if (tok_file == "system_verilog/mem/tinystories/prompt_tokens.mem" && p0 == 6 && p1 == 11) begin
+        if (tok_file == "system_verilog/mem/gpt/prompt_tokens.mem" && p0 == 6 && p1 == 11) begin
             if (gen_token_ids[6] !== 9 || gen_token_ids[7] !== 40 || gen_token_ids[8] !== 53) begin
                 $error("[FAIL] GPT tokens mismatch expected golden tokens!");
                 errors++;

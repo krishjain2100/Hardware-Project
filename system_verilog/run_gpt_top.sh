@@ -12,7 +12,7 @@ D_MODEL=${3:-64}
 NUM_HEADS=${4:-4}
 D_FF=${5:-256}
 P=${6:-16}
-OUTDIR=${OUTDIR:-mem/tinystories}
+OUTDIR=${OUTDIR:-mem/gpt}
 
 PYTHON_BIN="${PYTHON:-python3}"
 if ! $PYTHON_BIN -c "import torch" 2>/dev/null; then
@@ -33,7 +33,7 @@ if [ -f "$OUTDIR/expected_tokens.mem" ]; then
     echo "Using pre-generated hardware memory tables in $OUTDIR"
 elif [ -f "$OUTDIR/tinystories_model.pt" ] && $PYTHON_BIN -c "import torch" 2>/dev/null; then
     echo "Exporting weights from $OUTDIR/tinystories_model.pt..."
-    $PYTHON_BIN python/train_tinystories.py --outdir "$OUTDIR" --p "$P"
+    $PYTHON_BIN python/weight_gen/train_tinystories.py --outdir "$OUTDIR" --p "$P"
 fi
 
 echo "================================================================================"

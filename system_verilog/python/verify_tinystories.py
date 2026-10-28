@@ -6,7 +6,7 @@ Inference and golden reference generator for TinyStories GPT Decoder.
 Given an input prompt string:
   1. Tokenizes the prompt using vocab.json.
   2. Runs bit-exact integer forward emulation of the hardware architecture.
-  3. Writes prompt_tokens.mem and expected_tokens.mem to mem/tinystories/.
+  3. Writes prompt_tokens.mem and expected_tokens.mem to mem/gpt/.
   4. Decodes and displays the predicted English continuation.
 """
 
@@ -15,7 +15,7 @@ import sys
 import json
 import argparse
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "weight_gen"))
 from train_tinystories import (
     TinyStoriesTokenizer,
     quantize_weights,
@@ -260,7 +260,7 @@ def main():
     parser = argparse.ArgumentParser(description="Prepare Inference Prompt & Compute Golden Reference Tokens")
     parser.add_argument("--prompt", default="once upon a time there was", help="Text prompt")
     parser.add_argument("--vocab-file", default="data/tinystories/vocab.json", help="Path to vocab.json")
-    parser.add_argument("--mem-dir", default="mem/tinystories", help="Directory with .mem files")
+    parser.add_argument("--mem-dir", default="mem/gpt", help="Directory with .mem files")
     parser.add_argument("--gen-tokens", type=int, default=5, help="Number of tokens to generate")
     args = parser.parse_args()
 

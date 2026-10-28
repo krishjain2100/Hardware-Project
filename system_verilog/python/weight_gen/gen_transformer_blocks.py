@@ -96,7 +96,7 @@ def main():
     parser = argparse.ArgumentParser(description="Generate LayerNorm and Softmax reference vectors")
     parser.add_argument("--dim", type=int, default=16, help="Vector dimension P / D (default: 16)")
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
-    parser.add_argument("--outdir", type=str, default="/tmp/transformer_blocks", help="Output directory")
+    parser.add_argument("--outdir", type=str, default="mem/blocks/transformer", help="Output directory")
     args = parser.parse_args()
 
     os.makedirs(args.outdir, exist_ok=True)

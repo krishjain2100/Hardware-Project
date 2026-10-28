@@ -630,7 +630,7 @@ def main():
     parser = argparse.ArgumentParser(description="Train TinyStories GPT Model and Export RTL Weights")
     parser.add_argument("--data-file", default="data/tinystories/TinyStories-subset.txt", help="Path to text dataset")
     parser.add_argument("--vocab-file", default="data/tinystories/vocab.json", help="Path to save vocab")
-    parser.add_argument("--outdir", default="mem/tinystories", help="Output directory for .mem files")
+    parser.add_argument("--outdir", default="mem/gpt", help="Output directory for .mem files")
     parser.add_argument("--epochs", type=int, default=5, help="Training epochs")
     parser.add_argument("--batch-size", type=int, default=64, help="Batch size")
     parser.add_argument("--lr", type=float, default=2e-3, help="Learning rate")

@@ -33,8 +33,8 @@ module tb_classifier_head;
     classifier_head #(
         .D_MODEL(D_MODEL),
         .P(P),
-        .W_FILE("/tmp/cls_w.hex"),
-        .B_FILE("/tmp/cls_b.hex")
+        .W_FILE("mem/blocks/classifier/cls_w.hex"),
+        .B_FILE("mem/blocks/classifier/cls_b.hex")
     ) dut (
         .clk(clk),
         .reset(reset),
@@ -100,12 +100,12 @@ module tb_classifier_head;
         // W_neg = all +1, W_pos = all -1
         // B_neg = 10,     B_pos = 20
         int fd_w, fd_b;
-        fd_w = $fopen("/tmp/cls_w.hex", "w");
+        fd_w = $fopen("mem/blocks/classifier/cls_w.hex", "w");
         for (int i = 0; i < D_MODEL; i++) $fdisplay(fd_w, "01"); // W_neg = +1
         for (int i = 0; i < D_MODEL; i++) $fdisplay(fd_w, "ff"); // W_pos = -1 (-1 = 0xff)
         $fclose(fd_w);
 
-        fd_b = $fopen("/tmp/cls_b.hex", "w");
+        fd_b = $fopen("mem/blocks/classifier/cls_b.hex", "w");
         $fdisplay(fd_b, "0000000a"); // B_neg = 10
         $fdisplay(fd_b, "00000014"); // B_pos = 20
         $fclose(fd_b);

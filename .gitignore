@@ -18,3 +18,6 @@ benchmark_results/
 *.mem
 *.ubyte
 data/
+system_verilog/demo/out/
+system_verilog/demo/waves/
+system_verilog/demo/logs/

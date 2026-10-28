@@ -43,7 +43,7 @@ In the original `99c2e75` audit, `P=1/2/4/8` aborted during testbench elaboratio
 Dedicated per-model testbenches are used where the unified wrapper/testbench prevents a valid low-`P` run. For LeNet the authoritative command is:
 
 ```bash
-python3 system_verilog/python/gen_lenet_golden.py --p <P>
+python3 system_verilog/python/weight_gen/gen_lenet_golden.py --p <P>
 iverilog -g2012 -s tb_lenet -Ptb_lenet.P=<P> \
   -I system_verilog/include \
   -o /tmp/tb_lenet_p<P>.vvp \
@@ -60,12 +60,12 @@ The `system_verilog/mem/` directory is self-contained at simulation time, but tr
 The corrected transformer baseline was generated from the repository training files, not the deleted random generators:
 
 ```bash
-python3 system_verilog/python/train_bert.py \
+python3 system_verilog/python/weight_gen/train_bert.py \
   --data-dir <SST-2-directory> \
   --outdir <temporary-output-directory> \
   --epochs 3 --batch-size 64 --lr 1e-3 --p 16
 
-python3 system_verilog/python/train_tinystories.py \
+python3 system_verilog/python/weight_gen/train_tinystories.py \
   --data-file <TinyStories-subset.txt> \
   --vocab-file <temporary-vocab.json> \
   --outdir <temporary-output-directory> \
@@ -79,8 +79,8 @@ Training and export are performed in a temporary directory first. Active `.mem` 
 LeNet and AudioCNN vectors are regenerated independently for each `P` because their packed memory layout depends on lane count:
 
 ```bash
-python3 system_verilog/python/gen_lenet_golden.py --p <P>
-python3 system_verilog/python/gen_audio_cnn_vectors.py --parallelism <P>
+python3 system_verilog/python/weight_gen/gen_lenet_golden.py --p <P>
+python3 system_verilog/python/weight_gen/gen_audio_cnn_vectors.py --parallelism <P>
 ```
 
 For BERT checkpoint-only re-export, use `train_bert.py --export-only` only when `best_sst2_model.pt` and its matching `vocab.json` are present in the output directory. `train_tinystories.py` currently trains and exports in one invocation; it has no `--p` option and exports the architecture's canonical `P=16` layout.
@@ -88,7 +88,7 @@ For BERT checkpoint-only re-export, use `train_bert.py --export-only` only when 
 `export_mlp_tables.py` is the functional MLP exporter, but it requires PyTorch, FashionMNIST, and the ignored `verilog/MLP/models/mlp_fp32.pt` checkpoint. Those artifacts were absent locally and remotely. For synthesis only, deterministic nonzero ROMs with identical dimensions and packing were created with:
 
 ```bash
-python3 system_verilog/python/gen_mlp_synth_roms.py --p <P>
+python3 system_verilog/python/weight_gen/gen_mlp_synth_roms.py --p <P>
 ```
 
 These synthetic MLP contents prevent empty ROMs from being optimized away. They are not trained weights and are never used to claim classification accuracy.
@@ -170,7 +170,7 @@ The power figure is a vectorless post-synthesis estimate, not measured board pow
 
 These changes are measurement/correctness infrastructure, not performance optimizations:
 
-1. `train_bert.py --export-only` generates bit-exact `mem/sst2/` tables from the trained `best_sst2_model.pt` checkpoint along with `input_tokens.mem` for the token sequence.
+1. `train_bert.py --export-only` generates bit-exact `mem/bert/` tables from the trained `best_sst2_model.pt` checkpoint along with `input_tokens.mem` for the token sequence.
 2. `gen_mlp_synth_roms.py` was added to create structurally representative nonzero MLP ROMs when the trained checkpoint is unavailable.
 3. `benchmark_synth.tcl` was added for repeatable Vivado batch reports.
 4. `.rsyncignore` was added for repeatable remote synchronization.

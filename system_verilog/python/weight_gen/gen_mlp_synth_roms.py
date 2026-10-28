@@ -25,7 +25,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--p", type=int, default=16)
     parser.add_argument("--seed", type=int, default=8085)
-    parser.add_argument("--outdir", type=Path, default=Path("system_verilog/mem/mlp"))
+    parser.add_argument("--outdir", type=Path, default=Path(__file__).resolve().parents[2] / "mem" / "mlp")
     args = parser.parse_args()
     if args.p < 1:
         parser.error("P must be positive")

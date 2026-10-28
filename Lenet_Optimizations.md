@@ -342,7 +342,7 @@ SCNN and EIE show that compressed sparsity can be valuable, but their results
 come from much larger sparse networks and custom dataflows. They are evidence
 for the mechanism, not a speedup prediction for this small LeNet.
 
-**Measured model baseline (29 October 2026):** `python/train_weights.py`
+**Measured model baseline (29 October 2026):** `python/weight_gen/train_weights.py`
 trained the RTL-shaped quantized network on 15,000 MNIST images and measured
 93.71% accuracy on all 10,000 test images. After INT8 rounding, C1/C2/C3/FC1/FC2
 weights are 49.3%/52.2%/52.4%/51.9%/51.4% zero. On the test set, output
@@ -350,7 +350,7 @@ activations after C1/C2/C3/FC1 are 63.6%/23.1%/44.2%/47.1% zero. These are
 opportunities to investigate, not measured savings for the trained model.
 The pre-existing standalone `matmul_v2.ZERO_SKIP` compressed-list mode remains
 separate from LeNet's dense convolution path. The checkpoint, ROMs, and exact counts are in the ignored
-`system_verilog/mem/trained_lenet/p8_k5/` directory; regeneration commands are
+`system_verilog/mem/lenet/trained/p8_k5/` directory; regeneration commands are
 in `system_verilog/README.md`.
 
 ## PIPELINING

@@ -22,7 +22,7 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=0)
     args = parser.parse_args()
 
-    source_dir = Path(__file__).resolve().parents[4] / "python"
+    source_dir = Path(__file__).resolve().parents[4] / "python" / "weight_gen"
     sys.path.insert(0, str(source_dir))
     import train_bert as reference
 

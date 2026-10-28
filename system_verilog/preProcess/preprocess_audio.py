@@ -49,6 +49,6 @@ def write_packed_hex(q,path,p=16):
     Path(path).write_text("\n".join(lines)+"\n")
 
 if __name__=="__main__":
-    ap=argparse.ArgumentParser(); ap.add_argument("wav"); ap.add_argument("--output",default="system_verilog/mem/audio_input.hex"); ap.add_argument("--p",type=int,default=16)
+    ap=argparse.ArgumentParser(); ap.add_argument("wav"); ap.add_argument("--output",default="system_verilog/mem/audio/audio_input.hex"); ap.add_argument("--p",type=int,default=16)
     a=ap.parse_args(); q=preprocess(a.wav); Path(a.output).parent.mkdir(parents=True,exist_ok=True); write_packed_hex(q,a.output,a.p)
     print(f"wrote {a.output}: {q.shape}, range {q.min()}..{q.max()}")

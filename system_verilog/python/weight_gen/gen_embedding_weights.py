@@ -82,7 +82,7 @@ def main():
     ap.add_argument("--p", type=int, default=16)
     ap.add_argument("--ln-shift", type=int, default=8)
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--outdir", type=str, default="/tmp/embedding_sv")
+    ap.add_argument("--outdir", type=str, default="mem/blocks/embedding")
     args = ap.parse_args()
 
     V = args.vocab_size

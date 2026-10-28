@@ -16,7 +16,7 @@ D_MODEL=${3:-64}
 NUM_HEADS=${4:-4}
 D_FF=${5:-256}
 P=${6:-16}
-OUTDIR=${OUTDIR:-mem/sst2}
+OUTDIR=${OUTDIR:-mem/bert}
 
 PYTHON_BIN="${PYTHON:-python3}"
 if ! $PYTHON_BIN -c "import torch" 2>/dev/null; then
@@ -47,7 +47,7 @@ echo "==========================================================================
 if [ -f "$OUTDIR/best_sst2_model.pt" ] && $PYTHON_BIN -c "import torch" 2>/dev/null; then
     echo "Using PyTorch-trained BERT checkpoint in $OUTDIR"
     echo "Recomputing golden reference outputs for input sentence..."
-    $PYTHON_BIN python/train_bert.py \
+    $PYTHON_BIN python/weight_gen/train_bert.py \
         --outdir "$OUTDIR" \
         --vocab-size "$VOCAB_SIZE" \
         --seq-len "$SEQ_LEN" \

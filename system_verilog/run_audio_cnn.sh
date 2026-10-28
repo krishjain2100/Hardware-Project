@@ -26,9 +26,9 @@ for kpar in "$C1_K_PAR" "$C2_K_PAR"; do
 done
 if [ -n "$WAV" ]; then
   [ -f "$WAV" ] || { echo "WAV not found: $WAV" >&2; exit 2; }
-  python3 system_verilog/python/gen_audio_cnn_vectors.py --p "$P" --c1-kpar "$C1_K_PAR" --c2-kpar "$C2_K_PAR" "$WAV"
+  python3 system_verilog/python/weight_gen/gen_audio_cnn_vectors.py --p "$P" --c1-kpar "$C1_K_PAR" --c2-kpar "$C2_K_PAR" "$WAV"
 else
-  python3 system_verilog/python/gen_audio_cnn_vectors.py --p "$P" --c1-kpar "$C1_K_PAR" --c2-kpar "$C2_K_PAR"
+  python3 system_verilog/python/weight_gen/gen_audio_cnn_vectors.py --p "$P" --c1-kpar "$C1_K_PAR" --c2-kpar "$C2_K_PAR"
 fi
 mkdir -p system_verilog/out
 iverilog -g2012 -Wall -Wno-timescale -I system_verilog/include -s tb_audio_cnn -o system_verilog/out/audio_cnn.vvp \

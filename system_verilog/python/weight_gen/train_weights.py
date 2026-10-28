@@ -21,7 +21,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 URL = "https://storage.googleapis.com/cvdf-datasets/mnist/"
 FILES = {
     "train-images-idx3-ubyte.gz": (2051, 60000),
@@ -198,7 +198,7 @@ def main():
     ap.add_argument("--checkpoint", type=Path, help="load this checkpoint instead of training")
     args = ap.parse_args()
     if args.outdir is None:
-        args.outdir = ROOT / f"mem/trained_lenet/p{args.p}_k{args.kpar}"
+        args.outdir = ROOT / f"mem/lenet/trained/p{args.p}_k{args.kpar}"
     torch.manual_seed(args.seed)
     torch.set_num_threads(min(4, torch.get_num_threads()))
     device = "cuda" if torch.cuda.is_available() else "cpu"

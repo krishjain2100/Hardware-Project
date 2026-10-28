@@ -1,10 +1,12 @@
 #!/bin/sh
+# LeNet CNN (rtl/lenet.sv) checked bit-exact against the Python golden model.
+# Usage: sh run_cnn.sh [P]   (regenerates mem/lenet/tb_* for that P)
 set -eu
-cd "$(dirname "$0")"
-P=${1:-4}
-python3 python/make_cnn_mem.py --p "$P"
-mkdir -p out
-iverilog -g2012 -Wall -Wno-timescale -I include -s tb_cnn -o out/cnn.vvp \
- -P tb_cnn.P="$P" rtl/bram.sv rtl/packed_row_rom.sv rtl/mac_array.sv rtl/relu.sv \
- rtl/matmul_v1.sv rtl/matmul_v2.sv rtl/matmul.sv rtl/cnn.sv tb/tb_cnn.sv
-vvp -n out/cnn.vvp
+cd "$(dirname "$0")/.."
+P=${1:-16}
+python3 system_verilog/python/weight_gen/gen_lenet_golden.py --p "$P"
+mkdir -p system_verilog/out
+iverilog -g2012 -Wall -Wno-timescale -I system_verilog/include -s tb_lenet \
+ -P tb_lenet.P="$P" -o system_verilog/out/cnn.vvp \
+ system_verilog/rtl/*.sv system_verilog/tb/tb_lenet.sv
+vvp -n system_verilog/out/cnn.vvp

@@ -32,7 +32,7 @@ module tb_demo_mlp_layer;
         .W_FILE(W_FILE), .B_FILE(B_FILE)
     ) dut (.*);
 
-    // trained data from python/gen_demo_vectors.py
+    // trained data from python/weight_gen/gen_demo_vectors.py
     logic signed [7:0] h1 [0:NUM_IMG*IN_DIM-1];
     logic signed [31:0] exp_raw [0:NUM_IMG*OUT_DIM-1];
     logic signed [7:0] exp_out [0:NUM_IMG*OUT_DIM-1];

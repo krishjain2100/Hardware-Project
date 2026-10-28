@@ -15,7 +15,7 @@ import argparse
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--d-model", type=int, default=16)
-    ap.add_argument("--outdir", type=str, default="/tmp")
+    ap.add_argument("--outdir", type=str, default="mem/blocks/classifier")
     args = ap.parse_args()
 
     os.makedirs(args.outdir, exist_ok=True)

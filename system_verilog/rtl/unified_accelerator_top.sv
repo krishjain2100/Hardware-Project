@@ -131,11 +131,11 @@ module unified_accelerator_top #(
     // 2. Model 1: LeNet-5 for Images
     // -------------------------------------------------------------------------
     lenet #(.P(P),
-        .C1_W_FILE("system_verilog/mem/tb_c1_weights.hex"), .C1_B_FILE("system_verilog/mem/tb_c1_bias.hex"),
-        .C2_W_FILE("system_verilog/mem/tb_c2_weights.hex"), .C2_B_FILE("system_verilog/mem/tb_c2_bias.hex"),
-        .C3_W_FILE("system_verilog/mem/tb_c3_weights.hex"), .C3_B_FILE("system_verilog/mem/tb_c3_bias.hex"),
-        .FC1_W_FILE("system_verilog/mem/tb_fc1_weights.hex"), .FC1_B_FILE("system_verilog/mem/tb_fc1_bias.hex"),
-        .FC2_W_FILE("system_verilog/mem/tb_fc2_weights.hex"), .FC2_B_FILE("system_verilog/mem/tb_fc2_bias.hex")
+        .C1_W_FILE("system_verilog/mem/lenet/tb_c1_weights.hex"), .C1_B_FILE("system_verilog/mem/lenet/tb_c1_bias.hex"),
+        .C2_W_FILE("system_verilog/mem/lenet/tb_c2_weights.hex"), .C2_B_FILE("system_verilog/mem/lenet/tb_c2_bias.hex"),
+        .C3_W_FILE("system_verilog/mem/lenet/tb_c3_weights.hex"), .C3_B_FILE("system_verilog/mem/lenet/tb_c3_bias.hex"),
+        .FC1_W_FILE("system_verilog/mem/lenet/tb_fc1_weights.hex"), .FC1_B_FILE("system_verilog/mem/lenet/tb_fc1_bias.hex"),
+        .FC2_W_FILE("system_verilog/mem/lenet/tb_fc2_weights.hex"), .FC2_B_FILE("system_verilog/mem/lenet/tb_fc2_bias.hex")
     ) u_lenet (
         .clk(clk), .reset(reset),
         .start(lenet_start),
@@ -155,10 +155,10 @@ module unified_accelerator_top #(
     // 3. Model 2: AudioCNN for Spectrograms
     // -------------------------------------------------------------------------
     audioCNN #(.P(P),
-        .C1_W_FILE("system_verilog/mem/audio_c1_weights.hex"), .C1_B_FILE("system_verilog/mem/audio_c1_bias.hex"),
-        .C2_W_FILE("system_verilog/mem/audio_c2_weights.hex"), .C2_B_FILE("system_verilog/mem/audio_c2_bias.hex"),
-        .FC1_W_FILE("system_verilog/mem/audio_fc1_weights.hex"), .FC1_B_FILE("system_verilog/mem/audio_fc1_bias.hex"),
-        .FC2_W_FILE("system_verilog/mem/audio_fc2_weights.hex"), .FC2_B_FILE("system_verilog/mem/audio_fc2_bias.hex")
+        .C1_W_FILE("system_verilog/mem/audio/audio_c1_weights.hex"), .C1_B_FILE("system_verilog/mem/audio/audio_c1_bias.hex"),
+        .C2_W_FILE("system_verilog/mem/audio/audio_c2_weights.hex"), .C2_B_FILE("system_verilog/mem/audio/audio_c2_bias.hex"),
+        .FC1_W_FILE("system_verilog/mem/audio/audio_fc1_weights.hex"), .FC1_B_FILE("system_verilog/mem/audio/audio_fc1_bias.hex"),
+        .FC2_W_FILE("system_verilog/mem/audio/audio_fc2_weights.hex"), .FC2_B_FILE("system_verilog/mem/audio/audio_fc2_bias.hex")
     ) u_audiocnn (
         .clk(clk), .reset(reset),
         .start(audio_start),
@@ -209,24 +209,24 @@ module unified_accelerator_top #(
     // -------------------------------------------------------------------------
     bert_encoder_top #(
         .P                   (P),
-        .TOKEN_EMBED_FILE    ("system_verilog/mem/sst2/token_embed.mem"),
-        .POS_EMBED_FILE      ("system_verilog/mem/sst2/pos_embed.mem"),
-        .W_CLS_FILE          ("system_verilog/mem/sst2/w_cls.mem"),
-        .B_CLS_FILE          ("system_verilog/mem/sst2/b_cls.mem"),
-        .WQ_FILE             ("system_verilog/mem/sst2/top_wq.mem"),
-        .WK_FILE             ("system_verilog/mem/sst2/top_wk.mem"),
-        .WV_FILE             ("system_verilog/mem/sst2/top_wv.mem"),
-        .WO_FILE             ("system_verilog/mem/sst2/top_wo.mem"),
-        .LN1_GAMMA_FILE      ("system_verilog/mem/sst2/top_ln1_gamma.mem"),
-        .LN1_BETA_FILE       ("system_verilog/mem/sst2/top_ln1_beta.mem"),
-        .EMBED_LN_GAMMA_FILE ("system_verilog/mem/sst2/top_embed_ln_gamma.mem"),
-        .EMBED_LN_BETA_FILE  ("system_verilog/mem/sst2/top_embed_ln_beta.mem"),
-        .W1_FILE             ("system_verilog/mem/sst2/top_w1.mem"),
-        .B1_FILE             ("system_verilog/mem/sst2/top_b1.mem"),
-        .W2_FILE             ("system_verilog/mem/sst2/top_w2.mem"),
-        .B2_FILE             ("system_verilog/mem/sst2/top_b2.mem"),
-        .LN2_GAMMA_FILE      ("system_verilog/mem/sst2/top_ln2_gamma.mem"),
-        .LN2_BETA_FILE       ("system_verilog/mem/sst2/top_ln2_beta.mem")
+        .TOKEN_EMBED_FILE    ("system_verilog/mem/bert/token_embed.mem"),
+        .POS_EMBED_FILE      ("system_verilog/mem/bert/pos_embed.mem"),
+        .W_CLS_FILE          ("system_verilog/mem/bert/w_cls.mem"),
+        .B_CLS_FILE          ("system_verilog/mem/bert/b_cls.mem"),
+        .WQ_FILE             ("system_verilog/mem/bert/top_wq.mem"),
+        .WK_FILE             ("system_verilog/mem/bert/top_wk.mem"),
+        .WV_FILE             ("system_verilog/mem/bert/top_wv.mem"),
+        .WO_FILE             ("system_verilog/mem/bert/top_wo.mem"),
+        .LN1_GAMMA_FILE      ("system_verilog/mem/bert/top_ln1_gamma.mem"),
+        .LN1_BETA_FILE       ("system_verilog/mem/bert/top_ln1_beta.mem"),
+        .EMBED_LN_GAMMA_FILE ("system_verilog/mem/bert/top_embed_ln_gamma.mem"),
+        .EMBED_LN_BETA_FILE  ("system_verilog/mem/bert/top_embed_ln_beta.mem"),
+        .W1_FILE             ("system_verilog/mem/bert/top_w1.mem"),
+        .B1_FILE             ("system_verilog/mem/bert/top_b1.mem"),
+        .W2_FILE             ("system_verilog/mem/bert/top_w2.mem"),
+        .B2_FILE             ("system_verilog/mem/bert/top_b2.mem"),
+        .LN2_GAMMA_FILE      ("system_verilog/mem/bert/top_ln2_gamma.mem"),
+        .LN2_BETA_FILE       ("system_verilog/mem/bert/top_ln2_beta.mem")
     ) u_bert (
         .clk(clk), .reset(reset),
         .ap_start(bert_start),
@@ -247,24 +247,24 @@ module unified_accelerator_top #(
     // -------------------------------------------------------------------------
     gpt_decoder_top #(
         .P                   (P),
-        .TOKEN_EMBED_FILE    ("system_verilog/mem/tinystories/token_embed.mem"),
-        .POS_EMBED_FILE      ("system_verilog/mem/tinystories/pos_embed.mem"),
-        .WQ_FILE             ("system_verilog/mem/tinystories/top_wq.mem"),
-        .WK_FILE             ("system_verilog/mem/tinystories/top_wk.mem"),
-        .WV_FILE             ("system_verilog/mem/tinystories/top_wv.mem"),
-        .WO_FILE             ("system_verilog/mem/tinystories/top_wo.mem"),
-        .LN1_GAMMA_FILE      ("system_verilog/mem/tinystories/top_ln1_gamma.mem"),
-        .LN1_BETA_FILE       ("system_verilog/mem/tinystories/top_ln1_beta.mem"),
-        .EMBED_LN_GAMMA_FILE ("system_verilog/mem/tinystories/top_embed_ln_gamma.mem"),
-        .EMBED_LN_BETA_FILE  ("system_verilog/mem/tinystories/top_embed_ln_beta.mem"),
-        .W1_FILE             ("system_verilog/mem/tinystories/top_w1.mem"),
-        .B1_FILE             ("system_verilog/mem/tinystories/top_b1.mem"),
-        .W2_FILE             ("system_verilog/mem/tinystories/top_w2.mem"),
-        .B2_FILE             ("system_verilog/mem/tinystories/top_b2.mem"),
-        .LN2_GAMMA_FILE      ("system_verilog/mem/tinystories/top_ln2_gamma.mem"),
-        .LN2_BETA_FILE       ("system_verilog/mem/tinystories/top_ln2_beta.mem"),
-        .W_LM_FILE           ("system_verilog/mem/tinystories/w_lm.mem"),
-        .B_LM_FILE           ("system_verilog/mem/tinystories/b_lm.mem")
+        .TOKEN_EMBED_FILE    ("system_verilog/mem/gpt/token_embed.mem"),
+        .POS_EMBED_FILE      ("system_verilog/mem/gpt/pos_embed.mem"),
+        .WQ_FILE             ("system_verilog/mem/gpt/top_wq.mem"),
+        .WK_FILE             ("system_verilog/mem/gpt/top_wk.mem"),
+        .WV_FILE             ("system_verilog/mem/gpt/top_wv.mem"),
+        .WO_FILE             ("system_verilog/mem/gpt/top_wo.mem"),
+        .LN1_GAMMA_FILE      ("system_verilog/mem/gpt/top_ln1_gamma.mem"),
+        .LN1_BETA_FILE       ("system_verilog/mem/gpt/top_ln1_beta.mem"),
+        .EMBED_LN_GAMMA_FILE ("system_verilog/mem/gpt/top_embed_ln_gamma.mem"),
+        .EMBED_LN_BETA_FILE  ("system_verilog/mem/gpt/top_embed_ln_beta.mem"),
+        .W1_FILE             ("system_verilog/mem/gpt/top_w1.mem"),
+        .B1_FILE             ("system_verilog/mem/gpt/top_b1.mem"),
+        .W2_FILE             ("system_verilog/mem/gpt/top_w2.mem"),
+        .B2_FILE             ("system_verilog/mem/gpt/top_b2.mem"),
+        .LN2_GAMMA_FILE      ("system_verilog/mem/gpt/top_ln2_gamma.mem"),
+        .LN2_BETA_FILE       ("system_verilog/mem/gpt/top_ln2_beta.mem"),
+        .W_LM_FILE           ("system_verilog/mem/gpt/w_lm.mem"),
+        .B_LM_FILE           ("system_verilog/mem/gpt/b_lm.mem")
     ) u_gpt (
         .clk(clk), .reset(reset),
         .start(gpt_start),

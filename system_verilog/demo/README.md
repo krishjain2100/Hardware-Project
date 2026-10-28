@@ -46,12 +46,11 @@ powershell -ExecutionPolicy Bypass -File demo/take_screenshots.ps1   # optional:
 ```
 
 - On the first run, `run_demo.sh` creates the trained test vectors in `mem/demo/` with
-  `python python/gen_demo_vectors.py`. It then compiles and runs the testbenches, and
+  `python3 python/weight_gen/gen_demo_vectors.py`. It then compiles and runs the testbenches, and
   writes `demo/waves/*.fst` and `demo/logs/*.log`.
-- `gen_demo_vectors.py` loads the trained model from the MLP project (`../MLP` next to the
-  repo, or `verilog/MLP`). If the trained files (`models/mlp_fp32.pt`,
-  `models/qparams.pt`) are missing, it trains and quantizes the model first with that
-  project's `train.py` and `quantize_export.py`.
+- `gen_demo_vectors.py` quantizes the trained model exactly as `export_mlp_tables.py` does
+  (`mem/mlp/mlp_fp32.pt`, FashionMNIST in `verilog/MLP/data`). If the checkpoint is
+  missing, it trains the model first.
 - To look at a waveform yourself, open it with one of the saved views:
   `gtkwave demo/waves/mlp_net_p16.fst demo/gtkw/mlp_net_layers.gtkw`
 

@@ -19,7 +19,7 @@ module tb_demo_matmul;
     logic clk = 0, reset = 1, start = 0;
     always #5 clk = ~clk;
 
-    // trained data from python/gen_demo_vectors.py
+    // trained data from python/weight_gen/gen_demo_vectors.py
     logic signed [7:0] mat_a [0:M*K-1];
     logic signed [7:0] mat_b [0:K*N-1];
     logic signed [31:0] exp_c [0:M*N-1];

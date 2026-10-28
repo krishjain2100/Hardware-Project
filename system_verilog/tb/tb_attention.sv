@@ -1,22 +1,30 @@
 // ============================================================================
 // tb_attention.sv
 //
-// Self-checking testbench for attention_core.
-// Loads X from attention_x.hex, runs the RTL, and compares every S[i][j]
-// against the golden values printed by gen_attention_weights.py.
+// Self-checking testbench for attention_core (one head, layer 0, no mask).
+// Loads X from attention_x.hex, runs the RTL, then compares
+//   - every raw score S[i][j] = Q·Kᵀ left in the score RAM, and
+//   - every element of the module output O = softmax(S >> SCALE_SHIFT)·V
+// against the golden files written by gen_attention_weights.py.
 //
 // Compile (from repo root):
-//   python3 system_verilog/python/gen_attention_weights.py \
-//       --seq-len SEQ --d-model DM --d-k DK --p P --outdir /tmp/attn
+//   python3 system_verilog/python/weight_gen/gen_attention_weights.py \
+//       --seq-len SEQ --d-model DM --d-k DK --p P \
+//       --proj-shift PS --scale-shift SS --outdir system_verilog/mem/blocks/attention
 //
 //   iverilog -g2012 -s tb_attention \
 //       -Ptb_attention.SEQ_LEN=SEQ  \
 //       -Ptb_attention.D_MODEL=DM   \
 //       -Ptb_attention.D_K=DK       \
 //       -Ptb_attention.P=P          \
-//       -Ptb_attention.WQ_FILE='"/tmp/attn/attention_wq.hex"'  \
-//       -Ptb_attention.WK_FILE='"/tmp/attn/attention_wk.hex"'  \
-//       -Ptb_attention.X_FILE='"/tmp/attn/attention_x.hex"'    \
+//       -Ptb_attention.PROJ_SHIFT=PS \
+//       -Ptb_attention.SCALE_SHIFT=SS \
+//       -Ptb_attention.WQ_FILE='"system_verilog/mem/blocks/attention/attention_wq.hex"'  \
+//       -Ptb_attention.WK_FILE='"system_verilog/mem/blocks/attention/attention_wk.hex"'  \
+//       -Ptb_attention.WV_FILE='"system_verilog/mem/blocks/attention/attention_wv.hex"'  \
+//       -Ptb_attention.X_FILE='"system_verilog/mem/blocks/attention/attention_x.hex"'    \
+//       -Ptb_attention.SCORES_FILE='"system_verilog/mem/blocks/attention/attention_scores_golden.hex"' \
+//       -Ptb_attention.GOLDEN_FILE='"system_verilog/mem/blocks/attention/attention_out_golden.hex"'    \
 //       -o /tmp/tb_attention.vvp                               \
 //       system_verilog/tb/tb_attention.sv                       \
 //       system_verilog/rtl/*.sv
@@ -24,15 +32,19 @@
 //   vvp /tmp/tb_attention.vvp
 // ============================================================================
 module tb_attention #(
-    parameter int SEQ_LEN   = 8,
+    parameter int SEQ_LEN   = 16,
     parameter int D_MODEL   = 16,
     parameter int D_K       = 16,
+    parameter int D_V       = D_K,
     parameter int P         = 16,
     parameter logic signed [16:0] PROJ_MULT  = 17'sd1,
-    parameter logic        [5:0]  PROJ_SHIFT = 6'd0,
+    parameter logic        [5:0]  PROJ_SHIFT = 6'd1,
+    parameter int                 SCALE_SHIFT = 7,
     parameter WQ_FILE     = "",
     parameter WK_FILE     = "",
+    parameter WV_FILE     = "",
     parameter X_FILE      = "",
+    parameter SCORES_FILE = "",
     parameter GOLDEN_FILE = ""
 );
 
@@ -49,15 +61,16 @@ logic                      out_valid;
 logic [15:0]               out_row, out_base_col;
 logic [P-1:0]              out_mask;
 logic signed [P-1:0][31:0] out_data;
+logic signed [P-1:0][7:0]  out_data_q;
 
 attention_core #(
-    .SEQ_LEN(SEQ_LEN), .D_MODEL(D_MODEL), .D_K(D_K), .P(P),
-    .PROJ_MULT(PROJ_MULT), .PROJ_SHIFT(PROJ_SHIFT),
-    .WQ_FILE(WQ_FILE), .WK_FILE(WK_FILE)
+    .SEQ_LEN(SEQ_LEN), .D_MODEL(D_MODEL), .D_K(D_K), .D_V(D_V), .P(P),
+    .PROJ_MULT(PROJ_MULT), .PROJ_SHIFT(PROJ_SHIFT), .SCALE_SHIFT(SCALE_SHIFT),
+    .WQ_FILE(WQ_FILE), .WK_FILE(WK_FILE), .WV_FILE(WV_FILE)
 ) dut (
     .clk, .reset, .start,
     .x_we, .x_waddr, .x_wdata,
-    .out_valid, .out_row, .out_base_col, .out_mask, .out_data,
+    .out_valid, .out_row, .out_base_col, .out_mask, .out_data, .out_data_q,
     .busy, .done
 );
 
@@ -65,31 +78,33 @@ attention_core #(
 localparam int X_DEPTH = SEQ_LEN * D_MODEL;
 logic signed [7:0] x_mem [0:X_DEPTH-1];
 
-// ─── Score capture ────────────────────────────────────────────────────────────
-// Collect every RTL output group into s_rtl[i][j] (int32).
+// ─── Golden references and output capture ────────────────────────────────────
 localparam int SEQ_GROUPS   = (SEQ_LEN + P - 1) / P;
 localparam int TOTAL_SCORES = SEQ_LEN * SEQ_LEN;
-logic signed [31:0] s_rtl [0:SEQ_LEN-1][0:SEQ_LEN-1];
+localparam int TOTAL_OUT    = SEQ_LEN * D_V;
 logic signed [31:0] s_golden [0:TOTAL_SCORES-1];
+logic signed [7:0]  o_golden [0:TOTAL_OUT-1];
+logic signed [7:0]  o_rtl [0:SEQ_LEN-1][0:D_V-1];
 integer errors, total;
 
 // ─── Main test ────────────────────────────────────────────────────────────────
-integer i, j, cyc;
+integer i, cyc;
 
 initial begin
     errors = 0; total = 0;
     x_we = 0; x_waddr = 0; x_wdata = 0; start = 0;
 
-    // Load X and Golden reference scores
+    // Load X and golden references
     if (X_FILE != "")
         $readmemh(X_FILE, x_mem);
     else begin
         for (i = 0; i < X_DEPTH; i++) x_mem[i] = 8'sd1;
     end
 
+    if (SCORES_FILE != "")
+        $readmemh(SCORES_FILE, s_golden);
     if (GOLDEN_FILE != "")
-        $readmemh(GOLDEN_FILE, s_golden);
-    $display("X_FILE='%0s', x_mem[0]=%0d, x_mem[1]=%0d, x_mem[2]=%0d", X_FILE, x_mem[0], x_mem[1], x_mem[2]);
+        $readmemh(GOLDEN_FILE, o_golden);
 
     // Reset
     @(posedge clk); @(posedge clk);
@@ -112,7 +127,6 @@ initial begin
     cyc = 0;
     while (!done && cyc < 1_000_000) begin
         @(posedge clk); cyc++;
-
     end
     if (!done) begin
         $display("TIMEOUT after %0d cycles", cyc);
@@ -120,52 +134,51 @@ initial begin
     end
     $display("RTL finished in %0d cycles", cyc);
 
-    $display("Q row 0: %0d %0d %0d %0d",
-        $signed(dut.u_q.myBram.memory[0][7:0]),
-        $signed(dut.u_q.myBram.memory[0][15:8]),
-        $signed(dut.u_q.myBram.memory[0][23:16]),
-        $signed(dut.u_q.myBram.memory[0][31:24]));
-    $display("K row 0: %0d %0d %0d %0d",
-        $signed(dut.u_k.myBram.memory[0][7:0]),
-        $signed(dut.u_k.myBram.memory[0][15:8]),
-        $signed(dut.u_k.myBram.memory[0][23:16]),
-        $signed(dut.u_k.myBram.memory[0][31:24]));
-    $display("KT word 0: %0d %0d %0d %0d",
-        $signed(dut.u_kt.myBram.memory[0][7:0]),
-        $signed(dut.u_kt.myBram.memory[0][15:8]),
-        $signed(dut.u_kt.myBram.memory[0][23:16]),
-        $signed(dut.u_kt.myBram.memory[0][31:24]));
-
-    // ── Compare to golden values ──────────────────────────────────────────────
-    $display("Score matrix received:");
-    for (int r = 0; r < SEQ_LEN; r++) begin
-        $write("  row %0d:", r);
-        for (int c = 0; c < SEQ_LEN; c++)
-            $write(" %0d", s_rtl[r][c]);
-        $write("\n");
-    end
-
-    if (GOLDEN_FILE != "") begin
-        $display("Checking RTL attention scores against golden reference (%s)...", GOLDEN_FILE);
+    // ── Raw scores S = Q·Kᵀ, read back from the score RAM ─────────────────────
+    if (SCORES_FILE != "") begin
+        $display("Checking raw scores S against %s ...", SCORES_FILE);
         for (int r = 0; r < SEQ_LEN; r++) begin
             for (int c = 0; c < SEQ_LEN; c++) begin
-                logic signed [31:0] expected_val;
-                expected_val = s_golden[r * SEQ_LEN + c];
+                logic signed [31:0] got;
+                got = dut.u_score_ram.myBram.memory[r * SEQ_GROUPS + c / P][(c % P) * 32 +: 32];
                 total++;
-                if (s_rtl[r][c] !== expected_val) begin
+                if (got !== s_golden[r * SEQ_LEN + c]) begin
                     $error("MISMATCH at S[%0d][%0d]: got %0d, expected %0d",
-                           r, c, s_rtl[r][c], expected_val);
+                           r, c, got, s_golden[r * SEQ_LEN + c]);
                     errors++;
                 end
             end
         end
-        if (errors != 0) begin
-            $fatal(1, "FAIL attention_core: %0d / %0d mismatches detected!", errors, total);
-        end else begin
-            $display("PASS attention_core: all %0d score elements bit-exact with golden reference (%0d cycles)", total, cyc);
+    end
+
+    // ── Module output O = softmax(S >> SCALE_SHIFT)·V ─────────────────────────
+    if (GOLDEN_FILE != "") begin
+        $display("Checking attention output O against %s ...", GOLDEN_FILE);
+        for (int r = 0; r < SEQ_LEN; r++) begin
+            for (int c = 0; c < D_V; c++) begin
+                total++;
+                if (o_rtl[r][c] !== o_golden[r * D_V + c]) begin
+                    $error("MISMATCH at O[%0d][%0d]: got %0d, expected %0d",
+                           r, c, o_rtl[r][c], o_golden[r * D_V + c]);
+                    errors++;
+                end
+            end
         end
+
+        $display("Sample row 0 comparison:");
+        $write("  RTL:    ");
+        for (int c = 0; c < D_V; c++) $write("%5d", o_rtl[0][c]);
+        $write("\n  Golden: ");
+        for (int c = 0; c < D_V; c++) $write("%5d", o_golden[c]);
+        $write("\n");
+    end
+
+    if (SCORES_FILE == "" && GOLDEN_FILE == "") begin
+        $display("PASS attention_core (%0d cycles) [no golden files provided, skipping reference check]", cyc);
+    end else if (errors != 0) begin
+        $fatal(1, "FAIL attention_core: %0d / %0d mismatches detected!", errors, total);
     end else begin
-        $display("PASS attention_core (%0d cycles) [GOLDEN_FILE not provided, skipping reference check]", cyc);
+        $display("PASS attention_core: all %0d score and output elements bit-exact with golden reference (%0d cycles)", total, cyc);
     end
     $finish;
 end
@@ -174,8 +187,8 @@ end
 always_ff @(posedge clk) begin
     if (out_valid) begin
         for (int lane = 0; lane < P; lane++) begin
-            if (out_mask[lane] && (out_base_col + lane < SEQ_LEN)) begin
-                s_rtl[out_row][out_base_col + lane] <= out_data[lane];
+            if (out_mask[lane] && (out_base_col + lane < D_V)) begin
+                o_rtl[out_row][out_base_col + lane] <= out_data_q[lane];
             end
         end
     end

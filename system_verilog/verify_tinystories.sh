@@ -16,7 +16,7 @@ cd "$(dirname "$0")"
 PROMPT="${1:-once upon a time there was}"
 GEN_TOKENS="${2:-5}"
 
-MEM_DIR="mem/tinystories"
+MEM_DIR="mem/gpt"
 VOCAB_FILE="data/tinystories/vocab.json"
 
 if [ ! -f "$MEM_DIR/w_lm.mem" ] || [ ! -f "$VOCAB_FILE" ]; then

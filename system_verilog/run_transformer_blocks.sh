@@ -9,7 +9,7 @@ cd "$(dirname "$0")"
 echo "========================================================"
 echo "==> 1. Running Python Reference Model & Vector Generator"
 echo "========================================================"
-python3 python/gen_transformer_blocks.py --dim 16 --outdir /tmp/transformer_blocks
+python3 python/weight_gen/gen_transformer_blocks.py --dim 16 --outdir mem/blocks/transformer
 
 echo ""
 echo "========================================================"

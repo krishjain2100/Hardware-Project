@@ -11,9 +11,9 @@ import shutil
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 GEN = Path(__file__).with_name("gen_lenet_golden.py")
-MEM = ROOT / "mem"
+MEM = ROOT / "mem" / "lenet"
 FILES = {
     "input": "tb_lenet_input.hex",
     "pool1": "tb_lenet_pool1.hex",

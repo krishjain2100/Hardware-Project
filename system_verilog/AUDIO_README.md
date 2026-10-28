@@ -48,7 +48,7 @@ Convert a WAV directly to a packed memory file:
 
 ```sh
 python3 system_verilog/preProcess/preprocess_audio.py sample.wav \
-  --output system_verilog/mem/audio_input.hex --p 16
+  --output system_verilog/mem/audio/audio_input.hex --p 16
 ```
 
 Lane zero occupies the least-significant byte of each hexadecimal memory row.
@@ -133,7 +133,7 @@ multiple of `P`.
 
 ## Weights and generated files
 
-`python/gen_audio_cnn_vectors.py` generates:
+`python/weight_gen/gen_audio_cnn_vectors.py` generates:
 
 ```text
 audio_input.hex
@@ -146,7 +146,7 @@ audio_pool1_expected.hex   audio_pool2_expected.hex
 audio_reference.npz
 ```
 
-These files are written under `system_verilog/mem/`, which is ignored by Git.
+These files are written under `system_verilog/mem/audio/`, which is ignored by Git.
 Convolution weights are packed in output group, kernel row, `K_PAR`-term
 chunk, lane order, matching `convLayer.sv`. FC weights use output group,
 reduction index, lane order.
@@ -221,7 +221,7 @@ PASS Python == RTL [...] class ...
 | `rtl/flatten_hwc.sv` | Mask-aware HWC-to-FC repacker. |
 | `preProcess/preprocess_audio.py` | WAV-to-log-mel conversion and input packing. |
 | `preProcess/fetch_speech_commands.py` | Official mini-dataset downloader/subset extractor. |
-| `python/gen_audio_cnn_vectors.py` | Deterministic weights and Python golden model. |
+| `python/weight_gen/gen_audio_cnn_vectors.py` | Deterministic weights and Python golden model. |
 | `python/validate_audio_cnn.py` | Exact saved Python/RTL logit comparison. |
 | `tb/tb_audio_cnn.sv` | Self-checking SystemVerilog testbench. |
 | `run_audio_cnn.sh` | One-command generator, compile, simulation and validation. |

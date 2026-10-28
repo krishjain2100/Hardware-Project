@@ -810,8 +810,8 @@ def train_model(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train PyTorch Transformer Model on SST-2 for FPGA RTL")
-    default_data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../data/SST-2")
-    default_outdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../mem/sst2")
+    default_data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../data/SST-2")
+    default_outdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../mem/bert")
     parser.add_argument("--data-dir", type=str, default=default_data_dir)
     parser.add_argument("--outdir", type=str, default=default_outdir)
     parser.add_argument("--epochs", type=int, default=3)

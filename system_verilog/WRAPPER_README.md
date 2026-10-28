@@ -156,10 +156,10 @@ The runner script [`run_unified_accelerator.sh`](file:///Users/krishjain/Desktop
 
 | Workload | Raw Input Type | Preprocessor Command | Generated Output |
 | :--- | :--- | :--- | :--- |
-| **Audio CNN** | 16 kHz Mono WAV | `python3 system_verilog/preProcess/preprocess_audio.py <audio.wav> <out.hex>` | 250 rows of 16 signed bytes (`mem/audio_input.hex`) |
-| **GPT LM** | Text Prompt String | `python3 system_verilog/python/verify_tinystories.py --prompt "your text here" --num_tokens 5` | Tokenized prompt IDs (`mem/tinystories/prompt_tokens.mem`) |
-| **BERT** | Sentence String | `python3 system_verilog/python/test_sst2.py --text "your text here"` | 32 token IDs (`mem/sst2/input_tokens.mem`) |
-| **MLP / LeNet** | Image / NumPy | `python3 system_verilog/python/export_mlp_tables.py` | 16-byte packed hex words |
+| **Audio CNN** | 16 kHz Mono WAV | `python3 system_verilog/preProcess/preprocess_audio.py <audio.wav> <out.hex>` | 250 rows of 16 signed bytes (`mem/audio/audio_input.hex`) |
+| **GPT LM** | Text Prompt String | `python3 system_verilog/python/verify_tinystories.py --prompt "your text here" --num_tokens 5` | Tokenized prompt IDs (`mem/gpt/prompt_tokens.mem`) |
+| **BERT** | Sentence String | `python3 system_verilog/python/test_sst2.py --text "your text here"` | 32 token IDs (`mem/bert/input_tokens.mem`) |
+| **MLP / LeNet** | Image / NumPy | `python3 system_verilog/python/weight_gen/export_mlp_tables.py` | 16-byte packed hex words |
 
 ### 6.3 Hardware Bus Protocol (RTL / Testbench Integration)
 

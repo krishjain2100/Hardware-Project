@@ -6,7 +6,7 @@ set -e
 cd "$(dirname "$0")"
 
 echo "==> 1. Generating classifier weights and biases"
-python3 python/gen_classifier_weights.py --outdir /tmp
+python3 python/weight_gen/gen_classifier_weights.py --outdir mem/blocks/classifier
 
 echo "==> 2. Compiling classifier_head RTL & Testbench"
 iverilog -g2012 -I include -s tb_classifier_head \

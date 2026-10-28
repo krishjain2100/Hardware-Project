@@ -24,16 +24,16 @@ module tb_lenet_image #(
     end
     lenet #(.P(P),.K_PAR(K_PAR),.C1_SHIFT(0),.C2_SHIFT(2),
       .C3_SHIFT(4),.FC1_SHIFT(3),
-      .C1_W_FILE("system_verilog/mem/trained_lenet/p8_k5/tb_c1_weights.hex"),
-      .C1_B_FILE("system_verilog/mem/trained_lenet/p8_k5/tb_c1_bias.hex"),
-      .C2_W_FILE("system_verilog/mem/trained_lenet/p8_k5/tb_c2_weights.hex"),
-      .C2_B_FILE("system_verilog/mem/trained_lenet/p8_k5/tb_c2_bias.hex"),
-      .C3_W_FILE("system_verilog/mem/trained_lenet/p8_k5/tb_c3_weights.hex"),
-      .C3_B_FILE("system_verilog/mem/trained_lenet/p8_k5/tb_c3_bias.hex"),
-      .FC1_W_FILE("system_verilog/mem/trained_lenet/p8_k5/tb_fc1_weights.hex"),
-      .FC1_B_FILE("system_verilog/mem/trained_lenet/p8_k5/tb_fc1_bias.hex"),
-      .FC2_W_FILE("system_verilog/mem/trained_lenet/p8_k5/tb_fc2_weights.hex"),
-      .FC2_B_FILE("system_verilog/mem/trained_lenet/p8_k5/tb_fc2_bias.hex")) dut(.*);
+      .C1_W_FILE("system_verilog/mem/lenet/trained/p8_k5/tb_c1_weights.hex"),
+      .C1_B_FILE("system_verilog/mem/lenet/trained/p8_k5/tb_c1_bias.hex"),
+      .C2_W_FILE("system_verilog/mem/lenet/trained/p8_k5/tb_c2_weights.hex"),
+      .C2_B_FILE("system_verilog/mem/lenet/trained/p8_k5/tb_c2_bias.hex"),
+      .C3_W_FILE("system_verilog/mem/lenet/trained/p8_k5/tb_c3_weights.hex"),
+      .C3_B_FILE("system_verilog/mem/lenet/trained/p8_k5/tb_c3_bias.hex"),
+      .FC1_W_FILE("system_verilog/mem/lenet/trained/p8_k5/tb_fc1_weights.hex"),
+      .FC1_B_FILE("system_verilog/mem/lenet/trained/p8_k5/tb_fc1_bias.hex"),
+      .FC2_W_FILE("system_verilog/mem/lenet/trained/p8_k5/tb_fc2_weights.hex"),
+      .FC2_B_FILE("system_verilog/mem/lenet/trained/p8_k5/tb_fc2_bias.hex")) dut(.*);
     task automatic load_image(input integer image_id);
         begin
             for (int i=0;i<IG;i++) begin
@@ -74,8 +74,8 @@ module tb_lenet_image #(
 
     initial begin
         if (IMAGES<1 || IMAGES>2) $fatal(1,"this top supports one or two images");
-        $readmemh("system_verilog/mem/tb_custom_input0.hex",image0);
-        if (IMAGES==2) $readmemh("system_verilog/mem/tb_custom_input1.hex",image1);
+        $readmemh("system_verilog/mem/lenet/tb_custom_input0.hex",image0);
+        if (IMAGES==2) $readmemh("system_verilog/mem/lenet/tb_custom_input1.hex",image1);
         in_group_addr='0;in_group_mask='1;in_group_data='0;out_group_addr='0;
         repeat(3) @(negedge clk);
         reset=0;

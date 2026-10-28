@@ -19,7 +19,7 @@ if [[ ${#images[@]} -lt 1 || ${#images[@]} -gt 2 ]]; then
   echo "This RTL runner supports one or two images at a time." >&2
   exit 2
 fi
-WEIGHTS=system_verilog/mem/trained_lenet/p8_k5
+WEIGHTS=system_verilog/mem/lenet/trained/p8_k5
 if [[ ! -f "$WEIGHTS/metrics.json" ]]; then
   echo "Trained ROMs missing. Run bash system_verilog/run_train_weights.sh --download first." >&2
   exit 1
@@ -41,7 +41,7 @@ fi
 
 for image_id in "${!images[@]}"; do
   "$IMAGE_PYTHON" system_verilog/python/prepare_lenet_image.py "${images[$image_id]}" \
-    --out "system_verilog/mem/tb_custom_input${image_id}.hex" "${image_options[@]}"
+    --out "system_verilog/mem/lenet/tb_custom_input${image_id}.hex" "${image_options[@]}"
 done
 iverilog -g2012 -s tb_lenet_image -Ptb_lenet_image.IMAGES="${#images[@]}" -I system_verilog/include \
   -o /tmp/tb_lenet_image.vvp system_verilog/tb/tb_lenet_image.sv system_verilog/rtl/*.sv

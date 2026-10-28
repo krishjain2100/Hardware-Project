@@ -117,7 +117,7 @@ def main():
     ap.add_argument("--wo-mult", type=int, default=1)
     ap.add_argument("--wo-shift", type=int, default=3)
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--outdir", type=str, default="/tmp/mhsa_sv")
+    ap.add_argument("--outdir", type=str, default="mem/blocks/mhsa")
     args = ap.parse_args()
 
     T = args.seq_len

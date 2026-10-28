@@ -3,7 +3,7 @@
 from pathlib import Path
 import argparse,sys,wave
 import numpy as np
-ROOT=Path(__file__).resolve().parents[1]; MEM=ROOT/"mem"; SAMPLE=ROOT/"preProcess"/"samples"
+ROOT=Path(__file__).resolve().parents[2]; MEM=ROOT/"mem"/"audio"; SAMPLE=ROOT/"preProcess"/"samples"
 sys.path.insert(0,str(ROOT/"preProcess")); from preprocess_audio import preprocess,write_packed_hex,SR
 ap=argparse.ArgumentParser(description="Generate packed audioCNN vectors")
 ap.add_argument("wav",nargs="?",help="WAV to evaluate; default is the generated offline sample")
@@ -76,7 +76,7 @@ def biases(path,b,lanes):
       lines.append(f"{word:0{8*lanes}x}")
     path.write_text("\n".join(lines)+"\n")
 
-MEM.mkdir(exist_ok=True)
+MEM.mkdir(parents=True,exist_ok=True)
 if args.wav:
     wav=Path(args.wav)
 else:

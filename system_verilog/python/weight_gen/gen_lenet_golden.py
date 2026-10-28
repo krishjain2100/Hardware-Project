@@ -4,8 +4,8 @@ from pathlib import Path
 import argparse
 import random
 
-MEM = Path(__file__).resolve().parents[1] / "mem"
-MEM.mkdir(exist_ok=True)
+MEM = Path(__file__).resolve().parents[2] / "mem" / "lenet"
+MEM.mkdir(parents=True, exist_ok=True)
 P = 16
 KP = 1      # conv reduction terms per ROM row, set from --kpar
 KP_BY_LAYER = {}

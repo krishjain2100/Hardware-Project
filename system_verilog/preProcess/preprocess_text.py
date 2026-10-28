@@ -203,7 +203,7 @@ def main():
     ap.add_argument("--vocab-size", type=int, default=2048,
                     help="Vocabulary size (default: 2048)")
     ap.add_argument("--vocab-file", type=str, default=None,
-                    help="Path to vocab.json (default: checks out-dir/vocab.json then mem/sst2/vocab.json)")
+                    help="Path to vocab.json (default: checks out-dir/vocab.json then mem/bert/vocab.json)")
     ap.add_argument("--print-sv", action="store_true",
                     help="Print SystemVerilog assignment syntax to stdout")
     args = ap.parse_args()
@@ -216,7 +216,7 @@ def main():
     vocab_file = args.vocab_file
     if not vocab_file:
         cand1 = os.path.join(args.out_dir, "vocab.json")
-        cand2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../mem/sst2/vocab.json")
+        cand2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../mem/bert/vocab.json")
         if os.path.exists(cand1):
             vocab_file = cand1
         elif os.path.exists(cand2):

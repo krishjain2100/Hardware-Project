@@ -20,7 +20,7 @@ GEN_TOKENS="${4:-5}"
 
 DATA_DIR="data/tinystories"
 DATA_FILE="$DATA_DIR/TinyStories-subset.txt"
-MEM_DIR="mem/tinystories"
+MEM_DIR="mem/gpt"
 VOCAB_FILE="$DATA_DIR/vocab.json"
 
 mkdir -p "$DATA_DIR"
@@ -52,7 +52,7 @@ if [ ! -f "$DATA_FILE" ]; then
 fi
 
 echo "==> Starting PyTorch Training & Weight Export..."
-$PYTHON_BIN python/train_tinystories.py \
+$PYTHON_BIN python/weight_gen/train_tinystories.py \
     --data-file "$DATA_FILE" \
     --vocab-file "$VOCAB_FILE" \
     --outdir "$MEM_DIR" \

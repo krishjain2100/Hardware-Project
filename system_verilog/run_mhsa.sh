@@ -14,10 +14,10 @@ P=${4:-16}
 PROJ_SHIFT=${5:-1}
 SCALE_SHIFT=${6:-7}
 WO_SHIFT=${7:-3}
-OUTDIR=/tmp/mhsa_sv
+OUTDIR=mem/blocks/mhsa
 
 echo "==> 1. Generating MHSA weights and golden outputs: SEQ_LEN=$SEQ D_MODEL=$DM NUM_HEADS=$HEADS P=$P PROJ_SHIFT=$PROJ_SHIFT SCALE_SHIFT=$SCALE_SHIFT WO_SHIFT=$WO_SHIFT"
-python3 python/gen_mhsa_weights.py \
+python3 python/weight_gen/gen_mhsa_weights.py \
     --seq-len "$SEQ" --d-model "$DM" --num-heads "$HEADS" --p "$P" \
     --proj-shift "$PROJ_SHIFT" --scale-shift "$SCALE_SHIFT" --wo-shift "$WO_SHIFT" \
     --outdir "$OUTDIR"

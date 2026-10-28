@@ -22,7 +22,7 @@ fi
 echo "================================================================================"
 echo "==> Training BERT Transformer on SST-2 with PyTorch ($PYTHON)"
 echo "================================================================================"
-$PYTHON python/train_bert.py "$@"
+$PYTHON python/weight_gen/train_bert.py "$@"
 
 echo "================================================================================"
 echo "==> Training and RTL Memory Export Complete!"

@@ -209,7 +209,7 @@ Benchmarking the exact same prompt with 6 prompt tokens + 2 generated tokens:
 
 ### 8.1 Training on Microsoft TinyStories
 * **Dataset**: Real children's story corpus ([`data/tinystories/TinyStories-subset.txt`](data/tinystories/TinyStories-subset.txt)).
-* **Training Script**: [`python/train_tinystories.py`](python/train_tinystories.py) trains with AdamW, Cosine Annealing learning rate schedule, and gradient clipping.
+* **Training Script**: [`python/weight_gen/train_tinystories.py`](python/weight_gen/train_tinystories.py) trains with AdamW, Cosine Annealing learning rate schedule, and gradient clipping.
 * **Calibrated INT8 Quantization**:
   * **Dynamic Range Preservation**: LayerNorm right-shift is calibrated to `4` (`GPT_LN1_SHIFT = 4`, `GPT_LN2_SHIFT = 4`), scaling normalized activations to $S_x = 16.0$ ($\sigma \approx 16.0$, dynamic range $[-48, +48]$). This prevents the activation collapse to $[-2, +2]$ that occurs with uncalibrated post-processing.
   * **Smooth Softmax Exponentials**: [`rtl/exp_rom.sv`](rtl/exp_rom.sv) uses a fractional step size `STEP_SIZE = 0.125` ($1/8$), ensuring attention score differences $\Delta \ge 6$ do not prematurely collapse to zero.
@@ -274,12 +274,13 @@ system_verilog/
 ├── tb/
 │   └── tb_gpt_decoder_top.sv      # SystemVerilog verification testbench
 ├── python/
-│   ├── train_tinystories.py       # PyTorch training, tokenizer, quantization, & emulator
+│   ├── weight_gen/
+│   │   └── train_tinystories.py   # PyTorch training, tokenizer, quantization, & emulator
 │   └── verify_tinystories.py      # Golden reference generator for any input prompt
 ├── data/tinystories/
 │   ├── TinyStories-subset.txt     # Downloaded TinyStories text corpus
 │   └── vocab.json                 # 512-word vocabulary mapping
-├── mem/tinystories/               # Generated INT8 & INT32 hex memory tables
+├── mem/gpt/               # Generated INT8 & INT32 hex memory tables
 ├── train_tinystories.sh           # Standalone training script
 ├── verify_tinystories.sh          # Fast hardware inference & verification script (~4s)
 └── run_gpt_top.sh                 # Full benchmark runner (kv_cache=0 vs. kv_cache=1)
