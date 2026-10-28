@@ -14,3 +14,4 @@ system_verilog/preProcess/samples/
 system_verilog/data/
 *.pt
 *DS_*
+benchmark_results/

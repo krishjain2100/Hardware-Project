@@ -64,6 +64,9 @@ report_utilization -hierarchical -file [file join $output_dir utilization_hierar
 report_utilization -file [file join $output_dir utilization.rpt]
 set utilization_text [report_utilization -return_string]
 report_timing_summary -delay_type max -max_paths 10 -file [file join $output_dir timing_summary.rpt]
+report_high_fanout_nets -timing -load_types -max_nets 50 -file [file join $output_dir high_fanout.rpt]
+report_clock_utilization -file [file join $output_dir clock_utilization.rpt]
+report_power -file [file join $output_dir power_vectorless.rpt]
 
 set timing_path [get_timing_paths -delay_type max -max_paths 1]
 set wns "NA"
