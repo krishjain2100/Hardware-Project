@@ -78,6 +78,7 @@ module tb_layernorm;
         int var_sum;
         int var_x;
         int rsqrt_idx;
+        int rsqrt_shift;
         int rsqrt_q88;
         real rsqrt_real;
         int expected_out[P];
@@ -96,7 +97,19 @@ module tb_layernorm;
         end
         var_x = var_sum / D;
 
-        rsqrt_idx = (var_x < ROM_DEPTH) ? var_x : (ROM_DEPTH - 1);
+        if (var_x < ROM_DEPTH) begin
+            rsqrt_idx   = var_x;
+            rsqrt_shift = 0;
+        end else if ((var_x >>> 2) < ROM_DEPTH) begin
+            rsqrt_idx   = var_x >>> 2;
+            rsqrt_shift = 1;
+        end else if ((var_x >>> 4) < ROM_DEPTH) begin
+            rsqrt_idx   = var_x >>> 4;
+            rsqrt_shift = 2;
+        end else begin
+            rsqrt_idx   = ROM_DEPTH - 1;
+            rsqrt_shift = 2;
+        end
         rsqrt_real = 256.0 / $sqrt(real'(rsqrt_idx + EPSILON));
         rsqrt_q88 = $rtoi(rsqrt_real + 0.5);
 
@@ -105,11 +118,11 @@ module tb_layernorm;
             int prod, round_offset, shifted, sat;
             int g, b;
 
-            g = use_override ? int'($signed(g_in[i])) : 1;
+            g = use_override ? int'($signed(g_in[i])) : 16;
             b = use_override ? int'($signed(b_in[i])) : 0;
 
             diff = int'($signed(vec_in[i])) - mean_x;
-            norm_val = diff * rsqrt_q88;
+            norm_val = (diff * rsqrt_q88) >>> rsqrt_shift;
             scaled_val = (norm_val * g) + b;
 
             // post_proc round-half-up and saturation

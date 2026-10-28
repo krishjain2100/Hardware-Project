@@ -23,8 +23,8 @@ def post_proc(val, mult=1, shift=0):
     return clamp8(shifted)
 
 
-def exp_lut(diff_mag, scale=127.0):
-    val = scale * math.exp(-float(diff_mag))
+def exp_lut(diff_mag, scale=127.0, step=0.125):
+    val = scale * math.exp(-float(diff_mag) * step)
     return int(round(val))
 
 

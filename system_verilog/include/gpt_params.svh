@@ -41,7 +41,7 @@
 // Multi-Head Causal Self-Attention (MHSA):
 `define GPT_PROJ_MULT         17'sd1 // Q, K, V projection multiplier
 `define GPT_PROJ_SHIFT        6'd5   // Q, K, V projection arithmetic right shift (cancels S_w = 32)
-`define GPT_SCALE_SHIFT       4      // Q * K^T scaling (scale 256 >> 4 = 16)
+`define GPT_SCALE_SHIFT       7      // (S_Q * S_K * sqrt(d_k)) / (1 / EXP_STEP_SIZE) = (16 * 16 * 4) / 8 = 128 -> shift >> 7
 `define GPT_DIV_SCALE_BITS    15     // Softmax fixed-point reciprocal precision
 `define GPT_SOFTMAX_MULT      17'sd127 // Softmax scaling multiplier
 `define GPT_WO_MULT           17'sd1 // Output projection W_O multiplier
@@ -49,7 +49,7 @@
 
 // LayerNorm 1 & Residual 1:
 `define GPT_LN1_MULT          17'sd1 // LayerNorm 1 post_proc multiplier
-`define GPT_LN1_SHIFT         6'd4   // Cancels 4 bits of rsqrt Q8.8, leaving scale 16.0 (dynamic range [-48, 48])
+`define GPT_LN1_SHIFT         6'd8   // Cancels Q8.8 rsqrt, leaving Q3.4 gamma scale 16.0 (dynamic range [-48, 48])
 `define GPT_LN_EPSILON        1      // Variance stabilization epsilon
 
 // Feed-Forward Network (FFN):
@@ -60,7 +60,7 @@
 
 // LayerNorm 2 & Residual 2:
 `define GPT_LN2_MULT          17'sd1 // LayerNorm 2 post_proc multiplier
-`define GPT_LN2_SHIFT         6'd4   // Cancels 4 bits of rsqrt Q8.8, leaving scale 16.0
+`define GPT_LN2_SHIFT         6'd8   // Cancels Q8.8 rsqrt, leaving Q3.4 gamma scale 16.0
 
 // Final Language Model Head (LM_HEAD):
 `define GPT_LM_HEAD_MULT      17'sd1 // LM Head projection multiplier

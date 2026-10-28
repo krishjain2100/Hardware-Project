@@ -31,15 +31,27 @@ def rsqrt_q88(variance, epsilon=1):
     return int(round(val))
 
 
+def rsqrt_lookup(var_val, epsilon=1, rom_depth=1024):
+    if var_val < rom_depth:
+        idx, r_shift = var_val, 0
+    elif (var_val >> 2) < rom_depth:
+        idx, r_shift = var_val >> 2, 1
+    elif (var_val >> 4) < rom_depth:
+        idx, r_shift = var_val >> 4, 2
+    else:
+        idx, r_shift = rom_depth - 1, 2
+    return rsqrt_q88(idx, epsilon=epsilon), r_shift
+
+
 def layernorm_row(row, gamma, beta, epsilon=1, mult=1, shift=8):
     d = len(row)
     mean = c_div(sum(row), d)
     diff = [v - mean for v in row]
     var_val = c_div(sum(df * df for df in diff), d)
-    rsqrt = rsqrt_q88(min(var_val, 1023), epsilon=epsilon)
+    rsqrt, r_shift = rsqrt_lookup(var_val, epsilon=epsilon)
     out = []
     for i in range(d):
-        norm = diff[i] * rsqrt
+        norm = (diff[i] * rsqrt) >> r_shift
         scaled = (norm * gamma[i]) + beta[i]
         out.append(post_proc(scaled, mult=mult, shift=shift))
     return out
@@ -84,7 +96,7 @@ def main():
     Token_ROM = rand_mat(rng, V, DM, -scale, scale)
     Pos_ROM   = rand_mat(rng, T, DM, -scale, scale)
 
-    gamma = [1] * DM
+    gamma = [16] * DM
     beta  = [0] * DM
 
     token_ids = [rng.randint(0, V - 1) for _ in range(T)]
