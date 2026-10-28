@@ -801,3 +801,198 @@ run `benchmark_module_synth.tcl` with
 `-tclargs xcu250-figd2104-2L-e lenet 8 10.0 <out> 5 1 5 8 5` or
 `... <out> 8 1 8 8 8`, using the matching ROM snapshot directories
 `benchmark_mem_sweeps/lenet/p8_k5_8_5_lb/` and `p8_k8_lb/`.
+
+## Conv2 output-channel group tiling
+
+`C2_GROUP_PAR` allows simultaneous `P`-lane output-channel groups of Conv2.
+The implementation shares Conv2's activation line buffer and window among
+independent MAC engines. Each engine has its own weight read; completed groups
+are held briefly and emitted in `(position, group)` order to the existing
+requantization, ReLU, pool, and banked interlayer buffers. The parameter is
+active when all Conv2 groups fit; otherwise the original serial engine is
+used. This is channel tiling, not a register-only pipeline and not spatial
+tiling. At `P=6`, Conv2 has three groups and `C2_GROUP_PAR=3` uses three
+engines. At `P=8`, it has two groups and the same setting uses two engines.
+
+All rows below use separate random image fixtures and one set of random,
+reduction-dependent weights. The self-checking RTL test compares both Pool1
+and Pool2 maps and both output vectors with Python goldens; the Python
+validator independently checks every logit. The `P=6` serial Conv2 is slow
+enough that Conv1 and Conv2 do not overlap within its second image, so that
+one run disables only the *second-image Conv1/Conv2 overlap* assertion. The
+cross-image overlap assertion and all correctness checks still run.
+
+| P | Conv K_PAR | Conv2 group engines | First image (cycles) | A→B completion spacing (cycles) | Both results from A start (cycles) | Correctness |
+|---:|---|---:|---:|---:|---:|---|
+| 6 | 5/5/5 | 1 | 14,107 | 9,111 | 23,218 | Both images PASS |
+| 6 | 5/5/5 | 3 | 8,110 | 4,175 | 12,285 | Both images PASS |
+| 8 | 8/8/8 | 1 | 7,872 | 4,175 | 12,047 | Both images PASS |
+| 8 | 8/8/8 | 2 (`C2_GROUP_PAR=3`) | 6,630 | 4,175 | 10,805 | Both images PASS |
+
+At `P=8`, tiling saves 1,242 first-image cycles (15.8%) and 1,242 cycles
+for the two-image batch (10.3%), but **does not reduce completion spacing**.
+Conv1/Pool1 still takes 4,175 cycles and sets the observed two-image rate.
+At `P=6`, three groups show the mechanism: first-image latency falls 42.5%
+and completion spacing falls 54.2%; neither is a threefold end-to-end gain.
+Sustained many-image throughput remains unmeasured.
+
+Reproduce the simulation rows with:
+
+```bash
+bash system_verilog/run_lenet_pipeline.sh 6 5 5 5 5 1 0
+bash system_verilog/run_lenet_pipeline.sh 6 5 5 5 5 3
+bash system_verilog/run_lenet_pipeline.sh 8 8 8 8 8 1
+bash system_verilog/run_lenet_pipeline.sh 8 8 8 8 8 3
+```
+
+### Full-top synthesis and capacity (2026-10-29)
+
+Fresh, sequential Vivado 2022.1 synthesis of the complete `lenet` top on
+`xcu250-figd2104-2L-e`, constrained to 10.000 ns. Both runs use one exact
+RTL and ROM snapshot; only `C2_GROUP_PAR` changes. Both pass the deterministic
+one-image golden test and the random two-image pooled-map/logit tests. The
+untiled baseline reproduces the previous `8/8/8` synthesis counts exactly.
+No synthesis errors or critical warnings appear in either log.
+
+| `P=8`, K_PAR 8/8/8 | First image (cycles) | A→B spacing (cycles) | LUTs | FFs | BRAM tiles | DSPs | WNS (ns) | Critical path (ns) | Estimated Fmax (MHz) | Vectorless dynamic power (W) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Conv2 groups serial (`C2_GROUP_PAR=1`) | 7,872 | 4,175 | 20,870 | 12,929 | 51.5 | 60 | +3.380 | 6.620 | 151.06 | 0.529 |
+| Conv2 groups parallel (`C2_GROUP_PAR=3`, 2 active) | **6,630** | 4,175 | 26,385 | 14,285 | 59 | 60 | +3.802 | 6.198 | **161.34** | 0.634 |
+
+The first-image controller trace assigns concurrent Conv2 work to the
+Conv1/Pool1 interval and counts only the Conv2 work left afterward:
+
+| Exclusive first-image stage | Serial groups (cycles) | Parallel groups (cycles) |
+|---|---:|---:|
+| Conv1 + Pool1, concurrent with early Conv2 | 4,175 | 4,175 |
+| Pool1 standalone | 0 | 0 |
+| Conv2 residual after Conv1 | 1,368 | 126 |
+| Pool2 standalone | 0 | 0 |
+| Conv3 | 813 | 813 |
+| FC1 | 1,332 | 1,332 |
+| FC2 | 180 | 180 |
+| Control | 4 | 4 |
+| **Total** | **7,872** | **6,630** |
+
+The tiled candidate saves 1,242 first-image cycles but adds 5,515 LUTs
+(26.4%), 1,356 FFs (10.5%), and 7.5 BRAM tiles (14.6%). DSP use is
+unchanged. The measured post-synthesis timing improvement is 0.422 ns WNS;
+vectorless dynamic power is 0.105 W higher per copy. These are unrouted
+timing and estimated power figures.
+
+The table below uses device capacities of 1,728,000 LUTs, 3,456,000 FFs,
+2,688 BRAM tiles, and 12,288 DSPs. Each resource limit is the floor of
+capacity divided by one-copy use, and max copies is the minimum. Rate bounds
+multiply max copies by clock frequency / **observed two-image spacing**. They
+are arithmetic estimates, not measured many-copy or sustained throughput.
+
+| Conv2 group engines | LUT-limited copies | FF-limited copies | BRAM-limited copies | DSP-limited copies | Max copies | Limiting resource | Per-copy inf/s at estimated Fmax | Max inf/s at estimated Fmax | Max inf/s at 100 MHz |
+|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|
+| **1** | 82 | 267 | 52 | 204 | **52** | BRAM | 36,181 | **1,881,434** | **1,245,509** |
+| 2 (`C2_GROUP_PAR=3`) | 65 | 241 | 45 | 204 | **45** | BRAM | 38,645 | 1,739,020 | 1,077,844 |
+
+**Decision: retain the untiled `8/8/8` design for the chip-throughput goal.**
+The tiled design's estimated Fmax rises 6.8%, but its BRAM copy bound falls
+13.5%; the resulting estimated chip-wide rate is 7.6% lower at each design's
+own Fmax and 13.5% lower at 100 MHz. Group tiling remains an option when
+first-image latency matters more than the number of copies. More useful for
+throughput would be spatial work on the 4,175-cycle Conv1/Pool1 stage, with
+the extra window/read bandwidth and ordered output merging measured explicitly.
+
+Raw `summary.csv`, utilization, timing, vectorless power, hierarchy reports,
+checkpoints, and logs for both runs are retained in
+`benchmark_results/lenet_group_tiling_p8_20261029/`. The transferred source
+archive has SHA-256
+`48026844f788b1bc31a0bb9f1bb951ae0b6fe8f78b22c6b37675111173f86c1f`.
+The launch Git HEAD was `7e3443e686e3dfe619979cdaaa8705444d5fc208`
+with the working-tree RTL changes captured in that archive. Reproduce the
+two full-top runs with `benchmark_module_synth.tcl` arguments:
+
+```text
+xcu250-figd2104-2L-e lenet 8 10.0 <out> 8 1 8 8 8 1
+xcu250-figd2104-2L-e lenet 8 10.0 <out> 8 1 8 8 8 3
+```
+
+Both use `benchmark_mem_sweeps/lenet/p8_k8_lb/`. Routing, real multicopy
+placement, sustained many-image traffic, and board power were not measured.
+
+## Flip-flop activation storage experiment
+
+The six writable input, Pool1, and Pool2 banks can be selected as register
+arrays with `FF_ACTIVATION_RAM=1`. The default `0` keeps their block RAM
+mapping. This changes storage implementation only: both settings retain the
+same synchronous read and write behavior, Conv2 group tiling, weights,
+controller, and 10 ns synthesis constraint. The goal is to spend some of the
+abundant FF capacity to reduce BRAM use. Register-backed arrays also need
+read-selection and write-enable logic, so LUT count and timing must be
+measured. AMD's [`RAM_STYLE` reference](https://docs.amd.com/r/2024.1-English/ug912-vivado-properties/RAM_STYLE)
+documents the `registers` setting for inferred RAM.
+
+The random two-image RTL/Python regression passes with `P=8`, K_PAR
+`8/8/8`, `C2_GROUP_PAR=3`, and `FF_ACTIVATION_RAM=1`: first-image latency
+6,630 cycles, completion spacing 4,175 cycles, and both pooled maps and
+logit vectors match their separate goldens. This experiment is compared
+against a fresh `FF_ACTIVATION_RAM=0` synthesis from the same source archive;
+the earlier serial-versus-tiled synthesis tables above are retained intact.
+
+### Matched full-top synthesis (2026-10-29)
+
+Fresh, sequential Vivado 2022.1 synthesis of the complete top on
+`xcu250-figd2104-2L-e` with a 10.000 ns constraint. Both runs use the
+same RTL source archive, ROM files, `P=8`, `K_PAR=8/8/8`, and
+`C2_GROUP_PAR=3` (two active channel-group engines). Only
+`FF_ACTIVATION_RAM` changes. Each setting passes the random two-image
+Python/RTL pooled-map and logit checks at 6,630-cycle first latency and
+4,175-cycle completion spacing; the register-backed setting also passes the
+deterministic one-image test. No errors or critical warnings appear in the
+Vivado logs. The register-backed run has expected `Synth 8-4767` warnings
+confirming that the specified banks are mapped to registers.
+
+| Activation banks | First image (cycles) | A→B spacing (cycles) | LUTs | FFs | BRAM tiles | DSPs | WNS (ns) | Critical path (ns) | Estimated Fmax (MHz) | Vectorless dynamic power (W) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Block RAM (`FF_ACTIVATION_RAM=0`) | 6,630 | 4,175 | 26,385 | 14,285 | 59 | 60 | +3.802 | 6.198 | 161.34 | 0.634 |
+| Registers (`FF_ACTIVATION_RAM=1`) | 6,630 | 4,175 | 37,024 | 52,812 | **53** | 60 | +4.067 | 5.933 | **168.55** | 0.738 |
+
+Register storage saves six BRAM tiles while adding 38,527 FFs and 10,639
+LUTs. The FFs hold the six activation banks; the extra LUTs implement read
+selection and writes. Dynamic power rises 0.104 W per copy in the vectorless
+estimate. The post-synthesis critical path improves by 0.265 ns, but this is
+not a routed timing result.
+
+| Activation banks | LUT-limited copies | FF-limited copies | BRAM-limited copies | DSP-limited copies | Max copies | Limiting resource | Per-copy inf/s at estimated Fmax | Max inf/s at estimated Fmax | Max inf/s at 100 MHz |
+|---|---:|---:|---:|---:|---:|---|---:|---:|---:|
+| Block RAM | 65 | 241 | 45 | 204 | **45** | BRAM | 38,645 | 1,739,020 | 1,077,844 |
+| Registers | 46 | 65 | 50 | 204 | **46** | LUT | 40,371 | **1,857,065** | **1,101,796** |
+
+The capacity arithmetic uses the same device totals and observed two-image
+spacing as the previous table; it does not measure a sustained many-image or
+multicopy implementation. The FF-backed design improves the tiled candidate's
+resource-bound rate by 6.8% at estimated Fmax. Compared with the **untiled**
+`8/8/8` design retained above, it is still 1.3% lower at each design's
+estimated Fmax and 11.5% lower at the fixed 100 MHz constraint. Thus the
+untiled `8/8/8` remains the selected chip-throughput configuration, while
+register-backed tiled Conv2 offers the shorter first-image latency.
+
+Raw reports, checkpoints, logs, and both two-image transcripts are retained
+in `benchmark_results/lenet_ff_activation_p8_20261029/`. Source archive
+SHA-256:
+`2693460ffb71bfeac87f2240b48ae7c433fae4317412577b9b7c72b8ea767d`.
+The launch Git HEAD was `7e3443e686e3dfe619979cdaaa8705444d5fc208`;
+the archive captures the working-tree RTL and memory snapshot used for both
+runs.
+Report archive SHA-256:
+`edcbc6e248ea4c77ba4250bfa91f651eb451b1c73005ce7f1b41b37cbeccef40`.
+Reproduce the matched synthesis with these Tcl arguments and the common
+`benchmark_mem_sweeps/lenet/p8_k8_lb/` ROM snapshot:
+
+```text
+xcu250-figd2104-2L-e lenet 8 10.0 <out> 8 1 8 8 8 3 0
+xcu250-figd2104-2L-e lenet 8 10.0 <out> 8 1 8 8 8 3 1
+```
+
+Reproduce the two-image checks with:
+
+```bash
+bash system_verilog/run_lenet_pipeline.sh 8 8 8 8 8 3 1 0
+bash system_verilog/run_lenet_pipeline.sh 8 8 8 8 8 3 1 1
+```

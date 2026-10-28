@@ -115,6 +115,30 @@ output channels or neurons are evaluated together.
 
 ## Current repository state
 
+The optimization ideas and their origins are collected in [ideas.md](../ideas.md).
+The current `P=8` Conv1/Conv2 pipeline has 4,175 cycles between the two
+checked image completions; Conv1 is the throughput limit. An experimental
+`C2_GROUP_PAR` parameter allows parallel Conv2 output-channel groups when
+all groups fit. At `P=6`, `C2_GROUP_PAR=3` runs three group MACs on one
+shared window; use `bash system_verilog/run_lenet_pipeline.sh 6 5 5 5 5 3`
+to compare against the default single-group engine. See
+[the tiling benchmark](LENET_BENCHMARK.md#conv2-output-channel-group-tiling)
+for validated results and synthesis caveats.
+
+At `P=8, K_PAR=8/8/8`, Conv2 group tiling reduces first-image latency from
+7,872 to 6,630 cycles, but spacing remains 4,175 cycles. Full-top synthesis
+raises BRAM from 51.5 to 59 tiles and LUTs from 20,870 to 26,385, reducing
+the BRAM-limited copy count from 52 to 45. Keep the untiled `8/8/8` setting
+for the chip-throughput objective; set `C2_GROUP_PAR=3` to study the
+first-image latency tradeoff.
+
+`FF_ACTIVATION_RAM=1` maps the six writable activation banks to registers
+in the tiled setting. The fresh full-top synthesis drops BRAM from 59 to 53
+tiles, but LUTs rise from 26,385 to 37,024 and the copy limit moves only
+45 → 46. Estimated-Fmax resource arithmetic gives 1.86M inferences/s,
+still below the untiled `8/8/8` bound of 1.88M. The matched reports and
+two-image transcripts are in [the FF storage benchmark](LENET_BENCHMARK.md#flip-flop-activation-storage-experiment).
+
 The complete `rtl/lenet.sv` path is connected and its ten final logits are
 validated against `python/gen_lenet_golden.py`.
 
@@ -234,15 +258,17 @@ pack model weights.
 ```bash
 bash system_verilog/run_lenet_pipeline.sh 8 5
 bash system_verilog/run_lenet_pipeline.sh 8 5 5 8 5
+bash system_verilog/run_lenet_pipeline.sh 8 8 8 8 8 3
 ```
 
 This generates two different image fixtures with one set of weights, puts both
 images in the pipeline, checks both pooled maps and logits in RTL, checks the
 transcript with Python, and prints first-image latency and A→B completion
 spacing. Run from the repository root. The strategy and buffer-bank schedule
-are documented in [PIPELINING](LENET_BENCHMARK.md#pipelining). The optional
-last three arguments select Conv1/Conv2/Conv3 reduction factors separately;
-`5 8 5` balances the two-image throughput at `P=8` in simulation. Synthesis
+are documented in [the pipeline benchmark](LENET_BENCHMARK.md#pipeline-overlap-conv1-and-conv2).
+Arguments 3–5 select the Conv1/Conv2/Conv3 reduction factors separately;
+argument 6 selects Conv2 output-channel group parallelism. `8 8 8` is the
+current synthesis winner among the earlier pipeline configurations. Synthesis
 has not established its resource cost or clock frequency. The trained custom
 image runner below still uses the 5/5/5 ROM layout; this sweep uses separate
 random-weight Python goldens for each reduction layout.
