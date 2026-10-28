@@ -318,11 +318,16 @@ test-set accuracy and compare logits around decision boundaries.
 
 ## Priority 8: sparsity only after measuring it
 
-Although the modules expose `ZERO_SKIP`, LeNet instantiates dense matmul with
-zero skipping disabled. Runtime zero detection without a compressed schedule
-often saves multiplier toggles but not cycles: the controller still visits the
-zero. To reduce latency, store nonzero values and their indices in a format that
-lets the scheduler omit work.
+LeNet currently uses dense convolution scheduling. A tested bitmap scheduler
+skipped only all-zero `K_PAR` chunks, not individual zero values or zero
+weights. That experiment has been removed from the current RTL.
+
+In the historical two-image random RTL fixture at `P=8, K_PAR=5/5/5`, both
+modes matched Python pool maps and logits. Dense and experimental bitmap modes
+both took 10,322 cycles for the first image and 6,111 cycles between
+completions. These are historical simulation results, not measurements of an
+available sparse mode or trained-model speedup. No sparse synthesis comparison
+was made.
 
 Recommended experiment:
 
@@ -342,9 +347,9 @@ trained the RTL-shaped quantized network on 15,000 MNIST images and measured
 93.71% accuracy on all 10,000 test images. After INT8 rounding, C1/C2/C3/FC1/FC2
 weights are 49.3%/52.2%/52.4%/51.9%/51.4% zero. On the test set, output
 activations after C1/C2/C3/FC1 are 63.6%/23.1%/44.2%/47.1% zero. These are
-opportunities to investigate, not cycle savings: `lenet` currently does not
-enable sparse scheduling, and `matmul_v2` rejects its `ZERO_SKIP` mode with
-`STREAM_ROWS`. The checkpoint, ROMs, and exact counts are in the ignored
+opportunities to investigate, not measured savings for the trained model.
+The pre-existing standalone `matmul_v2.ZERO_SKIP` compressed-list mode remains
+separate from LeNet's dense convolution path. The checkpoint, ROMs, and exact counts are in the ignored
 `system_verilog/mem/trained_lenet/p8_k5/` directory; regeneration commands are
 in `system_verilog/README.md`.
 

@@ -1,4 +1,4 @@
-# Audio dataset, preprocessing, RTL and validation (TODO: verify and check once)
+# Audio dataset, preprocessing, RTL and validation
 
 This flow demonstrates that the reusable CNN layers can classify image-like
 audio features. Audio feature extraction runs in Python; the RTL receives a
@@ -74,8 +74,40 @@ Lane zero occupies the least-significant byte of each hexadecimal memory row.
  -> ten signed-int32 logits
 ```
 
-Activations use HWC order. A packed feature-map row contains `P` adjacent
-channels for one spatial position and channel group.
+Activations use HWC order. Input rows hold `P` values; intermediate rows hold
+the producer layer's physical lane count (`PC1` or `PC2`).
+
+### LeNet optimizations carried into AudioCNN
+
+| LeNet technique | AudioCNN implementation |
+|---|---|
+| Counter-based convolution addressing | Shared `convLayer` counters. |
+| `K_PAR` reduction parallelism and layer balancing | Independent `C1_K_PAR`/`C2_K_PAR`; generator packs matching ROM words. |
+| Line buffers and sliding windows | Both convolutions use `conv_line_buffer`. |
+| Fused post-processing, ReLU, pooling | `pool_stream` follows each convolution; no full convolution map. |
+| Valid-lane removal | Physical lanes are limited to each layer's output width. |
+| Layer pipeline | Conv2 starts with Conv1 and reads committed Pool1 rows. |
+
+The historical LeNet `C2_GROUP_PAR` and `FF_ACTIVATION_RAM` experiments are
+not exposed by this checkout's LeNet RTL. Those optional resource tradeoffs
+are not part of the AudioCNN implementation or the cycle measurements below.
+
+Both convolutions use `convLayer`'s counter-based addresses, line buffers,
+sliding windows, and configurable reduction width (`C1_K_PAR` and `C2_K_PAR`,
+both 3 by default). Their post-processed ReLU outputs feed `pool_stream`
+directly, so full Conv1 and Conv2 maps and separate pooling passes are gone.
+Pool1 has independent read and write ports; Conv2 starts with Conv1 and waits
+for committed pooled rows. The `P=16` physical widths are 8 lanes for Conv1,
+16 for Conv2, 16 for FC1, and 10 for FC2. Pool2's odd input shape (17x47)
+discards its unpaired last row and column, as 2x2 valid pooling requires.
+
+The deterministic `run_audio_cnn.sh` regression checks every Pool1 and Pool2
+row and all logits against independently computed Python values. Measured
+single-image dense cycles at `P=16`, `K_PAR=3/3`: 36,302. A removed
+bitmap-based all-zero-chunk experiment measured 34,918 sparse cycles on the
+same synthetic fixture; this is a historical comparison, not a current run
+option. Area, timing, energy, and trained-model accuracy have not been measured
+for this revision.
 
 ### Mask handling
 
@@ -110,12 +142,14 @@ audio_c2_weights.hex       audio_c2_bias.hex
 audio_fc1_weights.hex      audio_fc1_bias.hex
 audio_fc2_weights.hex      audio_fc2_bias.hex
 audio_expected.hex
+audio_pool1_expected.hex   audio_pool2_expected.hex
 audio_reference.npz
 ```
 
 These files are written under `system_verilog/mem/`, which is ignored by Git.
-Weights are packed in output-group, reduction-index, lane order, matching
-`convLayer.sv` and `mlp_core.sv`.
+Convolution weights are packed in output group, kernel row, `K_PAR`-term
+chunk, lane order, matching `convLayer.sv`. FC weights use output group,
+reduction index, lane order.
 
 The current weights are deterministic verification weights, not trained Speech
 Commands weights. They validate memory layout, masks, layer sequencing,
@@ -167,15 +201,15 @@ During simulation, the testbench prints the cycle at which every top-level FSM
 state begins. This makes the per-layer latency and the effect of changing `P`
 visible in the console output.
 
-The testbench compares every signed-int32 logit against
-`audio_expected.hex`. It also writes `audio_rtl_logits.txt`, and
+The testbench compares every pooled row and signed-int32 logit against the
+Python-generated hex files. It also writes `audio_rtl_logits.txt`, and
 `python/validate_audio_cnn.py` independently checks that file against the
 saved Python reference.
 
 A successful run ends with messages similar to:
 
 ```text
-PASS audioCNN Python/RTL logits in 143714 cycles
+PASS audioCNN Python/RTL logits in 36302 cycles
 PASS Python == RTL [...] class ...
 ```
 

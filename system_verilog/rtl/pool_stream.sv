@@ -30,8 +30,9 @@ module pool_stream #(
     localparam int GW = (GROUPS > 1) ? $clog2(GROUPS) : 1;
     localparam int SLW = (SLOTS > 1) ? $clog2(SLOTS) : 1;
 
-    initial if (IN_W % 2 != 0 || IN_H % 2 != 0)
-        $fatal(1, "pool_stream: IN_H and IN_W must be even");
+    // An unpaired last row or column has no 2x2 window and is discarded.
+    initial if (IN_W < 2 || IN_H < 2)
+        $fatal(1, "pool_stream: input must contain a 2x2 window");
 
     logic [XW-1:0] x;
     logic y_odd;

@@ -81,6 +81,12 @@ At `P=16`, Conv1 is 49.9% and Conv2 is 37.0% of total cycles. Conv1 stops improv
 
 ### AudioCNN parallelism and stage cycles
 
+The table below records the earlier sequential-pooling RTL revision. The
+current fused, overlapping AudioCNN has separate measured simulation cycles
+and correctness checks in [AUDIO_README.md](AUDIO_README.md). Its resource and
+timing numbers have not yet been remeasured; do not apply the older synthesis
+rows to the new RTL.
+
 All six `P` values match the Python golden logits exactly. For `P=1`, lane-index signals use a one-bit fallback because `$clog2(1)` is zero. Stages are measured from each `*_START` state to the next stage's `*_START`; the one remaining cycle is final controller overhead.
 
 | P | Conv1 | Pool1 | Conv2 | Pool2 | Flatten | FC1 | FC2 | Control | Total | Latency at 100 MHz (ms) | Speedup vs P=2 |

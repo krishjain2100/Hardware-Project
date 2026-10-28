@@ -94,6 +94,11 @@ Pass any mono PCM WAV to validate the same Python/RTL path on real audio:
 sh system_verilog/run_audio_cnn.sh path/to/sample.wav
 ```
 
+AudioCNN now uses the LeNet-style line-buffered, fused-pooling pipeline with
+`C1_K_PAR=C2_K_PAR=3` by default. Conv1 and Conv2 overlap, and each stage uses
+only the output lanes it needs. See [AUDIO_README.md](AUDIO_README.md) for the architecture,
+validation, and measured simulation cycles.
+
 `preProcess/fetch_speech_commands.py` downloads Google's mini Speech Commands
 archive and extracts a configurable small subset. The current weight files are
 deterministic verification parameters; they prove bit-exact Python/RTL
@@ -116,28 +121,13 @@ output channels or neurons are evaluated together.
 ## Current repository state
 
 The optimization ideas and their origins are collected in [ideas.md](../ideas.md).
-The current `P=8` Conv1/Conv2 pipeline has 4,175 cycles between the two
-checked image completions; Conv1 is the throughput limit. An experimental
-`C2_GROUP_PAR` parameter allows parallel Conv2 output-channel groups when
-all groups fit. At `P=6`, `C2_GROUP_PAR=3` runs three group MACs on one
-shared window; use `bash system_verilog/run_lenet_pipeline.sh 6 5 5 5 5 3`
-to compare against the default single-group engine. See
-[the tiling benchmark](LENET_BENCHMARK.md#conv2-output-channel-group-tiling)
-for validated results and synthesis caveats.
-
-At `P=8, K_PAR=8/8/8`, Conv2 group tiling reduces first-image latency from
-7,872 to 6,630 cycles, but spacing remains 4,175 cycles. Full-top synthesis
-raises BRAM from 51.5 to 59 tiles and LUTs from 20,870 to 26,385, reducing
-the BRAM-limited copy count from 52 to 45. Keep the untiled `8/8/8` setting
-for the chip-throughput objective; set `C2_GROUP_PAR=3` to study the
-first-image latency tradeoff.
-
-`FF_ACTIVATION_RAM=1` maps the six writable activation banks to registers
-in the tiled setting. The fresh full-top synthesis drops BRAM from 59 to 53
-tiles, but LUTs rise from 26,385 to 37,024 and the copy limit moves only
-45 → 46. Estimated-Fmax resource arithmetic gives 1.86M inferences/s,
-still below the untiled `8/8/8` bound of 1.88M. The matched reports and
-two-image transcripts are in [the FF storage benchmark](LENET_BENCHMARK.md#flip-flop-activation-storage-experiment).
+The current checkout supports per-layer `K_PAR`. LeNet and AudioCNN use dense
+convolution scheduling; their experimental bitmap-based zero skipping was removed.
+The `C2_GROUP_PAR` and `FF_ACTIVATION_RAM` experiments recorded in
+[the historical benchmark](LENET_BENCHMARK.md) are not exposed by this
+checkout's LeNet RTL, so those reports must not be treated as measurements
+of the current source. AudioCNN ports the available counter, line-buffer,
+reduction, fused-pool, lane-sizing, and layer-overlap techniques.
 
 The complete `rtl/lenet.sv` path is connected and its ten final logits are
 validated against `python/gen_lenet_golden.py`.
@@ -316,11 +306,10 @@ still use shift 0. The exported weights are 49.3%, 52.2%, 52.4%, 51.9%, and
 51.4% zero across C1, C2, C3, FC1, and FC2 after INT8 rounding. On the full
 MNIST test set, the corresponding post-activation zero fractions are 63.6%,
 23.1%, 44.2%, and 47.1% through FC1. These make a useful measured baseline
-for a future sparse experiment. Current LeNet
-convolution instances still wire `ZERO_SKIP=0`, and `matmul_v2` rejects
-`STREAM_ROWS` with `ZERO_SKIP=1`; the zero count is not a measured sparse
-speedup. Compare dense and sparse hardware using the same exported model and
-the same image set when that mode is implemented.
+for a sparse experiment. LeNet and AudioCNN currently use dense convolution
+scheduling. The pre-existing compressed-list `matmul_v2.ZERO_SKIP` mode remains
+available for standalone matrix multiplication with externally prepared
+nonzero activation values and indices at `K_PAR=1`.
 
 Run these commands from the repository root. Always use the same `P` for the
 Python generator and testbench compilation.
