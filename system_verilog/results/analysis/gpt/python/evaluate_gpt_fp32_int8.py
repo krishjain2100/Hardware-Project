@@ -74,44 +74,39 @@ def main() -> None:
                 quantized_input.append(
                     reference.layernorm_row(
                         summed,
-                        quant_data["gamma"],
-                        quant_data["beta"],
+                        quant_data["embed_ln_gamma"],
+                        quant_data["embed_ln_beta"],
                         epsilon=1,
                         mult=1,
-                        shift=4,
+                        shift=8,
                     )
                 )
 
-            layer0 = reference.compute_decoder_layer_golden(
-                quantized_input,
-                quant_data["Wq_layers"][0],
-                quant_data["Wk_layers"][0],
-                quant_data["Wv_layers"][0],
-                quant_data["Wo_layers"][0],
-                quant_data["gamma"],
-                quant_data["beta"],
-                quant_data["W1_layers"][0],
-                quant_data["b1_layers"][0],
-                quant_data["W2_layers"][0],
-                quant_data["b2_layers"][0],
-                quant_data["gamma"],
-                quant_data["beta"],
-            )
-            layer1 = reference.compute_decoder_layer_golden(
-                layer0,
-                quant_data["Wq_layers"][1],
-                quant_data["Wk_layers"][1],
-                quant_data["Wv_layers"][1],
-                quant_data["Wo_layers"][1],
-                quant_data["gamma"],
-                quant_data["beta"],
-                quant_data["W1_layers"][1],
-                quant_data["b1_layers"][1],
-                quant_data["W2_layers"][1],
-                quant_data["b2_layers"][1],
-                quant_data["gamma"],
-                quant_data["beta"],
-            )
+            layer_input = quantized_input
+            for layer in range(2):
+                layer_input = reference.compute_decoder_layer_golden(
+                    layer_input,
+                    quant_data["Wq_layers"][layer],
+                    quant_data["Wk_layers"][layer],
+                    quant_data["Wv_layers"][layer],
+                    quant_data["Wo_layers"][layer],
+                    quant_data["ln1_gamma_layers"][layer],
+                    quant_data["ln1_beta_layers"][layer],
+                    quant_data["W1_layers"][layer],
+                    quant_data["b1_layers"][layer],
+                    quant_data["W2_layers"][layer],
+                    quant_data["b2_layers"][layer],
+                    quant_data["ln2_gamma_layers"][layer],
+                    quant_data["ln2_beta_layers"][layer],
+                    proj_shift=5,
+                    scale_shift=7,
+                    wo_shift=5,
+                    ln1_shift=8,
+                    fc1_shift=5,
+                    fc2_shift=5,
+                    ln2_shift=8,
+                )
+            layer1 = layer_input
             int8_logits = torch.tensor(
                 [
                     [
