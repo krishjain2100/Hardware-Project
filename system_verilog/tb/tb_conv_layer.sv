@@ -59,7 +59,8 @@ module tb_conv_layer;
         .IN_H(IN_H), .IN_W(IN_W), .IN_C(IN_C),
         .OUT_C(OUT_C), .KERNEL(KERNEL), .STRIDE(STRIDE),
         .PADDING(PADDING), .P(P)
-    ) dut (.*);
+    ) dut (.stream_guard(1'b0),.committed_rows('0),
+           .in_row_addr(),.in_row_data('0),.*);
 
     int errors = 0;
     int outputs = 0;

@@ -30,6 +30,10 @@ module conv_line_buffer #(
     input logic clk,
     input logic reset,
     input logic start,
+    // When enabled, only rows already committed by the upstream stage may
+    // enter the prefetch FIFO. The count is exclusive (next unwritten row).
+    input logic stream_guard,
+    input logic [ROW_AW:0] committed_rows,
 
     output logic [ROW_AW-1:0] row_addr,
     input logic [P-1:0][DATA_WIDTH-1:0] row_data,
@@ -65,7 +69,8 @@ module conv_line_buffer #(
     logic [1:0] wr_ptr, rd_ptr, occ;
     logic rd_issue, pop;
 
-    assign rd_issue = active && (rows_left != 0) && ({1'b0, occ} + inflight < 3);
+    assign rd_issue = active && (rows_left != 0) && ({1'b0, occ} + inflight < 3) &&
+                      (!stream_guard || ({1'b0, row_addr} < committed_rows));
 
     always_ff @(posedge clk) begin
         if (reset || start) begin

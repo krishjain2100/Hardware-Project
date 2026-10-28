@@ -613,3 +613,191 @@ BRAM still limits replication at every P, but each copy uses less of it, so more
 **Provenance.** Fresh direct runs of the complete `lenet` top. The synthesized sources match commit `60612eb` (`git diff 60612eb` shows no RTL, generator or testbench changes). The transferred source archive SHA-256 is `3c9254f1e18b72997d507580fdc0a4db133821183df6d99e3c3ea54020876e15`, and the returned artifact archive SHA-256 is `90e7868c4608ae677057888dd763c1fd357989fe89772fae80ec7bdc52607e74`. Raw artifacts are on the Vivado host under `~/Hardware-Project-lenet-priority45/benchmark_results/lenet_priority45_k5_xcu250_2L_100mhz/` and locally under `benchmark_results/lenet_priority45_k5_xcu250_2L_100mhz/`. Each `P` directory holds the checkpoint, flat and hierarchical utilization, timing, high-fanout, clock-utilization and vectorless-power reports, the CSV summary, the log and the journal. `P=32` was not run.
 
 Reproduce with `K_PAR=5 .agents/skills/benchmark-lenet/scripts/prepare_sweep.sh 1 2 4 8 16`. Then, on the Vivado host, run `benchmark_module_synth.tcl` with `-tclargs xcu250-figd2104-2L-e lenet <P> 10.0 <out> 5 1`.
+
+## Pipeline: overlap Conv1 and Conv2
+
+### Strategy and reason
+
+The earlier top finished all of Conv1/Pool1 before starting Conv2. The two
+convolution engines are physically separate, so this made one sit idle while
+the other worked. [DNNBuilder (ICCAD 2018)](https://d3ccyth396mz21.cloudfront.net/publications/dnnbuilder-an-automated-tool-for-building-high-performance-dnn-hardware-accelerators-for-fpgas)
+uses a fine-grained layer pipeline; [AoCStream (FPGA 2023)](https://arxiv.org/abs/2212.11438)
+uses dedicated, pipelined layer blocks and line buffers. We adapt those ideas
+to this RTL in two ways:
+
+1. **Within one image:** Conv1 and Conv2 start together. Pool1 produces rows
+   in raster order. Its RAM has a separate write port and Conv2 read port.
+   Conv2's line-buffer prefetcher issues row `r` only when the exclusive
+   committed-row count is greater than `r`. This makes an unwritten row
+   unavailable even if the RAM output happens to contain an old image.
+2. **Across two images:** input, Pool1, and Pool2 maps each have two banks.
+   The host writes image B into the free input bank while image A runs.
+   Once A's Conv1/Pool1 drains, Conv1 starts B. Conv2 can still be processing
+   A; its read bank stays A while Pool1 writes B's bank. After A's Conv2/Pool2
+   drains, Conv2 starts B while the Conv3→FC tail handles A. The tail handles
+   B after A and returns results in input order. A separate bank prevents B
+   overwriting any map still needed by A.
+
+The host protocol for this two-image experiment is: load A, pulse `start`;
+load B while `busy`, pulse `start` again; read A on the first `done` pulse and
+B on the second. The top accepts at most one queued second image. It is not
+a general unbounded stream. This version still stores full pooled maps;
+AoCStream's smaller line-buffer-only interlayer storage and DNNBuilder's
+column cache are not implemented here. Extra banks and read/write ports may
+increase BRAM, which the next synthesis step must measure.
+
+### Correctness checks and cycles
+
+`bash system_verilog/run_lenet_pipeline.sh 8 5` makes two distinct images and
+one shared set of random weights. The RTL bench puts both images in flight,
+checks every row of both images' Pool1 and Pool2 banks and every final logit
+against separate Python goldens, and checks actual cross-image stage overlap.
+A second Python script parses the RTL log and repeats the logit and counter
+checks. There is no DUT reset between the two images.
+
+| P, K_PAR=5 | Previous single-image latency | New first-image latency | Saved | A→B completion spacing | B Conv1 during A Conv2 | Result |
+|---:|---:|---:|---:|---:|---:|---|
+| 4 | 25,617 | 20,202 | 5,415 (21.1%) | 12,208 | 6,790 cycles | both PASS |
+| 8 | 13,066 | 10,322 | 2,744 (21.0%) | 6,111 | 3,364 cycles | both PASS |
+| 16 | 8,797 | 6,053 | 2,744 (31.2%) | 4,175 | 364 cycles | both PASS |
+
+First-image latency is counted from its `start` deassertion to first `done`.
+Completion spacing is the cycles between the two `done` pulses in this
+two-image run; it is an observed two-image spacing, not a proven steady-state
+initiation interval for an arbitrarily long stream. These are Icarus Verilog
+simulation cycles. No synthesis, place-and-route, board throughput, or new
+clock frequency is implied.
+
+The trained-weight custom-image command also accepts two paths:
+`bash system_verilog/run_lenet_image.sh image-A.png image-B.png`. At `P=8`,
+the first two MNIST test images (labels 7 and 2) produced the correct RTL
+predictions and matched an independent Python integer model for every logit.
+The second result appeared 16,433 cycles after A's start. Two serial runs of
+the current one-image path need 20,644 compute cycles; two old-design serial
+runs need 26,132. The serial references omit host loading; B's load is included
+in the measured 16,433-cycle interval because it overlaps A's inference.
+Only two images can be in flight with the current two-bank, one-queued-start
+controller.
+
+### Per-layer reduction-factor experiment
+
+The `P=8` pipeline was swept with independently parameterized convolution
+reduction widths. All five points below pass two-image pooled-map and logit
+checks against separate Python goldens. This follows the per-layer resource
+balancing motivation of [DNNBuilder](https://d3ccyth396mz21.cloudfront.net/publications/dnnbuilder-an-automated-tool-for-building-high-performance-dnn-hardware-accelerators-for-fpgas)
+and [FINN-R](https://arxiv.org/abs/1809.04570), but the numbers are this
+project's Icarus Verilog results.
+
+| C1/C2/C3 K_PAR | First latency | Completion spacing | Both complete from A start | Nominal conv product lanes |
+|---|---:|---:|---:|---:|
+| 5/5/5 | 10,322 | 6,111 | 16,433 | 110 |
+| 5/8/5 | 8,322 | 4,175 | 12,497 | 134 |
+| 5/10/5 | 7,322 | 4,175 | 11,497 | 150 |
+| 8/8/8 | 7,872 | 4,175 | 12,047 | 176 |
+| 10/10/10 | 6,722 | 4,175 | 10,897 | 220 |
+
+Nominal product lanes are instantiated parallel INT8 products across the three
+convolution modules, not mapped DSP counts. The balanced 5/8/5 point cuts
+completion spacing to the Conv1 limit of 4,175 cycles without widening C1 or
+C3. The 5/10/5 point buys lower first-image latency only. The resource cost
+and Fmax of 5/5/5, 5/10/5, and 10/10/10 have not been synthesized. The next
+section reports direct full-top synthesis for 5/8/5 and 8/8/8. Reproduce
+5/8/5 with `bash system_verilog/run_lenet_pipeline.sh 8 5 5 8 5`.
+
+### Full-top `P=8` comparison (2026-10-29)
+
+Fresh, sequential Vivado 2022.1 synthesis of the complete `lenet` top on
+`xcu250-figd2104-2L-e`, constrained to 10.000 ns. Both points use the same
+RTL snapshot, line buffers, pipeline controller, tool settings, and deterministic
+offline weights and input. Only the per-layer convolution reduction factors
+and their matching packed ROM images differ. Both passed the self-checking
+one-image golden-logit test and the two-image random-input Python/RTL test;
+each two-image test checked both sets of logits and observed 4,175 cycles
+between completions. No critical warnings or errors occurred. The ordinary
+synthesis warnings include unsupported 3D arrays implemented in registers
+and removed unused registers; their resource cost is included in the reports.
+
+| C1/C2/C3 `K_PAR` | First image (cycles) | A→B completion spacing (cycles) | LUTs | FFs | BRAM tiles | DSPs | WNS (ns) | Critical path (ns) | Estimated Fmax (MHz) | Vectorless dynamic power (W) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 5/8/5 | 8,322 | 4,175 | 18,654 | 12,888 | 54.5 | 60 | +3.380 | 6.620 | 151.06 | 0.488 |
+| **8/8/8** | **7,872** | **4,175** | 20,870 | 12,929 | **51.5** | 60 | +3.380 | 6.620 | 151.06 | 0.529 |
+
+Both meet the 100 MHz *post-synthesis* constraint. First-image latency at
+100 MHz is 83.22 µs for 5/8/5 and 78.72 µs for 8/8/8; at estimated Fmax it
+is 55.09 and 52.11 µs respectively. At 100 MHz, each copy completes two
+images 41.75 µs apart. The two-image test establishes that spacing for one
+pair; it is not a sustained many-image throughput measurement.
+
+The stage trace below gives exclusive time in the controller for the first
+image. Conv2 starts while Conv1 is running, so its row reports only the
+residual time after Conv1 ends. The pool units run with their convolutions.
+The four remaining controller/start cycles are listed separately; the older
+serial controller had five.
+
+| Stage | 5/8/5 cycles | 8/8/8 cycles |
+|---|---:|---:|
+| Conv1 + Pool1, concurrent with early Conv2 | 4,175 | 4,175 |
+| Pool1 standalone | 0 | 0 |
+| Conv2 residual after Conv1 | 1,368 | 1,368 |
+| Pool2 standalone | 0 | 0 |
+| Conv3 | 1,263 | 813 |
+| FC1 | 1,332 | 1,332 |
+| FC2 | 180 | 180 |
+| Control | 4 | 4 |
+| **Total** | **8,322** | **7,872** |
+
+#### Capacity for parallel LeNet copies
+
+The resource limits are `floor(device capacity / one-copy usage)`, using
+1,728,000 LUTs, 3,456,000 FFs, 2,688 BRAM tiles, and 12,288 DSPs from the
+utilization report. Max copies is the smallest of those four limits. The
+inferences/s columns multiply that copy bound by clock frequency divided by
+the **observed two-image completion spacing** of 4,175 cycles. They are
+resource-only arithmetic bounds, not measured sustained throughput.
+
+| C1/C2/C3 `K_PAR` | LUT-limited copies | FF-limited copies | BRAM-limited copies | DSP-limited copies | Max copies | Limiting resource | Per-copy inf/s at estimated Fmax | Max inf/s at estimated Fmax | Max inf/s at 100 MHz |
+|---|---:|---:|---:|---:|---:|---|---:|---:|---:|
+| 5/8/5 | 92 | 268 | 49 | 204 | **49** | BRAM | 36,181 | **1,772,889** | 1,173,653 |
+| **8/8/8** | 82 | 267 | 52 | 204 | **52** | BRAM | 36,181 | **1,881,434** | **1,245,509** |
+
+#### Selection and limitations
+
+**Selection: 8/8/8 for the chip-throughput objective.** It uses 2,216 more
+LUTs (+11.9%) and 0.041 W more estimated dynamic power per copy, but saves
+3 BRAM tiles (-5.5%) and 450 first-image cycles (-5.4%), with identical
+measured two-image spacing and post-synthesis timing. Wider Conv3 weight
+packing is responsible for most of the BRAM reduction: its weight ROM changes
+from 18 RAMB36 tiles to 14 RAMB36 plus one RAMB18 tile. The per-copy total
+power estimates are 3.442 and 3.483 W, respectively, but both include the
+same 2.954 W device-static term; the report marks its confidence *Low*.
+
+The capacity table gives 6.1% more resource-bound throughput for 8/8/8 at
+either clock frequency. It does not represent a multi-copy synthesis, routed
+timing result, sustained stream measurement, or board throughput. Routing and
+memory placement may reduce the number of usable copies and the clock. The
+older pre-pipeline `P=8` benchmark row above uses different RTL and is not a
+matched synthesis baseline for this comparison.
+
+#### Provenance and reproduction
+
+Source-state Git HEAD:
+`2905ef04f6384adb8a6ca0766bc8d5a59092ce48` with the working-tree
+changes recorded in `git_status_at_launch.txt`. Exact transferred source
+archive SHA-256:
+`806e9422b9133cca378073b68f932fcf64fc8fb482d15f499568c28006114dfd`.
+Returned artifact archive SHA-256:
+`3d3a2f61692e61df2c476a52a45af331e5e1a31e43dd058a1600fe7c77c7d026`.
+Raw reports, checkpoints, logs, simulation traces, ROM hashes, and manifests
+are under `benchmark_results/lenet_pipeline_compare_p8_20261029/`.
+Generate and simulate both points with:
+
+```bash
+K_PAR=5 C1_K_PAR=5 C2_K_PAR=8 C3_K_PAR=5 .agents/skills/benchmark-lenet/scripts/prepare_sweep.sh 8
+K_PAR=8 C1_K_PAR=8 C2_K_PAR=8 C3_K_PAR=8 .agents/skills/benchmark-lenet/scripts/prepare_sweep.sh 8
+```
+
+On the Vivado host,
+run `benchmark_module_synth.tcl` with
+`-tclargs xcu250-figd2104-2L-e lenet 8 10.0 <out> 5 1 5 8 5` or
+`... <out> 8 1 8 8 8`, using the matching ROM snapshot directories
+`benchmark_mem_sweeps/lenet/p8_k5_8_5_lb/` and `p8_k8_lb/`.

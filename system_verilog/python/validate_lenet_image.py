@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Independent integer reference for the exported LeNet ROMs and RTL demo."""
+from pathlib import Path
+import argparse
+import re
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+ROM = ROOT / "mem/trained_lenet/p8_k5"
+P = 8
+KPAR = 5
+
+
+def signed(value, bits):
+    return value-(1<<bits) if value & (1<<(bits-1)) else value
+
+
+def unpack_rows(path, lanes, bits):
+    return [[signed((int(line,16)>>(lane*bits)) & ((1<<bits)-1),bits)
+             for lane in range(lanes)] for line in path.read_text().splitlines()]
+
+
+def layer(name, in_dim, out_dim, kernel=0, in_channels=0):
+    groups=(out_dim+P-1)//P
+    lanes=(out_dim+groups-1)//groups
+    wrows=unpack_rows(ROM/f"tb_{name}_weights.hex",lanes*(KPAR if kernel else 1),8)
+    brows=unpack_rows(ROM/f"tb_{name}_bias.hex",lanes,32)
+    bias=np.array([brows[oc//lanes][oc%lanes] for oc in range(out_dim)],dtype=np.int64)
+    weights=np.zeros((in_dim,out_dim),dtype=np.int64)
+    if kernel:
+        terms=kernel*in_channels
+        chunks=(terms+KPAR-1)//KPAR
+        for oc in range(out_dim):
+            group,lane=divmod(oc,lanes)
+            for ky in range(kernel):
+                for chunk in range(chunks):
+                    row=wrows[(group*kernel+ky)*chunks+chunk]
+                    for t in range(KPAR):
+                        term=chunk*KPAR+t
+                        if term<terms:
+                            weights[ky*terms+term,oc]=row[t*lanes+lane]
+    else:
+        for oc in range(out_dim):
+            group,lane=divmod(oc,lanes)
+            for term in range(in_dim):
+                weights[term,oc]=wrows[group*in_dim+term][lane]
+    return weights,bias
+
+
+def conv(inp, in_channels, out_channels, kernel, name, shift):
+    weights,bias=layer(name,kernel*kernel*in_channels,out_channels,kernel,in_channels)
+    windows=np.lib.stride_tricks.sliding_window_view(inp,(kernel,kernel),axis=(0,1))
+    windows=windows.transpose(0,1,3,4,2)
+    h,w=windows.shape[:2]
+    raw=windows.reshape(h*w,-1).astype(np.int64) @ weights+bias
+    if shift:
+        raw=(raw+(1<<(shift-1))) >> shift
+    return np.clip(raw.reshape(h,w,out_channels),0,127)
+
+
+def pool(inp):
+    h,w,c=inp.shape
+    return inp.reshape(h//2,2,w//2,2,c).max(axis=(1,3))
+
+
+def reference(image_id):
+    rows=unpack_rows(ROOT/f"mem/tb_custom_input{image_id}.hex",P,8)
+    flat=np.array(rows,dtype=np.int64).reshape(-1)[:1024]
+    x=flat.reshape(32,32,1)
+    x=pool(conv(x,1,6,5,"c1",0))
+    x=pool(conv(x,6,16,5,"c2",2))
+    x=conv(x,16,120,5,"c3",4).reshape(120)
+    w,b=layer("fc1",120,84)
+    x=np.clip((x@w+b+4)>>3,0,127)
+    w,b=layer("fc2",84,10)
+    return (x@w+b).tolist()
+
+
+def main():
+    ap=argparse.ArgumentParser()
+    ap.add_argument("log",type=Path)
+    ap.add_argument("--images",type=int,choices=(1,2),default=1)
+    args=ap.parse_args()
+    text=args.log.read_text()
+    matches=re.findall(r"^RESULT image=(\d+) class=(\d+) logit=(-?\d+)$",text,re.M)
+    if len(matches)!=10*args.images:
+        raise SystemExit(f"expected {10*args.images} RTL logits, found {len(matches)}")
+    for image_id in range(args.images):
+        rtl=[None]*10
+        for img,cls,value in matches:
+            if int(img)==image_id:
+                if rtl[int(cls)] is not None:
+                    raise SystemExit(f"duplicate image {image_id} class {cls}")
+                rtl[int(cls)]=int(value)
+        expected=reference(image_id)
+        if rtl!=expected:
+            raise SystemExit(f"image {image_id} RTL/independent integer reference mismatch:\nRTL {rtl}\nPython {expected}")
+        pred=max(range(10),key=rtl.__getitem__)
+        match=re.search(rf"^PRED image={image_id} class=(\d+) done_tick=(\d+)$",text,re.M)
+        if not match or int(match.group(1))!=pred:
+            raise SystemExit(f"image {image_id}: RTL prediction does not match logit argmax")
+        print(f"Image {image_id+1}: RTL logits (checked against exported INT8 ROMs):")
+        for cls,value in enumerate(rtl):
+            print(f"  {cls}: {value}")
+        print(f"  Predicted digit: {pred}")
+    first=re.search(r"^CYCLES first_latency=(\d+)$",text,re.M)
+    if not first:
+        raise SystemExit("missing first-image latency")
+    first_latency=int(first.group(1))
+    print(f"First-image latency: {first_latency:,} cycles")
+    if args.images==2:
+        second=re.search(r"^CYCLES second_done_from_first_start=(\d+) completion_spacing=(\d+) cross_overlap=(\d+)$",text,re.M)
+        if not second:
+            raise SystemExit("missing second-image cycle counts")
+        both, spacing, overlap=map(int,second.groups())
+        if overlap<=0 or both!=first_latency+spacing:
+            raise SystemExit("invalid two-image pipeline counters")
+        serial_current=2*first_latency
+        old_serial=2*13066  # P=8, K_PAR=5, pre-pipeline benchmark
+        print(f"Both images complete: {both:,} cycles after image 1 start")
+        print(f"Completion spacing: {spacing:,} cycles; cross-image overlap: {overlap:,} cycles")
+        print(f"Sequential current design: {serial_current:,} cycles; saved {serial_current-both:,} ({(serial_current-both)/serial_current:.1%})")
+        print(f"Sequential pre-pipeline baseline: {old_serial:,} cycles; saved {old_serial-both:,} ({(old_serial-both)/old_serial:.1%})")
+
+
+if __name__=="__main__":
+    main()

@@ -28,7 +28,11 @@ module tb_conv_address_counter #(
 
     convLayer #(.IN_H(IN_H), .IN_W(IN_W), .IN_C(IN_C),
                 .OUT_C(OUT_C), .KERNEL(KERNEL), .STRIDE(STRIDE),
-                .PADDING(PADDING), .P(P)) dut (.*);
+                .PADDING(PADDING), .P(P)) dut (
+                    .stream_guard(1'b0),.committed_rows('0),
+                    .clk,.reset,.start,.in_addr,.in_data,.in_row_addr,.in_row_data,
+                    .out_group_we,.out_group_addr,.out_group_mask,.out_group_data,
+                    .done,.busy);
 
     always @(negedge clk) if (!reset && dut.mm_a_issue) begin
         logical_addr = dut.mm_a_addr;

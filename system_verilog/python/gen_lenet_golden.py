@@ -8,6 +8,7 @@ MEM = Path(__file__).resolve().parents[1] / "mem"
 MEM.mkdir(exist_ok=True)
 P = 16
 KP = 1      # conv reduction terms per ROM row, set from --kpar
+KP_BY_LAYER = {}
 RNG = None  # random fixture when --seed is given
 
 def pack(values, bits):
@@ -37,7 +38,7 @@ def make_weights(name, kdim, out_c, seed, row_terms=None):
             else: matrix[k][oc] = ((k * 3 + oc * 5 + seed) % 3) - 1
     def lanes(k, group):
         return [matrix[k][group*L+l] if k is not None and group*L+l < out_c else 0 for l in range(L)]
-    kp = KP if row_terms else 1
+    kp = KP_BY_LAYER.get(name, KP) if row_terms else 1
     for group in range((out_c + L - 1) // L):
         if kp == 1:
             for k in range(kdim):
@@ -126,9 +127,15 @@ def input_image(args):
         return padded
     if RNG:
         print("using random input and weights")
-        return [RNG.randint(-8, 8) for _ in range(32*32)]
+        base = [RNG.randint(-8, 8) for _ in range(32*32)]
+        if args.input_variant == 0:
+            return base
+        alternate = random.Random(args.seed + args.input_variant*1000003)
+        return [alternate.randint(-8, 8) for _ in range(32*32)]
     print("using deterministic offline input (pass --mnist-root to use MNIST)")
-    return [((i*3) % 17)-8 for i in range(32*32)]
+    return [((i*(3+2*args.input_variant)+7*args.input_variant) %
+             (17+2*args.input_variant))-(8+args.input_variant)
+            for i in range(32*32)]
 
 ap=argparse.ArgumentParser()
 ap.add_argument("--p",type=int,default=16)
@@ -136,11 +143,19 @@ ap.add_argument("--mnist-root",type=Path)
 ap.add_argument("--index",type=int,default=0)
 ap.add_argument("--download",action="store_true")
 ap.add_argument("--kpar",type=int,default=5,help="lenet K_PAR (capped at P+1 when --line-buf 0, like the RTL)")
+ap.add_argument("--c1-kpar",type=int)
+ap.add_argument("--c2-kpar",type=int)
+ap.add_argument("--c3-kpar",type=int)
 ap.add_argument("--line-buf",type=int,choices=(0,1),default=1,help="lenet LINE_BUF")
 ap.add_argument("--seed",type=int,help="random k-dependent weights and input")
+ap.add_argument("--input-variant",type=int,default=0,
+                help="alternate deterministic image while keeping the same weights")
 args=ap.parse_args()
 P = args.p
 KP = args.kpar if args.line_buf else min(args.kpar, P+1)
+KP_BY_LAYER = {name: value for name, value in
+               (("c1", args.c1_kpar), ("c2", args.c2_kpar), ("c3", args.c3_kpar))
+               if value is not None}
 if args.seed is not None: RNG = random.Random(args.seed)
 image = input_image(args)
 (MEM / "tb_lenet_input.hex").write_text("\n".join(

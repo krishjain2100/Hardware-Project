@@ -40,6 +40,9 @@ module convLayer #(
     input logic clk,
     input logic reset,
     input logic start,
+    // Optional producer watermark for streaming a partially written input.
+    input logic stream_guard,
+    input logic [IN_ROW_AW:0] committed_rows,
 
     //input img
     output logic [IN_AW-1:0] in_addr,
@@ -165,7 +168,7 @@ module convLayer #(
             .KERNEL(KERNEL), .P(IN_P), .K_PAR(K_PAR), .GROUPS(GROUPS),
             .ROW_CHUNKS(ROW_CHUNKS), .IN_ROWS(IN_ROWS), .ROW_AW(IN_ROW_AW)
         ) u_line_buf (
-            .clk, .reset, .start,
+            .clk, .reset, .start, .stream_guard, .committed_rows,
             .row_addr(in_row_addr), .row_data(in_row_data),
             .ready(mm_a_ready), .issue(mm_a_issue), .a_data(lb_a_data)
         );

@@ -337,6 +337,136 @@ SCNN and EIE show that compressed sparsity can be valuable, but their results
 come from much larger sparse networks and custom dataflows. They are evidence
 for the mechanism, not a speedup prediction for this small LeNet.
 
+**Measured model baseline (29 October 2026):** `python/train_weights.py`
+trained the RTL-shaped quantized network on 15,000 MNIST images and measured
+93.71% accuracy on all 10,000 test images. After INT8 rounding, C1/C2/C3/FC1/FC2
+weights are 49.3%/52.2%/52.4%/51.9%/51.4% zero. On the test set, output
+activations after C1/C2/C3/FC1 are 63.6%/23.1%/44.2%/47.1% zero. These are
+opportunities to investigate, not cycle savings: `lenet` currently does not
+enable sparse scheduling, and `matmul_v2` rejects its `ZERO_SKIP` mode with
+`STREAM_ROWS`. The checkpoint, ROMs, and exact counts are in the ignored
+`system_verilog/mem/trained_lenet/p8_k5/` directory; regeneration commands are
+in `system_verilog/README.md`.
+
+## PIPELINING
+
+### Why this schedule
+
+Conv1 and Conv2 already have separate physical engines. Waiting for Conv1 to
+finish its entire image before starting Conv2 left one engine idle. The
+fine-grained layer pipeline in [DNNBuilder (ICCAD 2018)](https://d3ccyth396mz21.cloudfront.net/publications/dnnbuilder-an-automated-tool-for-building-high-performance-dnn-hardware-accelerators-for-fpgas)
+and the dedicated streaming layer blocks in [AoCStream (FPGA 2023)](https://arxiv.org/abs/2212.11438)
+motivate keeping both engines busy. These papers establish the architectural
+idea; their reported speedups are not used as LeNet predictions.
+
+### What the implemented RTL does
+
+1. **Row-level overlap within an image.** `lenet` starts Conv2 when Conv1
+   starts. Pool1 writes rows in raster order to a RAM with an independent
+   Conv2 read port. A per-image committed-row watermark gates Conv2's
+   line-buffer prefetcher: row `r` can be read only after its Pool1 write.
+   This avoids reading stale values from the previous image.
+2. **Two images in flight.** Input, Pool1, and Pool2 each have two banks.
+   While Conv2 reads A's Pool1 bank, Conv1 writes B's Pool1 bank. When A's
+   Conv2/Pool2 drains, Conv2 switches to B and the Conv3→FC tail processes
+   A from its own Pool2 bank. The tail processes B after A. Banks are selected
+   per stage, so B cannot overwrite A's data.
+3. **Admission and output order.** Load A and pulse `start`; load B into the
+   free input bank while A runs and pulse `start` again. The first `done`
+   returns A's logits; the second returns B's. One second image may be
+   queued. This is a two-image experiment, not an arbitrary-depth queue.
+
+The current design retains complete Pool1/Pool2 maps. It does not implement
+DNNBuilder's column cache or AoCStream's smallest line-buffer-only interlayer
+storage. Buffer banks and separate ports can raise BRAM use; synthesis is the
+next measurement, not assumed here.
+
+### Measured simulation results
+
+`bash system_verilog/run_lenet_pipeline.sh 8 5` checks two distinct images
+against separate Python goldens, including every Pool1/Pool2 row and all ten
+logits. It also asserts that Conv1 processes B while Conv2 processes A.
+
+| P, K_PAR=5 | Old latency/image | First-image latency | A→B completion spacing | Cross-image Conv1/Conv2 overlap |
+|---:|---:|---:|---:|---:|
+| 4 | 25,617 | 20,202 | 12,208 | 6,790 cycles |
+| 8 | 13,066 | 10,322 | 6,111 | 3,364 cycles |
+| 16 | 8,797 | 6,053 | 4,175 | 364 cycles |
+
+Both images pass at all three points. The A→B number is a measured two-image
+completion spacing, not a proven steady-state initiation interval. Full
+command, buffer details, and cycle definitions are in
+[LENET_BENCHMARK.md](system_verilog/LENET_BENCHMARK.md#pipelining).
+
+For `P=8`, two old-design serial inferences take `2 × 13,066 = 26,132`
+compute cycles. Two images through the new pipeline finish `10,322 + 6,111 =
+16,433` cycles after the first start: **9,699 fewer cycles (37.1%)**. Against
+two serial runs of the new single-image path (`2 × 10,322 = 20,644`), the
+two-image overlap saves **4,211 cycles (20.4%)**. The serial references omit
+host input-loading time; the measured two-image interval includes loading the
+second image while the first runs. The custom-image runner accepts one or two
+paths; the current two-bank controller cannot admit a third simultaneous
+image. More images require a larger input/intermediate-buffer ring and a
+general queue with per-image bank ownership and completion IDs.
+
+The **13,066 → 10,322** improvement happens even for one image. Before this
+change, Conv1/Pool1 took 4,175 cycles, then Conv2/Pool2 took 6,111, then the
+remaining tail and control took 2,780: `4,175 + 6,111 + 2,780 = 13,066`.
+Now Conv2 starts with Conv1 and waits for each committed Pool1 row; their
+combined wall time is 7,542 cycles, followed by the same 2,780-cycle tail:
+`7,542 + 2,780 = 10,322`. The effective same-image overlap is therefore
+`4,175 + 6,111 − 7,542 = 2,744` cycles. Although both engines report busy
+for 4,171 cycles, Conv2 must wait for pooled rows, so busy overlap is larger
+than cycles actually removed from latency. The additional 4,211-cycle saving
+for two images comes from **cross-image** overlap.
+
+### Balancing reduction lanes across the pipeline (simulation experiment)
+
+The present `P=8` two-image spacing is limited by Conv2's 6,111 cycles.
+Following [DNNBuilder's per-layer resource allocation](https://d3ccyth396mz21.cloudfront.net/publications/dnnbuilder-an-automated-tool-for-building-high-performance-dnn-hardware-accelerators-for-fpgas)
+and [FINN-R's hardware exploration](https://arxiv.org/abs/1809.04570),
+`lenet` now allows separate `C1_K_PAR`, `C2_K_PAR`, and `C3_K_PAR` parameters.
+The same two-image Python/RTL regression passes for each point below at
+`P=8`. The last column counts instantiated convolution product lanes
+(`C1_lanes×C1_K_PAR + C2_lanes×C2_K_PAR + C3_lanes×C3_K_PAR`); it is **not** a
+DSP or area report.
+
+| C1/C2/C3 K_PAR | First-image latency | A→B spacing | Both results from A start | Nominal conv product lanes |
+|---|---:|---:|---:|---:|
+| 5/5/5 | 10,322 | 6,111 | 16,433 | 110 |
+| 5/8/5 | 8,322 | **4,175** | 12,497 | 134 |
+| 5/10/5 | 7,322 | 4,175 | 11,497 | 150 |
+| 8/8/8 | 7,872 | 4,175 | 12,047 | 176 |
+| 10/10/10 | 6,722 | 4,175 | 10,897 | 220 |
+
+The targeted 5/8/5 design reaches the same two-image spacing as 8/8/8 with
+42 fewer nominal product lanes. Conv1 has only five terms per kernel row, so
+widening it beyond five cannot reduce its row-chunk count; once Conv2 falls
+below 4,175 cycles, Conv1 is the throughput limit. Conv3's existing 5-way
+engine is already below that limit in the tail. Widening Conv2 to ten improves
+first-image latency but does not improve the measured A→B spacing. Reproduce
+the balanced point with
+`bash system_verilog/run_lenet_pipeline.sh 8 5 5 8 5`.
+
+### Full-top synthesis decision at `P=8`
+
+Fresh Vivado 2022.1 synthesis of both complete LeNet tops on the
+`xcu250-figd2104-2L-e` (10 ns clock) changes the choice for a chip-filling
+throughput target. The raw reports and full stage accounting are in
+[`system_verilog/LENET_BENCHMARK.md`](system_verilog/LENET_BENCHMARK.md#full-top-p8-comparison-2026-10-29).
+
+| C1/C2/C3 `K_PAR` | First image | A→B spacing | LUTs | BRAM tiles | WNS | Limiting resource | Max copies | Max inf/s at estimated Fmax | Max inf/s at 100 MHz |
+|---|---:|---:|---:|---:|---:|---|---:|---:|---:|
+| 5/8/5 | 8,322 cycles | 4,175 cycles | 18,654 | 54.5 | +3.380 ns | BRAM | 49 | 1,772,889 | 1,173,653 |
+| **8/8/8** | **7,872 cycles** | **4,175 cycles** | 20,870 | **51.5** | +3.380 ns | BRAM | **52** | **1,881,434** | **1,245,509** |
+
+**Use 8/8/8 for the next implementation experiment.** Although it has more
+LUT logic, its Conv3 weight layout maps to fewer BRAM tiles, giving a higher
+resource-only replication bound and lower first-image latency at the same
+post-synthesis timing. The maximum-rate columns use the two-image completion
+spacing and the resource-only copy count; they are not routed or measured chip
+throughput. The next step is placement and routing or a physical multi-copy test.
+
 ## Recommended implementation sequence
 
 | Phase | Change | Main metric | Correctness requirement |

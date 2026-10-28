@@ -2,15 +2,16 @@
 #
 # Usage from the repository root:
 #   vivado -mode batch -source system_verilog/vivado/benchmark_module_synth.tcl \
-#     -tclargs <fpga_part> <top> <P> <clock_period_ns> <output_directory> [K_PAR [LINE_BUF]]
+#     -tclargs <fpga_part> <top> <P> <clock_period_ns> <output_directory> \
+#       [K_PAR [LINE_BUF [C1_K_PAR C2_K_PAR C3_K_PAR]]]
 #
 # K_PAR (lenet only) sets the conv reduction parallelism and selects the
 # matching benchmark_mem_sweeps/lenet/p<P>_k<K_PAR>/ memories. LINE_BUF
 # (lenet only, default 1 when K_PAR is given) selects the line-buffer conv
 # front end and the p<P>_k<K_PAR>_lb/ memories.
 
-if {$argc < 5 || $argc > 7} {
-    puts stderr "Usage: benchmark_module_synth.tcl <fpga_part> <top> <P> <clock_period_ns> <output_directory> ?K_PAR? ?LINE_BUF?"
+if {$argc < 5 || $argc > 10 || ($argc > 7 && $argc != 10)} {
+    puts stderr "Usage: benchmark_module_synth.tcl <fpga_part> <top> <P> <clock_period_ns> <output_directory> ?K_PAR? ?LINE_BUF? ?C1_K_PAR C2_K_PAR C3_K_PAR?"
     exit 2
 }
 
@@ -20,7 +21,10 @@ set p          [lindex $argv 2]
 set clock_ns   [lindex $argv 3]
 set output_dir [file normalize [lindex $argv 4]]
 set k_par      [expr {$argc >= 6 ? [lindex $argv 5] : ""}]
-set line_buf   [expr {$argc == 7 ? [lindex $argv 6] : 1}]
+set line_buf   [expr {$argc >= 7 ? [lindex $argv 6] : 1}]
+set c1_k_par   [expr {$argc == 10 ? [lindex $argv 7] : $k_par}]
+set c2_k_par   [expr {$argc == 10 ? [lindex $argv 8] : $k_par}]
+set c3_k_par   [expr {$argc == 10 ? [lindex $argv 9] : $k_par}]
 set repo_root  [file normalize [file join [file dirname [info script]] ../..]]
 set rtl_dir    [file join $repo_root system_verilog rtl]
 set include_dir [file join $repo_root system_verilog include]
@@ -35,8 +39,16 @@ set generics [list P=$p]
 if {$top eq "lenet"} {
     if {$k_par ne ""} {
         lappend generics K_PAR=$k_par LINE_BUF=$line_buf
+        if {$argc == 10} {
+            lappend generics C1_K_PAR=$c1_k_par C2_K_PAR=$c2_k_par C3_K_PAR=$c3_k_par
+        }
         set suffix [expr {$line_buf ? "_lb" : ""}]
-        set mem_dir [file join $repo_root benchmark_mem_sweeps lenet p${p}_k${k_par}${suffix}]
+        if {$c1_k_par eq $k_par && $c2_k_par eq $k_par && $c3_k_par eq $k_par} {
+            set factor_suffix k${k_par}
+        } else {
+            set factor_suffix k${c1_k_par}_${c2_k_par}_${c3_k_par}
+        }
+        set mem_dir [file join $repo_root benchmark_mem_sweeps lenet p${p}_${factor_suffix}${suffix}]
         if {![file isdirectory $mem_dir]} {
             puts stderr "missing $mem_dir; run prepare_sweep.sh with K_PAR=$k_par LINE_BUF=$line_buf"
             exit 2
@@ -46,6 +58,13 @@ if {$top eq "lenet"} {
     }
     if {![file isdirectory $mem_dir]} {
         set mem_dir [file join $repo_root system_verilog mem]
+    }
+    foreach rom {tb_c1_weights.hex tb_c1_bias.hex tb_c2_weights.hex tb_c2_bias.hex tb_c3_weights.hex tb_c3_bias.hex tb_fc1_weights.hex tb_fc1_bias.hex tb_fc2_weights.hex tb_fc2_bias.hex} {
+        set rom_path [file join $mem_dir $rom]
+        if {![file exists $rom_path] || [file size $rom_path] == 0} {
+            puts stderr "missing or empty LeNet ROM: $rom_path"
+            exit 2
+        }
     }
     lappend generics \
         C1_W_FILE=[file join $mem_dir tb_c1_weights.hex] \
@@ -104,8 +123,8 @@ regexp -line {\|[[:space:]]*Block RAM Tile[[:space:]]*\|[[:space:]]*([0-9.]+)} $
 regexp -line {\|[[:space:]]*DSPs[[:space:]]*\|[[:space:]]*([0-9.]+)} $utilization_text -> dsp_count
 
 set csv [open [file join $output_dir summary.csv] w]
-puts $csv "part,top,p,k_par,line_buf,clock_period_ns,wns_ns,clb_luts,clb_registers,bram_tiles,dsps"
-puts $csv "$part,$top,$p,$k_par,$line_buf,$clock_ns,$wns,$lut_count,$ff_count,$bram_count,$dsp_count"
+puts $csv "part,top,p,k_par,line_buf,c1_k_par,c2_k_par,c3_k_par,clock_period_ns,wns_ns,clb_luts,clb_registers,bram_tiles,dsps"
+puts $csv "$part,$top,$p,$k_par,$line_buf,$c1_k_par,$c2_k_par,$c3_k_par,$clock_ns,$wns,$lut_count,$ff_count,$bram_count,$dsp_count"
 close $csv
 
 puts "BENCHMARK_COMPLETE part=$part top=$top P=$p clock_ns=$clock_ns WNS=$wns LUT=$lut_count FF=$ff_count BRAM=$bram_count DSP=$dsp_count out=$output_dir"

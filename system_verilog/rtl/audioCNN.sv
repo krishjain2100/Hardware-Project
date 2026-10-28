@@ -74,6 +74,7 @@ module audioCNN #(
     always_ff @(posedge clk) if(state==C1_RUN) c1_lane<=c1_ia%P;
     convLayer #(.IN_H(IH),.IN_W(IW),.IN_C(IC),.OUT_C(C1C),.KERNEL(3),.P(P),
       .W_FILE(C1_W_FILE),.B_FILE(C1_B_FILE)) conv1(.clk,.reset,.start(c1_go),
+      .stream_guard(1'b0),.committed_rows('0),
       .in_addr(c1_ia),.in_data(input_q[c1_lane]),.out_group_we(c1_we),
       .out_group_addr(c1_oa),.out_group_mask(c1_om),.out_group_data(c1_acc),
       .done(c1_done),.busy(c1_busy));
@@ -105,6 +106,7 @@ module audioCNN #(
     always_ff @(posedge clk) if(state==C2_RUN) c2_src_lane_q<=(c2_ia%C1C)%P;
     convLayer #(.IN_H(P1H),.IN_W(P1W),.IN_C(C1C),.OUT_C(C2C),.KERNEL(3),.P(P),
       .W_FILE(C2_W_FILE),.B_FILE(C2_B_FILE)) conv2(.clk,.reset,.start(c2_go),
+      .stream_guard(1'b0),.committed_rows('0),
       .in_addr(c2_ia),.in_data(p1_q[c2_src_lane_q]),.out_group_we(c2_we),
       .out_group_addr(c2_oa),.out_group_mask(c2_om),.out_group_data(c2_acc),
       .done(c2_done),.busy(c2_busy));
