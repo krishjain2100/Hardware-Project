@@ -2,7 +2,8 @@
 `include "lenet_params.svh"
 module tb_lenet #(
  parameter int P=16,
- parameter int K_PAR=5
+ parameter int K_PAR=5,
+ parameter bit LINE_BUF=1'b1
 );
  localparam int DW=8,IG=(`CNN_IN_DEPTH+P-1)/P,IAW=(IG>1)?$clog2(IG):1;
  localparam int OG=(`CNN_CLASSES+P-1)/P,OAW=(OG>1)?$clog2(OG):1;
@@ -16,7 +17,7 @@ module tb_lenet #(
  logic [P*32-1:0] expected [0:OG-1];
  integer errors=0,cycles=0;
  logic [4:0] last_state;
- lenet #(.P(P),.K_PAR(K_PAR),
+ lenet #(.P(P),.K_PAR(K_PAR),.LINE_BUF(LINE_BUF),
   .C1_W_FILE("system_verilog/mem/tb_c1_weights.hex"),.C1_B_FILE("system_verilog/mem/tb_c1_bias.hex"),
   .C2_W_FILE("system_verilog/mem/tb_c2_weights.hex"),.C2_B_FILE("system_verilog/mem/tb_c2_bias.hex"),
   .C3_W_FILE("system_verilog/mem/tb_c3_weights.hex"),.C3_B_FILE("system_verilog/mem/tb_c3_bias.hex"),

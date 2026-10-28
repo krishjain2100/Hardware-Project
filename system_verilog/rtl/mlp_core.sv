@@ -72,7 +72,7 @@ module mlp_core #(
         .clk, .reset, .start,
         .m_dim(16'd1), .k_dim(IN_DIM[15:0]), .n_dim(OUT_DIM[15:0]),
         .a_addr(mm_a_addr), .a_data(mm_a_data), .a_idx('0),
-        .a_row(mm_a_row), .a_nnz(IN_DIM[15:0]),
+        .a_row(mm_a_row), .a_nnz(IN_DIM[15:0]), .a_ready(1'b1),
         .b_base('0), .b_addr(mm_b_addr), .b_data(weight_data),
         .c_group_valid(mm_group_valid), .c_group_row(mm_group_row),
         .c_group_base_col(mm_group_base), .c_group_mask(mm_group_mask),

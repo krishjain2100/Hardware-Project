@@ -270,7 +270,7 @@ matmul_v2 #(.P(P), .ZERO_SKIP(1'b0), .AW(AW), .BW(AW), .KW(1)) u_matmul_wo (
     .a_data(concat_rdata[concat_lane_r]),
     .a_idx('0),
     .a_row(mm_wo_a_row),
-    .a_nnz('0),
+    .a_nnz('0), .a_ready(1'b1),
     .b_base(wo_b_base),
     .b_addr(wo_b_addr),
     .b_data(wo_rdata),

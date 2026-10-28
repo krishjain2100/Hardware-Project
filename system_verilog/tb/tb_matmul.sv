@@ -53,7 +53,7 @@ module tb_matmul;
         .m_dim(M[15:0]), .k_dim(K[15:0]), .n_dim(N[15:0]),
         .b_base(B_OFFSET[BW-1:0]),
         .a_addr, .a_data(a_q[7:0]), .a_idx(a_q[KW+7:8]),
-        .a_row, .a_nnz(nonzeros[a_row]),
+        .a_row, .a_nnz(nonzeros[a_row]), .a_ready(1'b1),
         .b_addr, .b_data(b_q),
         .c_group_valid, .c_group_row, .c_group_base_col,
         .c_group_mask, .c_group_data, .busy, .done

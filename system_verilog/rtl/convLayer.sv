@@ -11,6 +11,10 @@ module convLayer #(
     // reduction terms per cycle. K_PAR > 1 reads K_PAR contiguous HWC values
     // of one kernel row per request and needs PADDING == 0.
     parameter int K_PAR=1,
+    // 1: read the input once through line buffers and a KERNEL x KERNEL
+    // window (conv_line_buffer) instead of random im2col reads. Needs
+    // STRIDE = 1 and PADDING = 0; K_PAR is then not limited by RAM ports.
+    parameter bit LINE_BUF=1'b0,
     parameter W_FILE="",
     parameter B_FILE="",
     parameter int IN_DEPTH =IN_H*IN_W*IN_C,
@@ -26,7 +30,10 @@ module convLayer #(
     parameter int BIAS_GROUPS=(OUT_C+P-1)/P,
     parameter int BIAS_AW=(BIAS_GROUPS > 1) ? $clog2(BIAS_GROUPS) : 1,
     parameter int OUT_GROUP_DEPTH=OUT_H*OUT_W*BIAS_GROUPS,
-    parameter int OUT_GROUP_AW=(OUT_GROUP_DEPTH > 1) ? $clog2(OUT_GROUP_DEPTH) : 1
+    parameter int OUT_GROUP_AW=(OUT_GROUP_DEPTH > 1) ? $clog2(OUT_GROUP_DEPTH) : 1,
+    // packed input rows read by the line buffer (see conv_line_buffer)
+    parameter int IN_ROWS=(P % IN_C == 0) ? (IN_H*IN_W*IN_C+P-1)/P : IN_H*IN_W*((IN_C+P-1)/P),
+    parameter int IN_ROW_AW=(IN_ROWS > 1) ? $clog2(IN_ROWS) : 1
 )(
     input logic clk,
     input logic reset,
@@ -36,6 +43,9 @@ module convLayer #(
     output logic [IN_AW-1:0] in_addr,
     // in_data[i] holds the value at in_addr + i, one cycle after the request
     input logic [K_PAR-1:0][DATA_WIDTH-1:0] in_data,
+    // LINE_BUF only: sequential packed-row reads, data one cycle later
+    output logic [IN_ROW_AW-1:0] in_row_addr,
+    input logic [P-1:0][DATA_WIDTH-1:0] in_row_data,
 
     output logic out_group_we,
     output logic [OUT_GROUP_AW-1:0] out_group_addr,
@@ -99,7 +109,8 @@ module convLayer #(
     logic [IYW:0] image_y;
     logic is_padding;
     logic padding_q;
-    logic [K_PAR-1:0][7:0] mm_a_data;
+    logic [K_PAR-1:0][7:0] mm_a_data, ram_a_data, lb_a_data;
+    logic mm_a_ready;
     logic [CHW-1:0] chunk;
     logic [K_PAR-1:0] chunk_mask, chunk_mask_q;
 
@@ -143,7 +154,34 @@ module convLayer #(
 
     always_comb begin
         for (int i = 0; i < K_PAR; i++)
-            mm_a_data[i] = (padding_q || !chunk_mask_q[i]) ? 8'd0 : in_data[i];
+            ram_a_data[i] = (padding_q || !chunk_mask_q[i]) ? 8'd0 : in_data[i];
+    end
+
+    if (LINE_BUF) begin : g_line_buf
+        initial if (STRIDE != 1 || PADDING != 0)
+            $fatal(1, "convLayer: LINE_BUF needs STRIDE = 1 and PADDING = 0");
+        conv_line_buffer #(
+            .DATA_WIDTH(DATA_WIDTH), .IN_H(IN_H), .IN_W(IN_W), .IN_C(IN_C),
+            .KERNEL(KERNEL), .P(P), .K_PAR(K_PAR), .GROUPS(GROUPS),
+            .ROW_CHUNKS(ROW_CHUNKS), .IN_ROWS(IN_ROWS), .ROW_AW(IN_ROW_AW)
+        ) u_line_buf (
+            .clk, .reset, .start,
+            .row_addr(in_row_addr), .row_data(in_row_data),
+            .ready(mm_a_ready), .issue(mm_a_issue), .a_data(lb_a_data)
+        );
+        assign mm_a_data = lb_a_data;
+
+        // the line buffer tracks window moves itself; check it against the engine
+        // synthesis translate_off
+        always @(posedge clk)
+            if (!reset && mm_a_advance_row !== (mm_a_issue && u_line_buf.advance))
+                $error("convLayer: line-buffer window out of step with matmul");
+        // synthesis translate_on
+    end else begin : g_ram_read
+        assign in_row_addr = '0;
+        assign lb_a_data = '0;
+        assign mm_a_ready = 1'b1;
+        assign mm_a_data = ram_a_data;
     end
 
     always_ff @(posedge clk) begin
@@ -240,7 +278,8 @@ module convLayer #(
         .AW(MM_AW),
         .BW(WEIGHT_AW),
         .KW(MM_KW),
-        .K_PAR(K_PAR)
+        .K_PAR(K_PAR),
+        .STREAM_ROWS(LINE_BUF)
     ) u_matmul (
         .clk(clk),
         .reset(reset),
@@ -255,6 +294,7 @@ module convLayer #(
         .a_row(mm_a_row),
         .a_issue(mm_a_issue),
         .a_advance_row(mm_a_advance_row),
+        .a_ready(mm_a_ready),
         .a_nnz(K_DIM_16),
         .b_addr(mm_b_addr),
         .b_data(weight_data),

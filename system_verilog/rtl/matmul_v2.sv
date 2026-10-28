@@ -7,7 +7,10 @@ module matmul_v2 #(
     parameter int KW = 10,
     // reduction terms consumed per cycle; each a_data/b_data word then holds
     // K_PAR terms (dense mode only)
-    parameter int K_PAR = 1
+    parameter int K_PAR = 1,
+    // dense only: go from the last term of one A row straight to the next
+    // row, without the one-cycle ROW state
+    parameter bit STREAM_ROWS = 1'b0
 ) (
     //contorl
     input logic clk,
@@ -30,6 +33,8 @@ module matmul_v2 #(
     // presented to the A memory on this cycle.
     output logic a_issue,
     output logic a_advance_row,
+    // A data for the current row can be requested; ISSUE waits while low
+    input logic a_ready,
     //how many non-zero elements in the current row (when zero skip enabled)
     input logic [15:0] a_nnz,
     
@@ -83,11 +88,14 @@ module matmul_v2 #(
 
     assign busy = (state != IDLE);
     assign a_addr = a_rbase + j;
-    assign a_issue = (state == ISSUE);
+    assign a_issue = (state == ISSUE) && a_ready;
     assign a_advance_row = a_issue && is_last &&
                            (cb + P >= n_r) && (a_row != m_r - 1'b1);
     assign len_m1 = (row_len == 0) ? 16'd0 : row_len - 16'd1;
     assign is_last = (j == len_m1);
+
+    initial if (STREAM_ROWS && ZERO_SKIP)
+        $fatal(1, "matmul_v2: STREAM_ROWS needs ZERO_SKIP = 0");
 
     if (ZERO_SKIP) begin : g_sparse_addr
         assign b_addr = s0_gbase + (s0_zero ? '0 : a_idx);
@@ -147,7 +155,7 @@ module matmul_v2 #(
                     gbase <= base_r;
                     state <= ISSUE;
                 end
-                ISSUE: begin
+                ISSUE: if (a_ready) begin
                     // Each ISSUE cycle consumes one reduction element. P only
                     // controls how many output columns are accumulated in
                     // parallel; it must not impose a minimum group duration.
@@ -166,7 +174,13 @@ module matmul_v2 #(
                             else begin
                                 a_row <= a_row + 1'b1;
                                 a_rbase <= a_rbase + k_r;
-                                state <= ROW;
+                                if (STREAM_ROWS) begin
+                                    // what ROW would do for a dense row
+                                    cb <= '0;
+                                    gbase <= base_r;
+                                end else begin
+                                    state <= ROW;
+                                end
                             end
                         end else begin
                             cb <= cb + P;

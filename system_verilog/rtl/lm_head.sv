@@ -104,7 +104,7 @@ module lm_head #(
         .a_data(mm_a_data),
         .a_idx('0),
         .a_row(),
-        .a_nnz('0),
+        .a_nnz('0), .a_ready(1'b1),
         .b_base(16'd0),
         .b_addr(w_b_addr),
         .b_data(w_b_data),

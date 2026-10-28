@@ -15,6 +15,9 @@ module tb_conv_address_counter #(
     always #5 clk = ~clk;
     logic [IN_AW-1:0] in_addr;
     logic signed [7:0] in_data;
+    localparam int IN_ROWS = (P % IN_C == 0) ? (IN_H*IN_W*IN_C+P-1)/P : IN_H*IN_W*((IN_C+P-1)/P);
+    logic [((IN_ROWS > 1) ? $clog2(IN_ROWS) : 1)-1:0] in_row_addr;
+    logic [P-1:0][7:0] in_row_data = '0;
     always_ff @(posedge clk) in_data <= 8'(in_addr % 127);
     logic out_group_we, done, busy;
     logic [OUT_AW-1:0] out_group_addr;

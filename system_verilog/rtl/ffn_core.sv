@@ -172,7 +172,7 @@ module ffn_core #(
         .clk, .reset, .start(mm_start),
         .m_dim(mm_m), .k_dim(mm_k_dim), .n_dim(mm_n),
         .a_addr(mm_a_addr), .a_data(mm_a_data),
-        .a_idx('0), .a_row(mm_a_row), .a_nnz('0),
+        .a_idx('0), .a_row(mm_a_row), .a_nnz('0), .a_ready(1'b1),
         .b_base(mm_b_base), .b_addr(mm_b_addr), .b_data(mm_b_data),
         .c_group_valid(mm_c_valid), .c_group_row(mm_c_row),
         .c_group_base_col(mm_c_base), .c_group_mask(mm_c_mask),

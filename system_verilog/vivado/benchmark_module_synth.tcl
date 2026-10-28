@@ -2,13 +2,15 @@
 #
 # Usage from the repository root:
 #   vivado -mode batch -source system_verilog/vivado/benchmark_module_synth.tcl \
-#     -tclargs <fpga_part> <top> <P> <clock_period_ns> <output_directory> [K_PAR]
+#     -tclargs <fpga_part> <top> <P> <clock_period_ns> <output_directory> [K_PAR [LINE_BUF]]
 #
 # K_PAR (lenet only) sets the conv reduction parallelism and selects the
-# matching benchmark_mem_sweeps/lenet/p<P>_k<K_PAR>/ memories.
+# matching benchmark_mem_sweeps/lenet/p<P>_k<K_PAR>/ memories. LINE_BUF
+# (lenet only, default 1 when K_PAR is given) selects the line-buffer conv
+# front end and the p<P>_k<K_PAR>_lb/ memories.
 
-if {$argc != 5 && $argc != 6} {
-    puts stderr "Usage: benchmark_module_synth.tcl <fpga_part> <top> <P> <clock_period_ns> <output_directory> ?K_PAR?"
+if {$argc < 5 || $argc > 7} {
+    puts stderr "Usage: benchmark_module_synth.tcl <fpga_part> <top> <P> <clock_period_ns> <output_directory> ?K_PAR? ?LINE_BUF?"
     exit 2
 }
 
@@ -17,7 +19,8 @@ set top        [lindex $argv 1]
 set p          [lindex $argv 2]
 set clock_ns   [lindex $argv 3]
 set output_dir [file normalize [lindex $argv 4]]
-set k_par      [expr {$argc == 6 ? [lindex $argv 5] : ""}]
+set k_par      [expr {$argc >= 6 ? [lindex $argv 5] : ""}]
+set line_buf   [expr {$argc == 7 ? [lindex $argv 6] : 1}]
 set repo_root  [file normalize [file join [file dirname [info script]] ../..]]
 set rtl_dir    [file join $repo_root system_verilog rtl]
 set include_dir [file join $repo_root system_verilog include]
@@ -31,10 +34,11 @@ set_property include_dirs [list $include_dir] [current_fileset]
 set generics [list P=$p]
 if {$top eq "lenet"} {
     if {$k_par ne ""} {
-        lappend generics K_PAR=$k_par
-        set mem_dir [file join $repo_root benchmark_mem_sweeps lenet p${p}_k${k_par}]
+        lappend generics K_PAR=$k_par LINE_BUF=$line_buf
+        set suffix [expr {$line_buf ? "_lb" : ""}]
+        set mem_dir [file join $repo_root benchmark_mem_sweeps lenet p${p}_k${k_par}${suffix}]
         if {![file isdirectory $mem_dir]} {
-            puts stderr "missing $mem_dir; run prepare_sweep.sh with K_PAR=$k_par"
+            puts stderr "missing $mem_dir; run prepare_sweep.sh with K_PAR=$k_par LINE_BUF=$line_buf"
             exit 2
         }
     } else {
@@ -100,8 +104,8 @@ regexp -line {\|[[:space:]]*Block RAM Tile[[:space:]]*\|[[:space:]]*([0-9.]+)} $
 regexp -line {\|[[:space:]]*DSPs[[:space:]]*\|[[:space:]]*([0-9.]+)} $utilization_text -> dsp_count
 
 set csv [open [file join $output_dir summary.csv] w]
-puts $csv "part,top,p,k_par,clock_period_ns,wns_ns,clb_luts,clb_registers,bram_tiles,dsps"
-puts $csv "$part,$top,$p,$k_par,$clock_ns,$wns,$lut_count,$ff_count,$bram_count,$dsp_count"
+puts $csv "part,top,p,k_par,line_buf,clock_period_ns,wns_ns,clb_luts,clb_registers,bram_tiles,dsps"
+puts $csv "$part,$top,$p,$k_par,$line_buf,$clock_ns,$wns,$lut_count,$ff_count,$bram_count,$dsp_count"
 close $csv
 
 puts "BENCHMARK_COMPLETE part=$part top=$top P=$p clock_ns=$clock_ns WNS=$wns LUT=$lut_count FF=$ff_count BRAM=$bram_count DSP=$dsp_count out=$output_dir"

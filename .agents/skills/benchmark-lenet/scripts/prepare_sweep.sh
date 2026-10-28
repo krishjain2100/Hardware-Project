@@ -4,8 +4,12 @@ set -euo pipefail
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
 
-# conv reduction parallelism; the ROM layout depends on it (lenet caps it at P+1)
+# conv reduction parallelism; the ROM layout depends on it (lenet caps it at
+# P+1 only when LINE_BUF=0)
 k_par=${K_PAR:-5}
+# 1: line-buffer/sliding-window conv front end (lenet default)
+line_buf=${LINE_BUF:-1}
+suffix=$([[ "$line_buf" == 1 ]] && echo _lb || true)
 
 if (($#)); then
   parallelism=("$@")
@@ -25,7 +29,7 @@ rom_files=(
 rtl=system_verilog/rtl
 lenet_sources=(
   "$rtl/lenet.sv" "$rtl/convLayer.sv" "$rtl/matmul.sv" "$rtl/matmul_v2.sv"
-  "$rtl/mac_array.sv" "$rtl/mac_tree_array.sv" "$rtl/packed_row_rom.sv"
+  "$rtl/mac_array.sv" "$rtl/mac_tree_array.sv" "$rtl/conv_line_buffer.sv" "$rtl/packed_row_rom.sv"
   "$rtl/packed_row_ram.sv" "$rtl/packed_row_ram_2r.sv" "$rtl/bram.sv"
   "$rtl/addBias.sv" "$rtl/post_proc.sv" "$rtl/packedRelu.sv" "$rtl/reluElement.sv"
   "$rtl/poolWrapper.sv" "$rtl/packedMaxPool.sv" "$rtl/maxPoolElement.sv"
@@ -38,15 +42,16 @@ for p in "${parallelism[@]}"; do
     *) echo "unsupported LeNet P: $p" >&2; exit 2 ;;
   esac
 
-  python3 system_verilog/python/gen_lenet_golden.py --p "$p" --kpar "$k_par"
-  sweep_dir="benchmark_mem_sweeps/lenet/p${p}_k${k_par}"
+  python3 system_verilog/python/gen_lenet_golden.py --p "$p" --kpar "$k_par" --line-buf "$line_buf"
+  sweep_dir="benchmark_mem_sweeps/lenet/p${p}_k${k_par}${suffix}"
   mkdir -p "$sweep_dir"
   for rom in "${rom_files[@]}"; do
     cp "system_verilog/mem/$rom" "$sweep_dir/$rom"
   done
 
-  sim="${TMPDIR:-/tmp}/tb_lenet_p${p}_k${k_par}.vvp"
+  sim="${TMPDIR:-/tmp}/tb_lenet_p${p}_k${k_par}${suffix}.vvp"
   iverilog -g2012 -s tb_lenet -Ptb_lenet.P="$p" -Ptb_lenet.K_PAR="$k_par" \
+    -Ptb_lenet.LINE_BUF="$line_buf" \
     -I system_verilog/include -o "$sim" \
     system_verilog/tb/tb_lenet.sv "${lenet_sources[@]}"
   vvp -n "$sim"
