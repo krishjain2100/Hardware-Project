@@ -50,6 +50,9 @@ module post_proc #(
             s2_prod[lane] <= $signed(s1_data[lane]) * $signed(mult);
             s2_data[lane] <= s1_data[lane];
             out_group_raw[lane] <= s2_data[lane];
+            // registered with raw, so q matches the group flagged valid
+            // even when the input changes on the next cycle
+            out_group_q[lane] <= q_sat[lane];
         end
     end
 
@@ -66,6 +69,5 @@ module post_proc #(
         end
     end
 
-    assign out_group_q = q_sat;
     assign busy = s1_valid | s2_valid | out_group_valid;
 endmodule

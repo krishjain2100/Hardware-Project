@@ -15,13 +15,20 @@ def pack(values, bits):
     word = sum((int(v) & mask) << (i * bits) for i, v in enumerate(values))
     return f"{word:0{len(values)*bits//4}x}"
 
+def layer_lanes(c):
+    # lenet's layer-local width: the fewest lanes that keep ceil(c/P) groups
+    groups = (c + P - 1) // P
+    return (c + groups - 1) // groups
+
 def sat_relu(x):
     return max(0, max(-128, min(127, x)))
 
 def make_weights(name, kdim, out_c, seed, row_terms=None):
     # Layout consumed by convLayer/mlp_core: output-group, reduction index, lane.
     # conv layers (row_terms = kernel*in_c) with KP > 1 store one chunk of KP
-    # terms of a kernel row per ROM row: term i of the chunk in lanes i*P..i*P+P-1.
+    # terms of a kernel row per ROM row: term i of the chunk in lanes i*L..i*L+L-1,
+    # where L = layer_lanes(out_c) is the layer's own width.
+    L = layer_lanes(out_c)
     rows = []
     matrix = [[0] * out_c for _ in range(kdim)]
     for k in range(kdim):
@@ -29,9 +36,9 @@ def make_weights(name, kdim, out_c, seed, row_terms=None):
             if RNG: matrix[k][oc] = RNG.randint(-2, 2)
             else: matrix[k][oc] = ((k * 3 + oc * 5 + seed) % 3) - 1
     def lanes(k, group):
-        return [matrix[k][group*P+l] if k is not None and group*P+l < out_c else 0 for l in range(P)]
+        return [matrix[k][group*L+l] if k is not None and group*L+l < out_c else 0 for l in range(L)]
     kp = KP if row_terms else 1
-    for group in range((out_c + P - 1) // P):
+    for group in range((out_c + L - 1) // L):
         if kp == 1:
             for k in range(kdim):
                 rows.append(lanes(k, group))
@@ -52,8 +59,9 @@ def make_weights(name, kdim, out_c, seed, row_terms=None):
 def make_bias(name, out_c, seed):
     if RNG: values = [RNG.randint(-8, 8) for _ in range(out_c)]
     else: values = [((i * 7 + seed) % 9) - 4 for i in range(out_c)]
+    L = layer_lanes(out_c)
     rows = []
-    for base in range(0, out_c, P): rows.append(values[base:base+P] + [0] * (P-len(values[base:base+P])))
+    for base in range(0, out_c, L): rows.append(values[base:base+L] + [0] * (L-len(values[base:base+L])))
     text = "\n".join(pack(r, 32) for r in rows) + "\n"
     (MEM / f"{name}_bias_p{P}.hex").write_text(text)
     (MEM / f"tb_{name}_bias.hex").write_text(text)
@@ -84,6 +92,16 @@ def pool(inp, h, w, channels):
                     inp[((oy*2+dy)*w+ox*2+dx)*channels+c]
                     for dy in range(2) for dx in range(2))
     return out, oh, ow
+
+def write_map(name, fmap, h, w, channels):
+    # pooled map as lenet stores it: one row per (position, group) of layer_lanes(channels)
+    L = layer_lanes(channels)
+    rows = []
+    for pos in range(h*w):
+        for base in range(0, channels, L):
+            vals = fmap[pos*channels+base:pos*channels+min(base+L, channels)]
+            rows.append(pack(vals + [0]*(L-len(vals)), 8))
+    (MEM / f"tb_lenet_{name}.hex").write_text("\n".join(rows) + "\n")
 
 def fc(inp, out_dim, weights, bias, relu):
     out = [bias[o] + sum(inp[k]*weights[k][o] for k in range(len(inp))) for o in range(out_dim)]
@@ -136,8 +154,10 @@ f2w=make_weights("fc2",84,10,5); f2b=make_bias("fc2",10,5)
 
 x,h,w=(*conv(image,32,32,1,6,5,c1w,c1b),)
 x,h,w=pool(x,h,w,6)
+write_map("pool1",x,h,w,6)
 x,h,w=(*conv(x,h,w,6,16,5,c2w,c2b),)
 x,h,w=pool(x,h,w,16)
+write_map("pool2",x,h,w,16)
 x,h,w=(*conv(x,h,w,16,120,5,c3w,c3b),)
 fc1=fc(x,84,f1w,f1b,True)
 logits=fc(fc1,10,f2w,f2b,False)

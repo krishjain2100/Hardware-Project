@@ -1,14 +1,16 @@
-// One reusable fully-connected layer with P-wide activation I/O.
+// One reusable fully-connected layer: IN_P-wide input groups, P output lanes.
 module mlp_core #(
     parameter int IN_DIM = 120,
     parameter int OUT_DIM = 84,
     parameter int P = 16,
+    // lanes per input group (the producer's width)
+    parameter int IN_P = P,
     parameter bit RELU = 1'b1,
     parameter logic signed [16:0] MULT = 17'sd1,
     parameter logic [5:0] SHIFT = 6'd0,
     parameter W_FILE = "",
     parameter B_FILE = "",
-    parameter int IN_GROUPS = (IN_DIM+P-1)/P,
+    parameter int IN_GROUPS = (IN_DIM+IN_P-1)/IN_P,
     parameter int OUT_GROUPS = (OUT_DIM+P-1)/P,
     parameter int IN_GAW = (IN_GROUPS > 1) ? $clog2(IN_GROUPS) : 1,
     parameter int OUT_GAW = (OUT_GROUPS > 1) ? $clog2(OUT_GROUPS) : 1
@@ -18,8 +20,8 @@ module mlp_core #(
     input logic start,
     input logic in_group_we,
     input logic [IN_GAW-1:0] in_group_addr,
-    input logic [P-1:0] in_group_mask,
-    input logic signed [P-1:0][7:0] in_group_data,
+    input logic [IN_P-1:0] in_group_mask,
+    input logic signed [IN_P-1:0][7:0] in_group_data,
     output logic busy,
     output logic done,
     output logic out_group_we,
@@ -29,8 +31,8 @@ module mlp_core #(
     output logic signed [P-1:0][7:0] out_group_data
 );
     localparam int AW = (IN_DIM > 1) ? $clog2(IN_DIM) : 1;
-    localparam bit P_IS_POW2 = (P & (P-1)) == 0;
-    localparam int P_SHIFT = $clog2(P);
+    localparam bit IN_P_IS_POW2 = (IN_P & (IN_P-1)) == 0;
+    localparam int IN_P_SHIFT = $clog2(IN_P);
     localparam int KW = AW;
     localparam int W_DEPTH = OUT_GROUPS*IN_DIM;
     localparam int BW = (W_DEPTH > 1) ? $clog2(W_DEPTH) : 1;
@@ -46,16 +48,16 @@ module mlp_core #(
     logic signed [P-1:0][31:0] mm_group_data;
 
     logic [IN_GAW-1:0] input_row_addr;
-    logic signed [P-1:0][7:0] input_row_data;
-    logic [(P > 1 ? $clog2(P) : 1)-1:0] input_lane;
+    logic signed [IN_P-1:0][7:0] input_row_data;
+    logic [(IN_P > 1 ? $clog2(IN_P) : 1)-1:0] input_lane;
     assign input_row_addr = busy ?
-        (P_IS_POW2 ? (mm_a_addr >> P_SHIFT) : (mm_a_addr / P)) : in_group_addr;
+        (IN_P_IS_POW2 ? (mm_a_addr >> IN_P_SHIFT) : (mm_a_addr / IN_P)) : in_group_addr;
     always_ff @(posedge clk)
-        input_lane <= P_IS_POW2 ? (mm_a_addr & (P-1)) : (mm_a_addr % P);
+        input_lane <= IN_P_IS_POW2 ? (mm_a_addr & (IN_P-1)) : (mm_a_addr % IN_P);
     assign mm_a_data = input_row_data[input_lane];
 
     packed_row_ram #(
-        .ELEMENT_WIDTH(8), .P(P), .NUM_ROWS(IN_GROUPS), .ADDR_WIDTH(IN_GAW)
+        .ELEMENT_WIDTH(8), .P(IN_P), .NUM_ROWS(IN_GROUPS), .ADDR_WIDTH(IN_GAW)
     ) u_input (
         .clk, .we(in_group_we && !busy), .row_addr(input_row_addr),
         .row_in(in_group_data), .row_out(input_row_data)
@@ -83,11 +85,16 @@ module mlp_core #(
     logic [OUT_GAW-1:0] bias_addr;
     logic signed [P-1:0][31:0] bias_data;
     logic d_valid;
-    logic [15:0] d_base;
+    logic [OUT_GAW-1:0] d_base;
     logic [P-1:0] d_mask;
     logic signed [P-1:0][31:0] d_data;
     assign bias_we = 1'b0;
-    assign bias_addr = P_IS_POW2 ? (mm_group_base >> P_SHIFT) : (mm_group_base/P);
+    // groups complete in order, so count them instead of dividing by P
+    always_ff @(posedge clk) begin
+        if (reset || start) bias_addr <= '0;
+        else if (mm_group_valid)
+            bias_addr <= (bias_addr == OUT_GAW'(OUT_GROUPS-1)) ? '0 : bias_addr + 1'b1;
+    end
 
     packed_row_ram #(
         .ELEMENT_WIDTH(32), .P(P), .NUM_ROWS(OUT_GROUPS),
@@ -99,7 +106,7 @@ module mlp_core #(
     always_ff @(posedge clk) begin
         if (reset) d_valid <= 1'b0;
         else d_valid <= mm_group_valid;
-        d_base <= P_IS_POW2 ? (mm_group_base >> P_SHIFT) : (mm_group_base/P);
+        d_base <= bias_addr;
         d_mask <= mm_group_mask;
         d_data <= mm_group_data;
     end
@@ -113,7 +120,7 @@ module mlp_core #(
 
     addBias #(.P(P), .AW(OUT_GAW)) u_bias_add (
         .clk, .reset, .in_group_valid(d_valid),
-        .in_group_addr(d_base[OUT_GAW-1:0]), .in_group_mask(d_mask),
+        .in_group_addr(d_base), .in_group_mask(d_mask),
         .in_group_acc(d_data), .in_group_bias(bias_data),
         .out_group_valid(bias_valid), .out_group_addr(bias_group_addr),
         .out_group_mask(bias_group_mask), .out_group_data(biased_data)

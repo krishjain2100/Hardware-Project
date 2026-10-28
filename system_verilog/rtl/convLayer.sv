@@ -15,6 +15,8 @@ module convLayer #(
     // window (conv_line_buffer) instead of random im2col reads. Needs
     // STRIDE = 1 and PADDING = 0; K_PAR is then not limited by RAM ports.
     parameter bit LINE_BUF=1'b0,
+    // LINE_BUF only: lanes per packed input row (the producer's width)
+    parameter int IN_P=P,
     parameter W_FILE="",
     parameter B_FILE="",
     parameter int IN_DEPTH =IN_H*IN_W*IN_C,
@@ -32,7 +34,7 @@ module convLayer #(
     parameter int OUT_GROUP_DEPTH=OUT_H*OUT_W*BIAS_GROUPS,
     parameter int OUT_GROUP_AW=(OUT_GROUP_DEPTH > 1) ? $clog2(OUT_GROUP_DEPTH) : 1,
     // packed input rows read by the line buffer (see conv_line_buffer)
-    parameter int IN_ROWS=(P % IN_C == 0) ? (IN_H*IN_W*IN_C+P-1)/P : IN_H*IN_W*((IN_C+P-1)/P),
+    parameter int IN_ROWS=(IN_P % IN_C == 0) ? (IN_H*IN_W*IN_C+IN_P-1)/IN_P : IN_H*IN_W*((IN_C+IN_P-1)/IN_P),
     parameter int IN_ROW_AW=(IN_ROWS > 1) ? $clog2(IN_ROWS) : 1
 )(
     input logic clk,
@@ -45,7 +47,7 @@ module convLayer #(
     input logic [K_PAR-1:0][DATA_WIDTH-1:0] in_data,
     // LINE_BUF only: sequential packed-row reads, data one cycle later
     output logic [IN_ROW_AW-1:0] in_row_addr,
-    input logic [P-1:0][DATA_WIDTH-1:0] in_row_data,
+    input logic [IN_P-1:0][DATA_WIDTH-1:0] in_row_data,
 
     output logic out_group_we,
     output logic [OUT_GROUP_AW-1:0] out_group_addr,
@@ -62,8 +64,6 @@ module convLayer #(
     // with K_PAR > 1 the engine reduction index walks chunks, not single terms
     localparam int K_DIM = (K_PAR == 1) ? KERNEL * KERNEL * IN_C : KERNEL * ROW_CHUNKS;
     localparam int GROUPS = (OUT_C + P - 1) / P;
-    localparam bit P_IS_POW2 = (P & (P-1)) == 0;
-    localparam int P_SHIFT = $clog2(P);
     localparam int MM_A_DEPTH = M_DIM * K_DIM;
     localparam int MM_AW = (MM_A_DEPTH > 1) ? $clog2(MM_A_DEPTH) : 1;
     localparam int MM_KW = (K_DIM > 1) ? $clog2(K_DIM) : 1;
@@ -162,7 +162,7 @@ module convLayer #(
             $fatal(1, "convLayer: LINE_BUF needs STRIDE = 1 and PADDING = 0");
         conv_line_buffer #(
             .DATA_WIDTH(DATA_WIDTH), .IN_H(IN_H), .IN_W(IN_W), .IN_C(IN_C),
-            .KERNEL(KERNEL), .P(P), .K_PAR(K_PAR), .GROUPS(GROUPS),
+            .KERNEL(KERNEL), .P(IN_P), .K_PAR(K_PAR), .GROUPS(GROUPS),
             .ROW_CHUNKS(ROW_CHUNKS), .IN_ROWS(IN_ROWS), .ROW_AW(IN_ROW_AW)
         ) u_line_buf (
             .clk, .reset, .start,
@@ -267,9 +267,20 @@ module convLayer #(
     ) u_biases (
         .clk(clk), .row_addr(bias_rom_addr), .row_data(bias_data)
     );
-    assign bias_rom_addr = P_IS_POW2 ?
-                           (mm_c_group_base_col >> P_SHIFT) :
-                           (mm_c_group_base_col / P);
+    // Completed groups leave the engine in (position, group) order, so the
+    // group index and output address are counters; P need not be a power of 2.
+    logic [BIAS_AW-1:0] c_grp;
+    logic [OUT_GROUP_AW-1:0] c_addr;
+    always_ff @(posedge clk) begin
+        if (reset || start) begin
+            c_grp <= '0;
+            c_addr <= '0;
+        end else if (mm_c_group_valid) begin
+            c_grp <= (c_grp == BIAS_AW'(GROUPS-1)) ? '0 : c_grp + 1'b1;
+            c_addr <= c_addr + 1'b1;
+        end
+    end
+    assign bias_rom_addr = c_grp;
 
     matmul #(
         .MATMUL_IMPL(2),
@@ -309,7 +320,7 @@ module convLayer #(
 
     // Delay the packed result one cycle to align it with the synchronous bias ROM.
     logic result_valid;
-    logic [15:0] result_group_addr;
+    logic [OUT_GROUP_AW-1:0] result_group_addr;
     logic [P-1:0] result_mask;
     logic signed [P-1:0][31:0] result_data;
     logic mm_finished;
@@ -329,9 +340,7 @@ module convLayer #(
         else begin
             done <= 1'b0;
             result_valid <= mm_c_group_valid;
-            result_group_addr <= mm_c_group_row*GROUPS +
-                (P_IS_POW2 ? (mm_c_group_base_col >> P_SHIFT) :
-                             (mm_c_group_base_col / P));
+            result_group_addr <= c_addr;
             result_mask <= mm_c_group_mask;
             result_data <= mm_c_group_data;
             if (start) mm_finished <= 1'b0;
@@ -346,7 +355,7 @@ module convLayer #(
     addBias #(.P(P), .AW(OUT_GROUP_AW)) u_bias_add (
         .clk, .reset,
         .in_group_valid(result_valid),
-        .in_group_addr(result_group_addr[OUT_GROUP_AW-1:0]),
+        .in_group_addr(result_group_addr),
         .in_group_mask(result_mask),
         .in_group_acc(result_data), .in_group_bias(bias_data),
         .out_group_valid(out_group_we), .out_group_addr(out_group_addr),

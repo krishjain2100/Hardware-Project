@@ -32,7 +32,7 @@ lenet_sources=(
   "$rtl/mac_array.sv" "$rtl/mac_tree_array.sv" "$rtl/conv_line_buffer.sv" "$rtl/packed_row_rom.sv"
   "$rtl/packed_row_ram.sv" "$rtl/packed_row_ram_2r.sv" "$rtl/bram.sv"
   "$rtl/addBias.sv" "$rtl/post_proc.sv" "$rtl/packedRelu.sv" "$rtl/reluElement.sv"
-  "$rtl/poolWrapper.sv" "$rtl/packedMaxPool.sv" "$rtl/maxPoolElement.sv"
+  "$rtl/pool_stream.sv"
   "$rtl/mlp_core.sv"
 )
 
