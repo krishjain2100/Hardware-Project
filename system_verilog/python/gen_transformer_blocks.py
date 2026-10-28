@@ -25,8 +25,20 @@ def rsqrt_q88(variance, epsilon=1):
     return int(round(val))
 
 
-def exp_lut(diff_mag, scale=127.0):
-    val = scale * math.exp(-float(diff_mag))
+def rsqrt_lookup(var_val, epsilon=1, rom_depth=1024):
+    if var_val < rom_depth:
+        idx, r_shift = var_val, 0
+    elif (var_val >> 2) < rom_depth:
+        idx, r_shift = var_val >> 2, 1
+    elif (var_val >> 4) < rom_depth:
+        idx, r_shift = var_val >> 4, 2
+    else:
+        idx, r_shift = rom_depth - 1, 2
+    return rsqrt_q88(idx, epsilon=epsilon), r_shift
+
+
+def exp_lut(diff_mag, scale=127.0, step=0.125):
+    val = scale * math.exp(-float(diff_mag) * step)
     return int(round(val))
 
 
@@ -40,18 +52,18 @@ def post_proc(val_int32, mult=1, shift=8):
 def layernorm_golden(x, gamma=None, beta=None, epsilon=1, mult=1, shift=8):
     d = len(x)
     if gamma is None:
-        gamma = [1] * d
+        gamma = [16] * d
     if beta is None:
         beta = [0] * d
 
     mean = c_div(sum(x), d)
     diff = [v - mean for v in x]
     var_val = c_div(sum(df * df for df in diff), d)
-    rsqrt = rsqrt_q88(min(var_val, 1023), epsilon=epsilon)
+    rsqrt, r_shift = rsqrt_lookup(var_val, epsilon=epsilon)
 
     out = []
     for i in range(d):
-        norm = diff[i] * rsqrt
+        norm = (diff[i] * rsqrt) >> r_shift
         scaled = (norm * gamma[i]) + beta[i]
         out.append(post_proc(scaled, mult=mult, shift=shift))
     return out

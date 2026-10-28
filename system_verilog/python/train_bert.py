@@ -270,13 +270,13 @@ def post_proc(val_int32, mult=1, shift=0):
     return clamp8(shifted)
 
 
-def exp_lut(diff_mag, scale=127.0):
-    return int(round(scale * math.exp(-float(diff_mag))))
+def exp_lut(diff_mag, scale=127.0, step=0.125):
+    return int(round(scale * math.exp(-float(diff_mag) * step)))
 
 
-def softmax_row(scores, div_scale_bits=15):
+def softmax_row(scores, div_scale_bits=15, step=0.125):
     s_max = max(scores)
-    exp_vals = [exp_lut(min(int(s_max - s), 255)) for s in scores]
+    exp_vals = [exp_lut(min(int(s_max - s), 255), step=step) for s in scores]
     exp_sum = sum(exp_vals)
     out = []
     for e in exp_vals:
@@ -297,15 +297,27 @@ def c_div(num, den):
     return int(float(num) / float(den))
 
 
+def rsqrt_lookup(var_val, epsilon=1, rom_depth=1024):
+    if var_val < rom_depth:
+        idx, r_shift = var_val, 0
+    elif (var_val >> 2) < rom_depth:
+        idx, r_shift = var_val >> 2, 1
+    elif (var_val >> 4) < rom_depth:
+        idx, r_shift = var_val >> 4, 2
+    else:
+        idx, r_shift = rom_depth - 1, 2
+    return rsqrt_q88(idx, epsilon=epsilon), r_shift
+
+
 def layernorm_row(row, gamma, beta, epsilon=1, mult=1, shift=8):
     d = len(row)
     mean = c_div(sum(row), d)
     diff = [x - mean for x in row]
     var_val = c_div(sum(df * df for df in diff), d)
-    rsqrt = rsqrt_q88(min(var_val, 1023), epsilon=epsilon)
+    rsqrt, r_shift = rsqrt_lookup(var_val, epsilon=epsilon)
     out = []
     for i in range(d):
-        norm = diff[i] * rsqrt
+        norm = (diff[i] * rsqrt) >> r_shift
         scaled = (norm * gamma[i]) + beta[i]
         out.append(post_proc(scaled, mult=mult, shift=shift))
     return out
@@ -428,29 +440,41 @@ def write_packed_bias_slices(path, bias_slices, P):
 
 def export_model_to_rtl(model, vocab, outdir, P=16):
     """
-    Quantizes PyTorch model parameters and generates all bit-exact .mem files
-    required by sst2_transformer_top.sv and tb_sst2_top.sv.
+    Quantizes PyTorch model parameters using calibrated dyadic scales (MULT, SHIFT=14)
+    and aligned activation scale S_in = 1/16.0 (Q3.4), and generates all bit-exact .mem
+    files required by bert_encoder_top.sv and tb_bert_encoder_top.sv.
     """
     os.makedirs(outdir, exist_ok=True)
     DM = model.d_model
     H = model.num_heads
     L = model.num_layers
-    DK = model.d_k
-    DFF = model.layers[0]["fc1"].out_features
 
     print(f"\n==> Quantizing and Exporting Model to RTL Memory Files in: {outdir}")
 
-    # 1. Embeddings
-    token_emb_q, _ = quantize_tensor_int8(model.token_embed.weight.data)
-    pos_emb_q, _ = quantize_tensor_int8(model.pos_embed.weight.data)
+    # Shared activation scale S_in = 1/16.0 (1.0 in float = 16 in INT8, matching Q3.4 LayerNorm)
+    S_in = 1.0 / 16.0
+    SHIFT = 14
+    PROJ_MULT = 35
+    WO_MULT   = 35
+    FC1_MULT  = 39
+    FC2_MULT  = 35
+
+    S_proj = PROJ_MULT / float(1 << SHIFT)
+    S_wo   = WO_MULT   / float(1 << SHIFT)
+    S_fc1  = FC1_MULT  / float(1 << SHIFT)
+    S_fc2  = FC2_MULT  / float(1 << SHIFT)
+
+    # 1. Embeddings (shared scale S_in = 1/16.0 so token_embed + pos_embed is scale-aligned)
+    token_emb_q, _ = quantize_tensor_int8(model.token_embed.weight.data, scale=S_in)
+    pos_emb_q, _   = quantize_tensor_int8(model.pos_embed.weight.data, scale=S_in)
     write_packed_row_hex(os.path.join(outdir, "token_embed.mem"), token_emb_q, P)
     write_packed_row_hex(os.path.join(outdir, "pos_embed.mem"), pos_emb_q, P)
 
-    # 2. Classifier Head (W_cls: [64, 2], B_cls: [2])
+    # 2. Classifier Head (W_cls: [64, 2], B_cls: [2], bias scale = S_in * w_scale)
     w_cls_t = model.classifier.weight.data.transpose(0, 1)  # (DM, 2)
     b_cls_t = model.classifier.bias.data                    # (2)
     w_cls_q, w_scale = quantize_tensor_int8(w_cls_t)
-    b_cls_q, _ = quantize_bias_int32(b_cls_t, in_scale=1.0, weight_scale=w_scale)
+    b_cls_q, _ = quantize_bias_int32(b_cls_t, in_scale=S_in, weight_scale=w_scale)
 
     w_neg = [w_cls_q[r][0] for r in range(DM)]
     w_pos = [w_cls_q[r][1] for r in range(DM)]
@@ -462,7 +486,7 @@ def export_model_to_rtl(model, vocab, outdir, P=16):
         f.write(f"{int(b_cls_q[0]) & 0xFFFFFFFF:08x}\n")
         f.write(f"{int(b_cls_q[1]) & 0xFFFFFFFF:08x}\n")
 
-    # 3. Encoder Blocks: Q, K, V, WO, W1, B1, W2, B2
+    # 3. Encoder Blocks: Q, K, V, WO, W1, B1, W2, B2 with matched dyadic scales
     Wq_slices = []
     Wk_slices = []
     Wv_slices = []
@@ -475,32 +499,31 @@ def export_model_to_rtl(model, vocab, outdir, P=16):
     for l_idx in range(L):
         layer = model.layers[l_idx]
         for h in range(H):
-            # Q, K, V are (d_k, d_model) in Linear -> transpose to (d_model, d_k)
             wq = layer["q_heads"][h].weight.data.transpose(0, 1)
             wk = layer["k_heads"][h].weight.data.transpose(0, 1)
             wv = layer["v_heads"][h].weight.data.transpose(0, 1)
-            q_q, _ = quantize_tensor_int8(wq)
-            k_q, _ = quantize_tensor_int8(wk)
-            v_q, _ = quantize_tensor_int8(wv)
+            q_q, _ = quantize_tensor_int8(wq, scale=S_proj)
+            k_q, _ = quantize_tensor_int8(wk, scale=S_proj)
+            v_q, _ = quantize_tensor_int8(wv, scale=S_proj)
             Wq_slices.append(q_q)
             Wk_slices.append(k_q)
             Wv_slices.append(v_q)
 
         wo = layer["wo"].weight.data.transpose(0, 1)
-        wo_q, _ = quantize_tensor_int8(wo)
+        wo_q, _ = quantize_tensor_int8(wo, scale=S_wo)
         Wo_slices.append(wo_q)
 
         w1 = layer["fc1"].weight.data.transpose(0, 1)  # (DM, DFF)
         b1 = layer["fc1"].bias.data                    # (DFF)
-        w1_q, w1_scale = quantize_tensor_int8(w1)
-        b1_q, _ = quantize_bias_int32(b1, in_scale=1.0, weight_scale=w1_scale)
+        w1_q, _ = quantize_tensor_int8(w1, scale=S_fc1)
+        b1_q, _ = quantize_bias_int32(b1, in_scale=S_in, weight_scale=S_fc1)
         W1_slices.append(w1_q)
         b1_slices.append(b1_q)
 
         w2 = layer["fc2"].weight.data.transpose(0, 1)  # (DFF, DM)
         b2 = layer["fc2"].bias.data                    # (DM)
-        w2_q, w2_scale = quantize_tensor_int8(w2)
-        b2_q, _ = quantize_bias_int32(b2, in_scale=1.0, weight_scale=w2_scale)
+        w2_q, _ = quantize_tensor_int8(w2, scale=S_fc2)
+        b2_q, _ = quantize_bias_int32(b2, in_scale=S_in, weight_scale=S_fc2)
         W2_slices.append(w2_q)
         b2_slices.append(b2_q)
 
@@ -514,9 +537,9 @@ def export_model_to_rtl(model, vocab, outdir, P=16):
     write_packed_slices(os.path.join(outdir, "top_w2.mem"), W2_slices, P)
     write_packed_bias_slices(os.path.join(outdir, "top_b2.mem"), b2_slices, P)
 
-    # 4. LayerNorm weights
-    embed_ln_gamma = torch.clamp(torch.round(model.embed_ln.weight.data), -128, 127).to(torch.int8).cpu().tolist()
-    embed_ln_beta = torch.clamp(torch.round(model.embed_ln.bias.data * 256.0), -2147483648, 2147483647).to(torch.int32).cpu().tolist()
+    # 4. LayerNorm weights (Q3.4 gamma: 1.0 = 16.0; Q20.12 beta: 1.0 = 4096.0)
+    embed_ln_gamma = torch.clamp(torch.round(model.embed_ln.weight.data * 16.0), -128, 127).to(torch.int8).cpu().tolist()
+    embed_ln_beta = torch.clamp(torch.round(model.embed_ln.bias.data * 4096.0), -2147483648, 2147483647).to(torch.int32).cpu().tolist()
 
     ln1_gamma_layers = []
     ln1_beta_layers = []
@@ -525,13 +548,13 @@ def export_model_to_rtl(model, vocab, outdir, P=16):
 
     for l_idx in range(L):
         layer = model.layers[l_idx]
-        ln1_g = torch.clamp(torch.round(layer["ln1"].weight.data), -128, 127).to(torch.int8).cpu().tolist()
-        ln1_b = torch.clamp(torch.round(layer["ln1"].bias.data * 256.0), -2147483648, 2147483647).to(torch.int32).cpu().tolist()
+        ln1_g = torch.clamp(torch.round(layer["ln1"].weight.data * 16.0), -128, 127).to(torch.int8).cpu().tolist()
+        ln1_b = torch.clamp(torch.round(layer["ln1"].bias.data * 4096.0), -2147483648, 2147483647).to(torch.int32).cpu().tolist()
         ln1_gamma_layers.append(ln1_g)
         ln1_beta_layers.append(ln1_b)
 
-        ln2_g = torch.clamp(torch.round(layer["ln2"].weight.data), -128, 127).to(torch.int8).cpu().tolist()
-        ln2_b = torch.clamp(torch.round(layer["ln2"].bias.data * 256.0), -2147483648, 2147483647).to(torch.int32).cpu().tolist()
+        ln2_g = torch.clamp(torch.round(layer["ln2"].weight.data * 16.0), -128, 127).to(torch.int8).cpu().tolist()
+        ln2_b = torch.clamp(torch.round(layer["ln2"].bias.data * 4096.0), -2147483648, 2147483647).to(torch.int32).cpu().tolist()
         ln2_gamma_layers.append(ln2_g)
         ln2_beta_layers.append(ln2_b)
 
@@ -585,7 +608,9 @@ def export_model_to_rtl(model, vocab, outdir, P=16):
         buf_a, Wq_layers[0], Wk_layers[0], Wv_layers[0], Wo_slices[0],
         ln1_gamma_layers[0], ln1_beta_layers[0], W1_slices[0], b1_slices[0], W2_slices[0], b2_slices[0],
         ln2_gamma_layers[0], ln2_beta_layers[0],
-        proj_shift=1, scale_shift=2, wo_shift=3, ln1_shift=8, fc1_shift=3, fc2_shift=3, ln2_shift=8
+        proj_mult=PROJ_MULT, proj_shift=SHIFT, scale_shift=7, wo_mult=WO_MULT, wo_shift=SHIFT,
+        ln1_mult=1, ln1_shift=8, fc1_mult=FC1_MULT, fc1_shift=SHIFT, fc2_mult=FC2_MULT, fc2_shift=SHIFT,
+        ln2_mult=1, ln2_shift=8
     )
 
     # Layer 1 ([CLS] Row 0)
@@ -593,7 +618,9 @@ def export_model_to_rtl(model, vocab, outdir, P=16):
         buf_b, Wq_layers[1], Wk_layers[1], Wv_layers[1], Wo_slices[1],
         ln1_gamma_layers[1], ln1_beta_layers[1], W1_slices[1], b1_slices[1], W2_slices[1], b2_slices[1],
         ln2_gamma_layers[1], ln2_beta_layers[1],
-        proj_shift=1, scale_shift=2, wo_shift=3, ln1_shift=8, fc1_shift=3, fc2_shift=3, ln2_shift=8
+        proj_mult=PROJ_MULT, proj_shift=SHIFT, scale_shift=7, wo_mult=WO_MULT, wo_shift=SHIFT,
+        ln1_mult=1, ln1_shift=8, fc1_mult=FC1_MULT, fc1_shift=SHIFT, fc2_mult=FC2_MULT, fc2_shift=SHIFT,
+        ln2_mult=1, ln2_shift=8
     )
     cls_vec = layer1[0]
     logit_neg = sum(cls_vec[i] * w_cls_q[i][0] for i in range(DM)) + b_cls_q[0]

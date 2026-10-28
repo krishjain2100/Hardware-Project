@@ -22,10 +22,19 @@ import json
 import argparse
 from collections import Counter
 
-import torch
-import torch.nn as nn
-import torch.optim as optim
-from torch.utils.data import Dataset, DataLoader
+try:
+    import torch
+    import torch.nn as nn
+    import torch.optim as optim
+    from torch.utils.data import Dataset, DataLoader
+except ImportError:
+    torch = None
+    class _DummyNN:
+        Module = object
+    nn = _DummyNN()
+    optim = None
+    Dataset = object
+    DataLoader = None
 
 # ─── Special Tokens ──────────────────────────────────────────────────────────
 PAD_ID = 0
@@ -238,15 +247,27 @@ def c_div(num, den):
     return int(float(num) / float(den))
 
 
-def layernorm_row(row, gamma, beta, epsilon=1, mult=1, shift=4):
+def rsqrt_lookup(var_val, epsilon=1, rom_depth=1024):
+    if var_val < rom_depth:
+        idx, r_shift = var_val, 0
+    elif (var_val >> 2) < rom_depth:
+        idx, r_shift = var_val >> 2, 1
+    elif (var_val >> 4) < rom_depth:
+        idx, r_shift = var_val >> 4, 2
+    else:
+        idx, r_shift = rom_depth - 1, 2
+    return rsqrt_q88(max(1, idx), epsilon=epsilon), r_shift
+
+
+def layernorm_row(row, gamma, beta, epsilon=1, mult=1, shift=8):
     d = len(row)
     mean = c_div(sum(row), d)
     diff = [x - mean for x in row]
     var_val = c_div(sum(df * df for df in diff), d)
-    rsqrt = rsqrt_q88(max(1, min(var_val, 1023)), epsilon=epsilon)
+    rsqrt, r_shift = rsqrt_lookup(var_val, epsilon=epsilon)
     out = []
     for i in range(d):
-        norm = diff[i] * rsqrt
+        norm = (diff[i] * rsqrt) >> r_shift
         scaled = (norm * gamma[i]) + beta[i]
         out.append(post_proc(scaled, mult=mult, shift=shift))
     return out
@@ -279,9 +300,9 @@ def compute_decoder_layer_golden(
     W1, b1, W2, b2,
     gamma2, beta2,
     proj_mult=1, proj_shift=5, scale_shift=4, wo_mult=1, wo_shift=5,
-    ln1_mult=1, ln1_shift=4,
+    ln1_mult=1, ln1_shift=8,
     fc1_mult=1, fc1_shift=5, fc2_mult=1, fc2_shift=5,
-    ln2_mult=1, ln2_shift=4
+    ln2_mult=1, ln2_shift=8
 ):
     T = len(X)
     DM = len(X[0])
@@ -382,9 +403,13 @@ def quantize_weights(model, P=16):
         pe = model.pos_embed.weight.detach().cpu()
         pos_embed = torch.clamp(torch.round(pe * S_x), -127, 127).to(torch.int8).numpy().tolist()
 
-        # LayerNorm weights: identity with gamma = 1, beta = 0
-        gamma = [1] * 64
-        beta = [0] * 64
+        # LayerNorm weights: learned Q3.4 gamma (1.0 = 16.0) and Q20.12 beta (1.0 = 4096.0)
+        embed_ln_gamma = torch.clamp(torch.round(model.embed_ln.weight.detach().cpu() * 16.0), -128, 127).to(torch.int8).numpy().tolist()
+        embed_ln_beta  = torch.clamp(torch.round(model.embed_ln.bias.detach().cpu() * 4096.0), -2147483648, 2147483647).to(torch.int32).numpy().tolist()
+        ln1_gamma_layers = []
+        ln1_beta_layers  = []
+        ln2_gamma_layers = []
+        ln2_beta_layers  = []
 
         Wq_layers = []
         Wk_layers = []
@@ -396,6 +421,11 @@ def quantize_weights(model, P=16):
         b2_layers = []
 
         for layer in model.layers:
+            ln1_gamma_layers.append(torch.clamp(torch.round(layer.ln1.weight.detach().cpu() * 16.0), -128, 127).to(torch.int8).numpy().tolist())
+            ln1_beta_layers.append(torch.clamp(torch.round(layer.ln1.bias.detach().cpu() * 4096.0), -2147483648, 2147483647).to(torch.int32).numpy().tolist())
+            ln2_gamma_layers.append(torch.clamp(torch.round(layer.ln2.weight.detach().cpu() * 16.0), -128, 127).to(torch.int8).numpy().tolist())
+            ln2_beta_layers.append(torch.clamp(torch.round(layer.ln2.bias.detach().cpu() * 4096.0), -2147483648, 2147483647).to(torch.int32).numpy().tolist())
+
             # MHSA
             wq_heads = []
             wk_heads = []
@@ -446,8 +476,12 @@ def quantize_weights(model, P=16):
     return {
         "token_embed": token_embed,
         "pos_embed": pos_embed,
-        "gamma": gamma,
-        "beta": beta,
+        "embed_ln_gamma": embed_ln_gamma,
+        "embed_ln_beta": embed_ln_beta,
+        "ln1_gamma_layers": ln1_gamma_layers,
+        "ln1_beta_layers": ln1_beta_layers,
+        "ln2_gamma_layers": ln2_gamma_layers,
+        "ln2_beta_layers": ln2_beta_layers,
         "Wq_layers": Wq_layers,
         "Wk_layers": Wk_layers,
         "Wv_layers": Wv_layers,
@@ -466,12 +500,17 @@ def export_weights_to_mem(quant_data, outdir, P=16):
     write_packed_row_hex(os.path.join(outdir, "token_embed.mem"), quant_data["token_embed"], P)
     write_packed_row_hex(os.path.join(outdir, "pos_embed.mem"), quant_data["pos_embed"], P)
 
-    gamma = quant_data["gamma"]
-    beta = quant_data["beta"]
+    embed_ln_gamma = quant_data.get("embed_ln_gamma", quant_data.get("gamma", [16] * 64))
+    embed_ln_beta  = quant_data.get("embed_ln_beta", quant_data.get("beta", [0] * 64))
+    ln1_gamma_layers = quant_data.get("ln1_gamma_layers", [embed_ln_gamma, embed_ln_gamma])
+    ln1_beta_layers  = quant_data.get("ln1_beta_layers", [embed_ln_beta, embed_ln_beta])
+    ln2_gamma_layers = quant_data.get("ln2_gamma_layers", [embed_ln_gamma, embed_ln_gamma])
+    ln2_beta_layers  = quant_data.get("ln2_beta_layers", [embed_ln_beta, embed_ln_beta])
+
     with open(os.path.join(outdir, "top_embed_ln_gamma.mem"), "w") as f:
-        for val in gamma: f.write(f"{int(val) & 0xFF:02x}\n")
+        for val in embed_ln_gamma: f.write(f"{int(val) & 0xFF:02x}\n")
     with open(os.path.join(outdir, "top_embed_ln_beta.mem"), "w") as f:
-        for val in beta: f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
+        for val in embed_ln_beta: f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
 
     Wq_layers = quant_data["Wq_layers"]
     Wk_layers = quant_data["Wk_layers"]
@@ -484,11 +523,11 @@ def export_weights_to_mem(quant_data, outdir, P=16):
     write_packed_slices(os.path.join(outdir, "top_wo.mem"), Wo_layers, P)
 
     with open(os.path.join(outdir, "top_ln1_gamma.mem"), "w") as f:
-        for _ in range(2):
-            for val in gamma: f.write(f"{int(val) & 0xFF:02x}\n")
+        for l_g in ln1_gamma_layers:
+            for val in l_g: f.write(f"{int(val) & 0xFF:02x}\n")
     with open(os.path.join(outdir, "top_ln1_beta.mem"), "w") as f:
-        for _ in range(2):
-            for val in beta: f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
+        for l_b in ln1_beta_layers:
+            for val in l_b: f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
 
     write_packed_slices(os.path.join(outdir, "top_w1.mem"), quant_data["W1_layers"], P)
     write_packed_bias_slices(os.path.join(outdir, "top_b1.mem"), quant_data["b1_layers"], P)
@@ -496,11 +535,11 @@ def export_weights_to_mem(quant_data, outdir, P=16):
     write_packed_bias_slices(os.path.join(outdir, "top_b2.mem"), quant_data["b2_layers"], P)
 
     with open(os.path.join(outdir, "top_ln2_gamma.mem"), "w") as f:
-        for _ in range(2):
-            for val in gamma: f.write(f"{int(val) & 0xFF:02x}\n")
+        for l_g in ln2_gamma_layers:
+            for val in l_g: f.write(f"{int(val) & 0xFF:02x}\n")
     with open(os.path.join(outdir, "top_ln2_beta.mem"), "w") as f:
-        for _ in range(2):
-            for val in beta: f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
+        for l_b in ln2_beta_layers:
+            for val in l_b: f.write(f"{int(val) & 0xFFFFFFFF:08x}\n")
 
     write_packed_slices(os.path.join(outdir, "w_lm.mem"), [quant_data["W_lm"]], P)
     with open(os.path.join(outdir, "b_lm.mem"), "w") as f:
@@ -517,8 +556,12 @@ def run_bit_exact_simulation(quant_data, prompt_tokens, max_gen_len, outdir):
     V = 512
     token_embed = quant_data["token_embed"]
     pos_embed = quant_data["pos_embed"]
-    gamma = quant_data["gamma"]
-    beta = quant_data["beta"]
+    embed_ln_gamma = quant_data.get("embed_ln_gamma", quant_data.get("gamma", [16] * 64))
+    embed_ln_beta  = quant_data.get("embed_ln_beta", quant_data.get("beta", [0] * 64))
+    ln1_gamma_layers = quant_data.get("ln1_gamma_layers", [embed_ln_gamma, embed_ln_gamma])
+    ln1_beta_layers  = quant_data.get("ln1_beta_layers", [embed_ln_beta, embed_ln_beta])
+    ln2_gamma_layers = quant_data.get("ln2_gamma_layers", [embed_ln_gamma, embed_ln_gamma])
+    ln2_beta_layers  = quant_data.get("ln2_beta_layers", [embed_ln_beta, embed_ln_beta])
     Wq_layers = quant_data["Wq_layers"]
     Wk_layers = quant_data["Wk_layers"]
     Wv_layers = quant_data["Wv_layers"]
@@ -541,20 +584,20 @@ def run_bit_exact_simulation(quant_data, prompt_tokens, max_gen_len, outdir):
         for i in range(T):
             tid = seq[i]
             summed = [clamp8(token_embed[tid][c] + pos_embed[i][c]) for c in range(DM)]
-            buf_a.append(layernorm_row(summed, gamma, beta, epsilon=1, mult=1, shift=4))
+            buf_a.append(layernorm_row(summed, embed_ln_gamma, embed_ln_beta, epsilon=1, mult=1, shift=8))
 
         # 2. Layer 0
         buf_b = compute_decoder_layer_golden(
             buf_a, Wq_layers[0], Wk_layers[0], Wv_layers[0], Wo_layers[0],
-            gamma, beta, W1_layers[0], b1_layers[0], W2_layers[0], b2_layers[0], gamma, beta,
-            proj_shift=5, scale_shift=4, wo_shift=5, ln1_shift=4, fc1_shift=5, fc2_shift=5, ln2_shift=4
+            ln1_gamma_layers[0], ln1_beta_layers[0], W1_layers[0], b1_layers[0], W2_layers[0], b2_layers[0], ln2_gamma_layers[0], ln2_beta_layers[0],
+            proj_shift=5, scale_shift=7, wo_shift=5, ln1_shift=8, fc1_shift=5, fc2_shift=5, ln2_shift=8
         )
 
         # 3. Layer 1
         layer1_out = compute_decoder_layer_golden(
             buf_b, Wq_layers[1], Wk_layers[1], Wv_layers[1], Wo_layers[1],
-            gamma, beta, W1_layers[1], b1_layers[1], W2_layers[1], b2_layers[1], gamma, beta,
-            proj_shift=5, scale_shift=4, wo_shift=5, ln1_shift=4, fc1_shift=5, fc2_shift=5, ln2_shift=4
+            ln1_gamma_layers[1], ln1_beta_layers[1], W1_layers[1], b1_layers[1], W2_layers[1], b2_layers[1], ln2_gamma_layers[1], ln2_beta_layers[1],
+            proj_shift=5, scale_shift=7, wo_shift=5, ln1_shift=8, fc1_shift=5, fc2_shift=5, ln2_shift=8
         )
 
         # 4. LM Head

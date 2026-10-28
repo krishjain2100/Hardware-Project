@@ -23,8 +23,8 @@ def post_proc(val_int32, mult=1, shift=0):
     return clamp8(shifted)
 
 
-def exp_lut(diff_mag, scale=127.0):
-    return int(round(scale * math.exp(-float(diff_mag))))
+def exp_lut(diff_mag, scale=127.0, step=0.125):
+    return int(round(scale * math.exp(-float(diff_mag) * step)))
 
 
 def softmax_row(scores, div_scale_bits=15):
@@ -50,15 +50,27 @@ def c_div(num, den):
     return int(float(num) / float(den))
 
 
+def rsqrt_lookup(var_val, epsilon=1, rom_depth=1024):
+    if var_val < rom_depth:
+        idx, r_shift = var_val, 0
+    elif (var_val >> 2) < rom_depth:
+        idx, r_shift = var_val >> 2, 1
+    elif (var_val >> 4) < rom_depth:
+        idx, r_shift = var_val >> 4, 2
+    else:
+        idx, r_shift = rom_depth - 1, 2
+    return rsqrt_q88(idx, epsilon=epsilon), r_shift
+
+
 def layernorm_row(row, gamma, beta, epsilon=1, mult=1, shift=8):
     d = len(row)
     mean = c_div(sum(row), d)
     diff = [x - mean for x in row]
     var_val = c_div(sum(df * df for df in diff), d)
-    rsqrt = rsqrt_q88(min(var_val, 1023), epsilon=epsilon)
+    rsqrt, r_shift = rsqrt_lookup(var_val, epsilon=epsilon)
     out = []
     for i in range(d):
-        norm = diff[i] * rsqrt
+        norm = (diff[i] * rsqrt) >> r_shift
         scaled = (norm * gamma[i]) + beta[i]
         out.append(post_proc(scaled, mult=mult, shift=shift))
     return out
@@ -194,7 +206,7 @@ def main():
     Wv_heads = [rand_mat(rng, DM, DV, -scale, scale) for _ in range(H)]
     Wo       = rand_mat(rng, DM, DM, -scale, scale)
 
-    gamma1 = [1] * DM
+    gamma1 = [16] * DM
     beta1  = [0] * DM
 
     W1 = rand_mat(rng, DM, DFF, -scale, scale)
@@ -202,7 +214,7 @@ def main():
     W2 = rand_mat(rng, DFF, DM, -scale, scale)
     b2 = rand_vec(rng, DM, -scale * 2, scale * 2)
 
-    gamma2 = [1] * DM
+    gamma2 = [16] * DM
     beta2  = [0] * DM
 
     os.makedirs(args.outdir, exist_ok=True)

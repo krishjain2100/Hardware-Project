@@ -102,13 +102,34 @@ def load_packed_biases(path, total_len, P=16):
     return vec
 
 
+def load_int8_vec(path):
+    with open(path, "r") as f:
+        vals = [int(l.strip(), 16) for l in f if l.strip()]
+    return [(v - 256 if v >= 128 else v) for v in vals]
+
+
+def load_int32_vec(path):
+    with open(path, "r") as f:
+        vals = [int(l.strip(), 16) for l in f if l.strip()]
+    return [(v - 0x100000000 if v >= 0x80000000 else v) for v in vals]
+
+
 def load_quant_data_from_mem(mem_dir, P=16):
     """Loads all .mem files from mem_dir into a quant_data dictionary."""
     token_embed = load_packed_row_matrix(os.path.join(mem_dir, "token_embed.mem"), 512, 64, P)
     pos_embed   = load_packed_row_matrix(os.path.join(mem_dir, "pos_embed.mem"), 32, 64, P)
 
-    gamma = [1] * 64
-    beta  = [0] * 64
+    embed_ln_gamma = load_int8_vec(os.path.join(mem_dir, "top_embed_ln_gamma.mem"))
+    embed_ln_beta  = load_int32_vec(os.path.join(mem_dir, "top_embed_ln_beta.mem"))
+    ln1_g_all      = load_int8_vec(os.path.join(mem_dir, "top_ln1_gamma.mem"))
+    ln1_b_all      = load_int32_vec(os.path.join(mem_dir, "top_ln1_beta.mem"))
+    ln2_g_all      = load_int8_vec(os.path.join(mem_dir, "top_ln2_gamma.mem"))
+    ln2_b_all      = load_int32_vec(os.path.join(mem_dir, "top_ln2_beta.mem"))
+
+    ln1_gamma_layers = [ln1_g_all[0:64], ln1_g_all[64:128]]
+    ln1_beta_layers  = [ln1_b_all[0:64], ln1_b_all[64:128]]
+    ln2_gamma_layers = [ln2_g_all[0:64], ln2_g_all[64:128]]
+    ln2_beta_layers  = [ln2_b_all[0:64], ln2_b_all[64:128]]
 
     # Wq, Wk, Wv: 2 layers x 4 heads x (64 x 16)
     with open(os.path.join(mem_dir, "top_wq.mem"), "r") as f:
@@ -216,8 +237,12 @@ def load_quant_data_from_mem(mem_dir, P=16):
     return {
         "token_embed": token_embed,
         "pos_embed": pos_embed,
-        "gamma": gamma,
-        "beta": beta,
+        "embed_ln_gamma": embed_ln_gamma,
+        "embed_ln_beta": embed_ln_beta,
+        "ln1_gamma_layers": ln1_gamma_layers,
+        "ln1_beta_layers": ln1_beta_layers,
+        "ln2_gamma_layers": ln2_gamma_layers,
+        "ln2_beta_layers": ln2_beta_layers,
         "Wq_layers": Wq_layers,
         "Wk_layers": Wk_layers,
         "Wv_layers": Wv_layers,
@@ -235,7 +260,7 @@ def main():
     parser = argparse.ArgumentParser(description="Prepare Inference Prompt & Compute Golden Reference Tokens")
     parser.add_argument("--prompt", default="once upon a time there was", help="Text prompt")
     parser.add_argument("--vocab-file", default="data/tinystories/vocab.json", help="Path to vocab.json")
-    parser.add_argument("--mem-dir", default="mem/tinystories", help="Directory with .mem weights")
+    parser.add_argument("--mem-dir", default="mem/tinystories", help="Directory with .mem files")
     parser.add_argument("--gen-tokens", type=int, default=5, help="Number of tokens to generate")
     args = parser.parse_args()
 

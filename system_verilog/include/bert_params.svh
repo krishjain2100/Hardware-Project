@@ -44,28 +44,29 @@
 //   - Biases & Accumulators: signed INT32 [-2147483648, 2147483647]
 
 // Multi-Head Self-Attention (MHSA):
-`define BERT_PROJ_MULT        17'sd1 // Q, K, V projection multiplier
-`define BERT_PROJ_SHIFT       6'd1   // Q, K, V projection arithmetic right shift
-`define BERT_SCALE_SHIFT      2      // 1/sqrt(d_k) = 1/sqrt(16) = 1/4 -> shift >> 2
-`define BERT_DIV_SCALE_BITS   15     // Softmax fixed-point reciprocal precision
+// Calibrated dyadic requantization M = (S_x * S_w) / S_y = S_w = MULT / 2^14
+`define BERT_PROJ_MULT        17'sd35  // Q, K, V projection dyadic multiplier
+`define BERT_PROJ_SHIFT       6'd14    // Q, K, V projection arithmetic right shift
+`define BERT_SCALE_SHIFT      7        // (S_Q * S_K * sqrt(d_k)) / (1 / EXP_STEP_SIZE) = (16 * 16 * 4) / 8 = 128 -> shift >> 7
+`define BERT_DIV_SCALE_BITS   15       // Softmax fixed-point reciprocal precision
 `define BERT_SOFTMAX_MULT     17'sd127 // Softmax scaling multiplier
-`define BERT_WO_MULT          17'sd1 // Output projection W_O multiplier
-`define BERT_WO_SHIFT         6'd3   // Output projection W_O shift
+`define BERT_WO_MULT          17'sd35  // Output projection W_O dyadic multiplier
+`define BERT_WO_SHIFT         6'd14    // Output projection W_O shift
 
 // First LayerNorm & Residual 1:
-`define BERT_LN1_MULT         17'sd1 // LayerNorm 1 post_proc multiplier
-`define BERT_LN1_SHIFT        6'd8   // Cancels rsqrt Q8.8 scaling (2^8 = 256)
-`define BERT_LN_EPSILON       1      // Variance stabilization epsilon
+`define BERT_LN1_MULT         17'sd1   // LayerNorm 1 post_proc multiplier
+`define BERT_LN1_SHIFT        6'd8     // Cancels rsqrt Q8.8 scaling (2^8 = 256), leaving Q3.4 gamma scale 16.0
+`define BERT_LN_EPSILON       1        // Variance stabilization epsilon
 
 // Feed-Forward Network (FFN):
-`define BERT_FC1_MULT         17'sd1 // W1 linear projection multiplier
-`define BERT_FC1_SHIFT        6'd3   // W1 linear projection shift
-`define BERT_FC2_MULT         17'sd1 // W2 linear projection multiplier
-`define BERT_FC2_SHIFT        6'd3   // W2 linear projection shift
+`define BERT_FC1_MULT         17'sd39  // W1 linear projection dyadic multiplier
+`define BERT_FC1_SHIFT        6'd14    // W1 linear projection shift
+`define BERT_FC2_MULT         17'sd35  // W2 linear projection dyadic multiplier
+`define BERT_FC2_SHIFT        6'd14    // W2 linear projection shift
 
 // Second LayerNorm & Residual 2:
-`define BERT_LN2_MULT         17'sd1 // LayerNorm 2 post_proc multiplier
-`define BERT_LN2_SHIFT        6'd8   // Cancels rsqrt Q8.8 scaling (2^8 = 256)
+`define BERT_LN2_MULT         17'sd1   // LayerNorm 2 post_proc multiplier
+`define BERT_LN2_SHIFT        6'd8     // Cancels rsqrt Q8.8 scaling (2^8 = 256), leaving Q3.4 gamma scale 16.0
 
 // ─── 5. Default Hex Memory ROM Tables ───────────────────────────────────────
 `define BERT_MEM_DIR               "mem/sst2"

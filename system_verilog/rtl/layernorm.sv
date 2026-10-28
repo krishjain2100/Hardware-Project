@@ -4,13 +4,13 @@
 // Synthesizable LayerNorm module for INT8 Transformer Encoder.
 //
 // Computes row-wise mean and variance across the hidden dimension D:
-//   1. mu       = sum(x) / D
-//   2. var      = sum((x - mu)^2) / D
-//   3. rsqrt    = 1 / sqrt(var + epsilon) via Q8.8 ROM lookup
-//   4. norm     = (x - mu) * rsqrt
-//   5. scaled   = (norm * gamma) + beta
-//   6. post_proc: round-half-up, arithmetic right-shift (default >> 8),
-//                 saturation to signed INT8 [-128, 127].
+//   1. mu          = sum(x) / D
+//   2. var         = sum((x - mu)^2) / D
+//   3. rsqrt       = 1 / sqrt((var >> (2 * rsqrt_shift)) + epsilon) via Q8.8 ROM
+//   4. norm        = ((x - mu) * rsqrt) >>> rsqrt_shift   [Q8.8]
+//   5. scaled      = (norm * gamma) + beta                [Q20.12 with Q3.4 gamma]
+//   6. post_proc   : round-half-up, arithmetic right-shift (default >> 8),
+//                    saturation to signed INT8 [-128, 127] (output in Q3.4).
 // ============================================================================
 `timescale 1ns / 1ps
 
@@ -21,7 +21,8 @@ module layernorm #(
     parameter int EPSILON    = 1,      // Epsilon added to variance
     parameter int ROM_DEPTH  = 1024,   // Reciprocal square root ROM depth
     // Requantization parameters for post_proc:
-    // SHIFT=8 cancels the Q8.8 (2^8 = 256) scale factor of rsqrt.
+    // SHIFT=8 cancels the Q8.8 (2^8 = 256) scale factor of rsqrt, leaving the
+    // Q3.4 scale (16.0) of gamma on the normalized output.
     parameter logic signed [16:0] MULT  = 17'sd1,
     parameter logic        [5:0]  SHIFT = 6'd8,
     // Optional weight files for gamma and beta
@@ -61,8 +62,8 @@ module layernorm #(
     initial begin
         for (int l = 0; l < NUM_LAYERS; l++) begin
             for (int i = 0; i < P; i++) begin
-                gamma_mem[l * P + i] = 8'sd1;   // Default identity scaling
-                beta_mem[l * P + i]  = 32'sd0;  // Default zero bias
+                gamma_mem[l * P + i] = 8'sd16;  // Default Q3.4 identity scaling (1.0 = 16)
+                beta_mem[l * P + i]  = 32'sd0;  // Default zero bias (Q20.12)
             end
         end
         if (GAMMA_FILE != "") $readmemh(GAMMA_FILE, gamma_mem, 0, NUM_LAYERS * P - 1);
@@ -151,6 +152,7 @@ module layernorm #(
 
     logic signed [31:0] mean_val;
     logic signed [P-1:0][31:0] diff_reg;
+    logic [1:0] rsqrt_shift;
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -163,6 +165,7 @@ module layernorm #(
             pp_in_mask   <= '0;
             pp_in_data   <= '0;
             rsqrt_addr   <= '0;
+            rsqrt_shift  <= '0;
             mean_val     <= '0;
             diff_reg     <= '0;
             out_mask     <= '0;
@@ -202,6 +205,7 @@ module layernorm #(
                     // Compute centered differences and variance (INT32)
                     integer v_sum;
                     logic signed [31:0] cur_mean;
+                    logic signed [31:0] var_val;
                     v_sum = 0;
                     cur_mean = mean_val;
                     for (int i = 0; i < D; i++) begin
@@ -210,11 +214,22 @@ module layernorm #(
                         diff_reg[i] <= d;
                         v_sum = v_sum + (d * d);
                     end
-                    // Issue address to rsqrt ROM lookup table
-                    if ((v_sum / $signed(D)) < ROM_DEPTH)
-                        rsqrt_addr <= (ROM_AW)'(v_sum / $signed(D));
-                    else
-                        rsqrt_addr <= (ROM_AW)'(ROM_DEPTH - 1);
+                    // Range-shifted address into rsqrt ROM:
+                    // 1 / sqrt(4^k * v) = (1 / 2^k) * (1 / sqrt(v))
+                    var_val = signed'(32'(v_sum)) / $signed(D);
+                    if (var_val < ROM_DEPTH) begin
+                        rsqrt_addr  <= (ROM_AW)'(var_val);
+                        rsqrt_shift <= 2'd0;
+                    end else if ((var_val >>> 2) < ROM_DEPTH) begin
+                        rsqrt_addr  <= (ROM_AW)'(var_val >>> 2);
+                        rsqrt_shift <= 2'd1;
+                    end else if ((var_val >>> 4) < ROM_DEPTH) begin
+                        rsqrt_addr  <= (ROM_AW)'(var_val >>> 4);
+                        rsqrt_shift <= 2'd2;
+                    end else begin
+                        rsqrt_addr  <= (ROM_AW)'(ROM_DEPTH - 1);
+                        rsqrt_shift <= 2'd2;
+                    end
 
                     state <= RSQRT_WAIT;
                 end
@@ -225,7 +240,8 @@ module layernorm #(
                 end
 
                 SCALE_NORM: begin
-                    // Multiplies centered token vector by Q8.8 rsqrt, applies gamma and beta
+                    // Multiplies centered token vector by Q8.8 rsqrt (adjusted by rsqrt_shift),
+                    // then applies Q3.4 gamma and Q20.12 beta
                     pp_in_valid <= 1'b1;
                     pp_in_base  <= 16'd0;
                     pp_in_mask  <= mask_reg;
@@ -234,7 +250,7 @@ module layernorm #(
                         if (mask_reg[i]) begin
                             logic signed [47:0] norm_step;
                             logic signed [47:0] scaled_step;
-                            norm_step   = $signed(diff_reg[i]) * $signed({1'b0, rsqrt_val});
+                            norm_step   = ($signed(diff_reg[i]) * $signed({1'b0, rsqrt_val})) >>> rsqrt_shift;
                             scaled_step = (norm_step * $signed(gamma_reg[i])) + $signed(beta_reg[i]);
                             pp_in_data[i] <= signed'(scaled_step[31:0]);
                         end else begin
