@@ -1,0 +1,12 @@
+{
+  "sequences": 128,
+  "tokens": 4096,
+  "fp32_next_token_accuracy": 0.434326171875,
+  "int8_next_token_accuracy": 0.31787109375,
+  "accuracy_loss_percentage_points": -11.6455078125,
+  "prediction_disagreement_count": 2001,
+  "fp32_cross_entropy": 2.4283738701467854,
+  "int8_cross_entropy": 20467.447523177263,
+  "fp32_perplexity": 11.340426072751134,
+  "int8_perplexity": Infinity
+}

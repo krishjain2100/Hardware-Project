@@ -601,7 +601,7 @@ def main():
 
     # 1. Load Text and Build Tokenizer
     print(f"==> Loading dataset from {args.data_file}...")
-    with open(args.data_file, "r") as f:
+    with open(args.data_file, "r", encoding="utf-8") as f:
         raw_text = f.read()
 
     tokenizer = TinyStoriesTokenizer(vocab_size=512)
@@ -673,6 +673,8 @@ def main():
     print("\n==> Quantizing trained model weights to Hardware INT8 / INT32...")
     quant_data = quantize_weights(model, P=16)
     export_weights_to_mem(quant_data, args.outdir, P=16)
+    torch.save(model.state_dict(), os.path.join(args.outdir, "tinystories_fp32.pt"))
+    torch.save(quant_data, os.path.join(args.outdir, "tinystories_int8.pt"))
 
     # 6. Run Golden Autoregressive Generation
     prompt_ids = tokenizer.encode(args.prompt)

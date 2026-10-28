@@ -69,8 +69,14 @@ def download_sst2(data_dir):
     """Downloads and extracts the official GLUE SST-2 dataset if missing."""
     os.makedirs(data_dir, exist_ok=True)
     train_path = os.path.join(data_dir, "train.tsv")
+    nested_train_path = os.path.join(data_dir, "SST-2", "train.tsv")
+    extracted_train_path = os.path.join(os.path.dirname(data_dir), "SST-2", "train.tsv")
     if os.path.exists(train_path):
         return train_path
+    if os.path.exists(nested_train_path):
+        return nested_train_path
+    if os.path.exists(extracted_train_path):
+        return extracted_train_path
 
     print(f"Downloading GLUE SST-2 dataset into {data_dir}...")
     url = "https://dl.fbaipublicfiles.com/glue/data/SST-2.zip"
@@ -605,6 +611,29 @@ def export_model_to_rtl(model, vocab, outdir, P=16):
     vocab_path = os.path.join(outdir, "vocab.json")
     with open(vocab_path, "w") as f:
         json.dump(vocab, f, indent=2)
+    torch.save(
+        {
+            "token_embed": token_emb_q,
+            "pos_embed": pos_emb_q,
+            "classifier_weight": w_cls_q,
+            "classifier_bias": b_cls_q,
+            "Wq_layers": Wq_layers,
+            "Wk_layers": Wk_layers,
+            "Wv_layers": Wv_layers,
+            "Wo_layers": Wo_slices,
+            "W1_layers": W1_slices,
+            "b1_layers": b1_slices,
+            "W2_layers": W2_slices,
+            "b2_layers": b2_slices,
+            "embed_ln_gamma": embed_ln_gamma,
+            "embed_ln_beta": embed_ln_beta,
+            "ln1_gamma_layers": ln1_gamma_layers,
+            "ln1_beta_layers": ln1_beta_layers,
+            "ln2_gamma_layers": ln2_gamma_layers,
+            "ln2_beta_layers": ln2_beta_layers,
+        },
+        os.path.join(outdir, "bert_int8_quantized.pt"),
+    )
 
     pred = 1 if logit_pos > logit_neg else 0
     print(f"Export completed: Wrote all .mem tables and vocab.json to {outdir}")
@@ -632,6 +661,7 @@ def evaluate(model, dataloader, device):
 
 
 def train_model(args):
+    os.makedirs(args.outdir, exist_ok=True)
     data_dir = args.data_dir
     checkpoint_path = os.path.join(args.outdir, "best_sst2_model.pt")
     vocab_path = os.path.join(args.outdir, "vocab.json")
@@ -658,7 +688,7 @@ def train_model(args):
         return
 
     train_tsv = download_sst2(data_dir)
-    dev_tsv = os.path.join(data_dir, "dev.tsv")
+    dev_tsv = os.path.join(os.path.dirname(train_tsv), "dev.tsv")
 
     print("\n==> Building vocabulary from SST-2 corpus...")
     vocab = build_vocab(train_tsv, vocab_size=args.vocab_size)
