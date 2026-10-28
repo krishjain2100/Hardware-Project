@@ -169,25 +169,32 @@ module mlp_net #(
     end
 
     // Argmax and output capture
+    logic signed [31:0] best_logit;
     always_ff @(posedge clk) begin
         if (reset) begin
             logits_flat      <= '0;
             logits_mask_flat <= '0;
+            best_logit <= '0;
             pred_class <= 4'd0;
         end else if (l2_out_we) begin
+            logic signed [31:0] next_best;
+            logic [3:0] next_class;
             logits_flat[l2_out_addr*LOGIT_ROW_W +: LOGIT_ROW_W] <= l2_out_raw;
             logits_mask_flat[l2_out_addr*P +: P] <= l2_out_mask;
-            // Streaming argmax for 10 classes
+            // Streaming argmax for 10 classes. The running best is carried
+            // through the lanes of this group (blocking), so it never compares
+            // against logits left over from the previous image.
+            next_best = best_logit;
+            next_class = pred_class;
             for (int lane = 0; lane < P; lane++) begin
-                if (l2_out_mask[lane] && (l2_out_addr * P + lane < OUT_DIM)) begin
-                    if (l2_out_addr == 0 && lane == 0) begin
-                        pred_class <= 4'd0;
-                    end else if (l2_out_raw[lane] >
-                                 $signed(logits_flat[pred_class*32 +: 32])) begin
-                        pred_class <= 4'(l2_out_addr * P + lane);
-                    end
+                if (l2_out_mask[lane] && (l2_out_addr * P + lane < OUT_DIM) &&
+                    ((l2_out_addr == 0 && lane == 0) || l2_out_raw[lane] > next_best)) begin
+                    next_best = l2_out_raw[lane];
+                    next_class = 4'(l2_out_addr * P + lane);
                 end
             end
+            best_logit <= next_best;
+            pred_class <= next_class;
         end
     end
 
