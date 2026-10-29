@@ -21,6 +21,57 @@ reverted; it has its own section at the end.
 - Flow: `system_verilog/vivado/benchmark_module_synth.tcl`. Its BERT/GPT branch passes all 18 ROM files explicitly; without it the standalone tops synthesize empty ROMs and the datapath is optimized away.
 - Remote result directories: `~/Hardware-Project-tx-<step>/benchmark_results/tx_<step>_*_xcu250_2L_100mhz/{bert_encoder_top,gpt_decoder_top}/`. Local copies without checkpoints are in `benchmark_results/tx_*` (gitignored).
 
+## Results at a glance
+
+Post-synthesis results for every step. Rows are cumulative; T4 was measured and then reverted. The final design is **T12** for both models. The per-step sections below give the design, verification, per-module attribution, timing and capacity for each change.
+
+### BERT
+
+| Step | LUT | FF | BRAM | DSP | WNS (ns) | Est. Fmax (MHz) | 100 MHz | Cycles | Est. latency (ms) | Power (W) | Max copies | Limiting |
+|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---|
+| T0 | 187,618 | 52,395 | 178 | 2,176 | -24.640 | 28.87 | Missed | 97,622 | 3.38163 | 6.929 | 5 | DSP |
+| T1 | 130,484 | 51,607 | 178 | 2,176 | -25.124 | 28.47 | Missed | 97,622 | 3.42888 | 6.054 | 5 | DSP |
+| T2 | 129,533 | 60,581 | 178 | 1,792 | -24.906 | 28.65 | Missed | 97,622 | 3.40759 | 6.112 | 6 | DSP |
+| T3 | 136,527 | 55,397 | 178 | 707 | -24.683 | 28.83 | Missed | 97,622 | 3.38582 | 5.613 | 12 | LUT |
+| T8 | 136,590 | 55,383 | 178 | 705 | -24.657 | 28.85 | Missed | 97,622 | 3.38329 | 5.593 | 12 | LUT |
+| T5 + T10 | 134,112 | 52,222 | 166 | 640 | -12.906 | 43.66 | Missed | 97,753 | 2.23913 | 5.395 | 12 | LUT |
+| T2ff | 134,072 | 43,021 | 166 | 640 | -12.906 | 43.66 | Missed | 97,753 | 2.23913 | 5.317 | 12 | LUT |
+| T9 | 132,595 | 43,338 | 166 | 640 | -6.047 | 62.32 | Missed | 97,754 | 1.56866 | 5.294 | 13 | LUT |
+| Refactor | 132,591 | 43,468 | 166 | 640 | -6.074 | 62.21 | Missed | 97,754 | 1.57130 | 5.251 | 13 | LUT |
+| **T12 (final)** | 116,619 | 46,231 | 166 | 640 | +0.227 | 102.32 | **Met** | 97,820 | 0.95599 | 4.921 | 14 | LUT |
+| T4 (reverted; on T2ff) | 138,370 | 47,040 | 93 | 640 | -12.906 | 43.66 | Missed | 97,753 | 2.23913 | 5.171 | 12 | LUT |
+
+### GPT
+
+| Step | LUT | FF | BRAM | DSP | WNS (ns) | Est. Fmax (MHz) | 100 MHz | Cycles | Est. latency (ms) | Power (W) | Max copies | Limiting |
+|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---|
+| T0 | 284,092 | 51,828 | 164.5 | 2,176 | -24.148 | 29.28 | Missed | 72,390 | 2.47197 | 7.206 | 5 | DSP |
+| T1 | 225,221 | 51,096 | 164.5 | 2,176 | -24.258 | 29.19 | Missed | 72,390 | 2.47994 | 6.193 | 5 | DSP |
+| T2 | 224,105 | 65,554 | 164.5 | 1,600 | -24.262 | 29.19 | Missed | 72,390 | 2.48023 | 6.105 | 7 | LUT/DSP |
+| T3 | 227,109 | 59,950 | 164.5 | 565 | -24.769 | 28.76 | Missed | 72,390 | 2.51693 | 5.651 | 7 | LUT |
+| T8 | 128,129 | 60,398 | 164.5 | 572 | -24.852 | 28.69 | Missed | 72,395 | 2.52311 | 5.660 | 13 | LUT |
+| T5 + T10 | 129,314 | 58,492 | 152.5 | 448 | -6.097 | 62.12 | Missed | 72,465 | 1.16647 | 5.370 | 13 | LUT |
+| T2ff | 129,405 | 44,477 | 152.5 | 448 | -6.046 | 62.32 | Missed | 72,465 | 1.16277 | 5.323 | 13 | LUT |
+| Refactor | 130,271 | 44,610 | 152.5 | 448 | -6.074 | 62.21 | Missed | 72,465 | 1.16480 | 5.246 | 13 | LUT |
+| **T12 (final)** | 113,978 | 47,365 | 152.5 | 448 | +0.227 | 102.32 | **Met** | 72,505 | 0.70859 | 4.927 | 15 | LUT |
+| T4 (reverted; on T2ff) | 133,896 | 48,944 | 79.5 | 448 | -6.046 | 62.32 | Missed | 72,465 | 1.16277 | 5.158 | 12 | LUT |
+
+### Cumulative change, T0 → final
+
+| Model (final step) | LUT | FF | BRAM | DSP | Est. Fmax | Est. latency | Cycles | Power | Max throughput |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BERT (T12) | -37.84% | -11.76% | 178 → 166 (-6.74%) | -70.59% | 28.9 → 102.3 MHz (+254.45%) | **-71.73%** | +0.20% | -2.008 W | 1,479 → **14,644** inf/s (9.90×) |
+| GPT (T12) | -59.88% | -8.61% | 164.5 → 152.5 (-7.29%) | -79.41% | 29.3 → 102.3 MHz (+249.41%) | **-71.33%** | +0.16% | -2.279 W | 17,635 → **184,587** tok/s (10.47×) |
+
+### Timing bottleneck progression
+
+| Steps | BERT worst path | GPT worst path |
+|---|---|---|
+| T0 – T8 | Softmax 32-lane serial max (130–144 levels, ~34.5 ns) | Same (156–157 levels) |
+| T5+T10, T2ff (and T4) | Classifier 130-term sum (134 levels, 22.8 ns) | Softmax divider (65 levels, 15.9 ns) |
+| T9, Refactor | Softmax divider (65 levels, 15.9 ns) | Softmax divider (unchanged by the refactor) |
+| T12 | One 8-step divider stage (26 levels, 9.6 ns), **met** | Same, **met** |
+
 ## Functional baseline
 
 | Model | Result | Cycles | Latency at 100 MHz (ms) | Golden output |
@@ -779,55 +830,6 @@ From the hierarchical utilization reports, previous → this step, per instance.
 - BRAM halves for both models (BERT 166 → 93, GPT 152.5 → 79.5).
 - **It is a trade-off for a transformer on its own.** Both models are LUT-limited, so the extra LUTs cost GPT one copy (13 → 12). It pays off where BRAM is scarce, e.g. the unified top, where LeNet and AudioCNN are BRAM-limited.
 - **Reverted.** The final design keeps forced BRAM (`bram.sv`, `packed_row_ram.sv`, `packed_row_rom.sv` are back at `5758b98`). The section is kept as a measured record. T4 should be reapplied, restricted to the lowest-efficiency memories, if the unified top becomes the target.
-
-## Summary across all steps
-
-### BERT
-
-| Step | LUT | FF | BRAM | DSP | WNS (ns) | Est. Fmax (MHz) | Cycles | Est. latency (ms) | Power (W) | Max copies | Limiting |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| T0 | 187,618 | 52,395 | 178 | 2,176 | -24.640 | 28.87 | 97,622 | 3.38163 | 6.929 | 5 | DSP |
-| T1 | 130,484 | 51,607 | 178 | 2,176 | -25.124 | 28.47 | 97,622 | 3.42888 | 6.054 | 5 | DSP |
-| T2 | 129,533 | 60,581 | 178 | 1,792 | -24.906 | 28.65 | 97,622 | 3.40759 | 6.112 | 6 | DSP |
-| T3 | 136,527 | 55,397 | 178 | 707 | -24.683 | 28.83 | 97,622 | 3.38582 | 5.613 | 12 | LUT |
-| T8 | 136,590 | 55,383 | 178 | 705 | -24.657 | 28.85 | 97,622 | 3.38329 | 5.593 | 12 | LUT |
-| T5 + T10 | 134,112 | 52,222 | 166 | 640 | -12.906 | 43.66 | 97,753 | 2.23913 | 5.395 | 12 | LUT |
-| T2ff | 134,072 | 43,021 | 166 | 640 | -12.906 | 43.66 | 97,753 | 2.23913 | 5.317 | 12 | LUT |
-| T9 | 132,595 | 43,338 | 166 | 640 | -6.047 | 62.32 | 97,754 | 1.56866 | 5.294 | 13 | LUT |
-| Refactor | 132,591 | 43,468 | 166 | 640 | -6.074 | 62.21 | 97,754 | 1.57130 | 5.251 | 13 | LUT |
-| T12 | 116,619 | 46,231 | 166 | 640 | +0.227 | 102.32 | 97,820 | 0.95599 | 4.921 | 14 | LUT |
-| T4 (reverted; on T2ff) | 138,370 | 47,040 | 93 | 640 | -12.906 | 43.66 | 97,753 | 2.23913 | 5.171 | 12 | LUT |
-
-### GPT
-
-| Step | LUT | FF | BRAM | DSP | WNS (ns) | Est. Fmax (MHz) | Cycles | Est. latency (ms) | Power (W) | Max copies | Limiting |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| T0 | 284,092 | 51,828 | 164.5 | 2,176 | -24.148 | 29.28 | 72,390 | 2.47197 | 7.206 | 5 | DSP |
-| T1 | 225,221 | 51,096 | 164.5 | 2,176 | -24.258 | 29.19 | 72,390 | 2.47994 | 6.193 | 5 | DSP |
-| T2 | 224,105 | 65,554 | 164.5 | 1,600 | -24.262 | 29.19 | 72,390 | 2.48023 | 6.105 | 7 | LUT/DSP |
-| T3 | 227,109 | 59,950 | 164.5 | 565 | -24.769 | 28.76 | 72,390 | 2.51693 | 5.651 | 7 | LUT |
-| T8 | 128,129 | 60,398 | 164.5 | 572 | -24.852 | 28.69 | 72,395 | 2.52311 | 5.660 | 13 | LUT |
-| T5 + T10 | 129,314 | 58,492 | 152.5 | 448 | -6.097 | 62.12 | 72,465 | 1.16647 | 5.370 | 13 | LUT |
-| T2ff | 129,405 | 44,477 | 152.5 | 448 | -6.046 | 62.32 | 72,465 | 1.16277 | 5.323 | 13 | LUT |
-| Refactor | 130,271 | 44,610 | 152.5 | 448 | -6.074 | 62.21 | 72,465 | 1.16480 | 5.246 | 13 | LUT |
-| T12 | 113,978 | 47,365 | 152.5 | 448 | +0.227 | 102.32 | 72,505 | 0.70859 | 4.927 | 15 | LUT |
-| T4 (reverted; on T2ff) | 133,896 | 48,944 | 79.5 | 448 | -6.046 | 62.32 | 72,465 | 1.16277 | 5.158 | 12 | LUT |
-
-### Cumulative change, T0 → final
-
-| Model (final step) | LUT | FF | BRAM | DSP | Est. Fmax | Est. latency | Cycles | Power | Max throughput |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| BERT (T12) | -37.84% | -11.76% | 178 → 166 (-6.74%) | -70.59% | 28.9 → 102.3 MHz (+254.45%) | **-71.73%** | +0.20% | -2.008 W | 1,479 → **14,644** inf/s (9.90×) |
-| GPT (T12) | -59.88% | -8.61% | 164.5 → 152.5 (-7.29%) | -79.41% | 29.3 → 102.3 MHz (+249.41%) | **-71.33%** | +0.16% | -2.279 W | 17,635 → **184,587** tok/s (10.47×) |
-
-### Timing bottleneck progression
-
-| Steps | BERT worst path | GPT worst path |
-|---|---|---|
-| T0 – T8 | Softmax 32-lane serial max (130–144 levels, ~34.5 ns) | Same (156–157 levels) |
-| T5+T10, T2ff (and T4) | Classifier 130-term sum (134 levels, 22.8 ns) | Softmax divider (65 levels, 15.9 ns) |
-| T9, Refactor | Softmax divider (65 levels, 15.9 ns) | Softmax divider (unchanged by the refactor) |
-| T12 | One 8-step divider stage (26 levels, 9.6 ns), **met** | Same, **met** |
 
 ## BRAM efficiency analysis (why T4 works and T7 does not)
 

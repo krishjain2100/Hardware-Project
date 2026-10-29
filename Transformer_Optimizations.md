@@ -52,12 +52,12 @@ and 210 DSP of that, so the **two transformers use roughly 90% of the LUTs and
 | **T3** | Narrow LayerNorm arithmetic (32×32 → 9×9 squares, etc.) | `layernorm.sv` | Yes | 0 | Large DSP cut: 6 LN instances × 64 lanes | ☑ measured |
 | **T4** | Put small memories in LUTRAM instead of forcing BRAM | `bram.sv`, `packed_row_*.sv` | Yes | 0 | Possibly about 100 BRAM36 per model. Shallow, wide RAMs waste whole tiles | ↩ measured, then reverted: −73 BRAM/model, but both models are LUT-limited, and it cost GPT one copy |
 | **T5** | Narrow the attention score path from 32 to 20/13 bits | `attention_core.sv`, `softmax.sv` | Yes | 0 | Score RAM 512 → 320 bits per row; smaller softmax max tree | ☑ measured |
-| **T6** | Time-multiplex the softmax divider (1 per head instead of 32) | `softmax.sv` | Yes | about +31 per softmax row | Removes most of the remaining divider LUTs | ☐ |
+| **T6** | Share one pipelined divider per softmax instead of 32 lane dividers | `softmax.sv` | Yes | about +31 per softmax row (on top of T12) | Estimate after T12: about −6.8k LUT per model (~6%), one more copy on the device | ☐ |
 | **T7** | Each head stores only its own W_Q/W_K/W_V slices | `attention_core.sv` | Yes | 0 | W_Q/K/V ROM storage drops 4× | ✗ skip: width-bound, 0 BRAM saved |
 | **T8** | LM-head bias in a packed ROM and a pipelined argmax | `lm_head.sv` | Yes | about +2–4 per token | Removes 16 random-read ports on a 512×32 array, plus a long compare chain | ☑ measured |
 | **T9** | Serialize the classifier dot product | `classifier_head.sv` | Yes | about +8, once | Removes up to 128 multipliers used once per inference | ☑ measured (BERT) |
 | **T10** | Register the LayerNorm / softmax reductions (adder trees) | `layernorm.sv`, `softmax.sv` | Yes | +1–2 per call | Fmax: removes 64-input and 32-input single-cycle reductions | ☑ measured |
-| **T11** | Share one X input RAM across the 4 heads | `mhsa_core.sv`, `attention_core.sv` | Yes | 0 | Small BRAM saving (3 × 2 KB per model) | ☐ |
+| **T11** | Share one X input RAM across the 4 heads | `mhsa_core.sv`, `attention_core.sv` | Yes | 0 | −1.5 BRAM per model (<1%); BRAM is not the limit, so no throughput change | ☐ |
 | **T12** | Multi-cycle softmax divider (3 cycles, 8 quotient bits per cycle) | `softmax.sv` | Yes | +2 per softmax call | Measured: both models meet 100 MHz post-synthesis (102.3 MHz), LUT −12% | ☑ measured |
 
 "Bit-exact" means the RTL must still produce the same BERT logits and GPT tokens
@@ -107,14 +107,25 @@ part (`xcu250-figd2104-2L-e`), 10 ns clock, `P=16` and weight files for every ro
 | T1+T2 mult=1 | BERT | 129,533 | 60,581 | 178 | 1,792 | −24.906 | 34.906 | 28.65 | 97,622 | 3.408 | −31.0% | 0 | **−17.6%** |
 | T1+T2+T3 LN width | BERT | 136,527 | 55,397 | 178 | 707 | −24.683 | 34.683 | 28.83 | 97,622 | 3.386 | −27.2% | 0 | **−67.5%** |
 | T1–T3+T8 LM head | BERT | 136,590 | 55,383 | 178 | 705 | −24.657 | 34.657 | 28.85 | 97,622 | 3.383 | −27.2% | 0 | −67.6% |
+| T1–T3+T8+T5+T10 scores/trees | BERT | 134,112 | 52,222 | 166 | 640 | −12.906 | 22.906 | 43.66 | 97,753 | 2.239 | −28.5% | −12 | −70.6% |
+| +T2ff q pipeline | BERT | 134,072 | 43,021 | 166 | 640 | −12.906 | 22.906 | 43.66 | 97,753 | 2.239 | −28.5% | −12 | −70.6% |
+| +T9 classifier tree | BERT | 132,595 | 43,338 | 166 | 640 | −6.047 | 16.047 | 62.32 | 97,754 | 1.569 | −29.3% | −12 | −70.6% |
+| +Refactor (no functional change) | BERT | 132,591 | 43,468 | 166 | 640 | −6.074 | 16.074 | 62.21 | 97,754 | 1.571 | −29.3% | −12 | −70.6% |
+| **+T12 divider (final)** | BERT | 116,619 | 46,231 | 166 | 640 | +0.227 | 9.773 | 102.32 | 97,820 | 0.956 | **−37.8%** | −12 | **−70.6%** |
+| T4 LUTRAM (reverted; on T2ff) | BERT | 138,370 | 47,040 | 93 | 640 | −12.906 | 22.906 | 43.66 | 97,753 | 2.239 | −26.2% | −85 | −70.6% |
 | T0 baseline | GPT | 284,092 | 51,828 | 164.5 | 2,176 | −24.148 | 34.148 | 29.28 | 72,390 | 2.472 | — | — | — |
 | T1 softmax div | GPT | 225,221 | 51,096 | 164.5 | 2,176 | −24.258 | 34.258 | 29.19 | 72,390 | 2.480 | −20.7% | 0 | 0 |
 | T1+T2 mult=1 | GPT | 224,105 | 65,554 | 164.5 | 1,600 | −24.262 | 34.262 | 29.19 | 72,390 | 2.480 | −21.1% | 0 | −26.5% |
 | T1+T2+T3 LN width | GPT | 227,109 | 59,950 | 164.5 | 565 | −24.769 | 34.769 | 28.76 | 72,390 | 2.517 | −20.1% | 0 | −74.0% |
 | T1–T3+T8 LM head | GPT | **128,129** | 60,398 | 164.5 | 572 | −24.852 | 34.852 | 28.69 | 72,395 | 2.523 | **−54.9%** | 0 | **−73.7%** |
+| T1–T3+T8+T5+T10 scores/trees | GPT | 129,314 | 58,492 | 152.5 | 448 | −6.097 | 16.097 | 62.12 | 72,465 | 1.166 | −54.5% | −12 | −79.4% |
+| +T2ff q pipeline | GPT | 129,405 | 44,477 | 152.5 | 448 | −6.046 | 16.046 | 62.32 | 72,465 | 1.163 | −54.4% | −12 | −79.4% |
+| +Refactor (no functional change) | GPT | 130,271 | 44,610 | 152.5 | 448 | −6.074 | 16.074 | 62.21 | 72,465 | 1.165 | −54.1% | −12 | −79.4% |
+| **+T12 divider (final)** | GPT | 113,978 | 47,365 | 152.5 | 448 | +0.227 | 9.773 | 102.32 | 72,505 | 0.709 | **−59.9%** | −12 | **−79.4%** |
+| T4 LUTRAM (reverted; on T2ff) | GPT | 133,896 | 48,944 | 79.5 | 448 | −6.046 | 16.046 | 62.32 | 72,465 | 1.163 | −52.9% | −85 | −79.4% |
 
 Measured on `vivado.cse.iitd.ac.in`, Vivado 2022.1, `xcu250-figd2104-2L-e`, 10 ns,
-`P=16`, source `54a578a` plus the listed changes. Rows are cumulative. The full LeNet-style observation tables for every step (T0–T9) are in
+`P=16`, source `54a578a` plus the listed changes. Rows are cumulative; the T4 rows were measured on T2ff and then reverted. The full LeNet-style observation tables for every step (T0–T12) are in
 `system_verilog/TRANSFORMER_BENCHMARK.md`. The current
 BERT weights give logits `[-41670, 31127]`. The `[-3124, 4795]` in `BENCHMARKS.md`
 comes from an earlier export.
@@ -131,8 +142,16 @@ comes from an earlier export.
 - **GPT T0:** `u_lm_head` uses **82,591 LUTs, 29% of GPT**. That's the 16-port
   combinational `b_mem` read plus the serial argmax. Its `matmul_v2` adds 19.6k more.
   T8 is GPT's biggest single item.
-- **Critical path, unchanged in every run:** the softmax `STEP1_MAX_SUB` 32-lane
-  serial max on 32-bit scores (130–144 logic levels, ~35 ns). T5 and T10 target it.
+- **Critical path:** T0–T8 all stop at the softmax `STEP1_MAX_SUB` 32-lane serial
+  max (130–157 logic levels, ~35 ns). T5 + T10 remove it. The next walls are BERT's
+  classifier sum (fixed by T9) and the single-cycle softmax divide (fixed by T12).
+  **After T12 both models meet 100 MHz post-synthesis** (WNS +0.227 ns, 102.3 MHz);
+  the worst path is one 8-step divider stage (26 levels, 9.6 ns).
+- **T2ff:** pipelining only the 8-bit `q` in `post_proc` recovers the FFs from T2
+  (BERT −17.6%, GPT −24.0%).
+- **Refactor:** resource-neutral (LUT −4 BERT, +866 GPT; WNS within 0.03 ns).
+- **T12:** each softmax drops from about 12.7k to 8.6k LUTs (−32%), so both models
+  lose about 12% of their LUTs.
 
 Critical path = `10 - WNS`; estimated Fmax = `1000 / (10 - WNS)`; latency =
 `cycles / Fmax`. All values are post-synthesis, not routed.
@@ -300,18 +319,25 @@ store 13 bits. Then use `SCORE_WIDTH=13`. The score RAM row goes from 512 to 320
 
 ## T6: time-multiplex the softmax divider
 
-**Issue.** Even after T1, there are still 32 dividers per head, and only one
-`STEP3_DIVIDE` cycle uses them per row.
+**Status after T12.** T12 kept one divider per lane (32 per softmax) and spread each
+division over 3 cycles. T6 is the next step on the same speed-for-area trade: one
+shared divider per softmax.
 
-**Change.** Use one narrow divider (or 2–4) per softmax and iterate over the
-lanes, collecting quotients into `pp_in_data`. With one divider, each row costs
-about 31 extra cycles. Layer 0 of BERT has 32 rows and the heads run in parallel,
-so that is roughly +1k cycles out of 97,622 (~1%). GPT runs 1 row per token per
-layer (~+60 cycles per token, out of 8,303). The arithmetic is unchanged, so the
-result is bit-exact.
+**Issue.** The 32 lane dividers are used only during the 3 `STEP3_DIVIDE` cycles of
+each row and sit idle otherwise. They are about 2k of each softmax's 8.6k LUTs
+(estimated from the measured T12 change).
 
-**Do after T1 and T5.** Measure T1 on its own first. If WNS is already fine, T6 is
-an area-only trade.
+**Change.** Keep one divider per softmax, pipelined as three 8-step stages, and issue
+one lane per cycle, collecting the quotients into `pp_in_data`. A row then takes 32
+issue cycles plus 2 to drain the pipeline: 34 cycles instead of 3, so **+31 per row**.
+It is the same algorithm as T12, so the result stays bit-exact.
+
+**Expected (estimate).** About −1.7k LUT per softmax, so about −6.8k per model (~6%).
+Both models are LUT-limited, so that is one more copy on the device (BERT 14 → 15,
+GPT 15 → 16), about +6% throughput at the same Fmax. Cycle cost: about +1,023 for
+BERT (+1%; layer 0 has 32 rows) and +62 per GPT token (+0.75%). The per-cycle path
+is the same as T12's, but the new 32:1 lane-select mux and the quotient write-back
+need checking in the timing report.
 
 ## T7: each head stores only its own W_Q/W_K/W_V slices
 
@@ -380,7 +406,52 @@ identical.
 **Change.** Move one X RAM into `mhsa_core` and feed `x_rdata` to all heads. First
 add a simulation assertion that all four `mm_a_addr` values are equal every cycle.
 
-**Expected.** Small, about 3 × 16 Kb per model. Do it last.
+**Expected.** −1.5 BRAM per model: four half-tile copies (32 × 64 bytes = 16 Kb each)
+become one, so BERT goes from 166 to 164.5 and GPT from 152.5 to 151. BRAM is not the
+replication limit, so throughput does not change. The gain is mostly structural (one
+input buffer instead of four identical ones). Do it last.
+
+## T12: multi-cycle softmax divider (done)
+
+> [!TIP]
+> **Measured: both models meet 100 MHz post-synthesis.** This item was added after
+> the original list, once T5 + T10 and T9 had removed the earlier worst paths.
+
+**Issue.** After T9, the worst path in both models was the softmax's single-cycle
+divide in `STEP3_DIVIDE` ([softmax.sv](system_verilog/rtl/softmax.sv)). It computes
+`(e_j << 15) / exp_sum` for all 32 lanes in one cycle: 23÷13 bits after T1, 65 logic
+levels, 15.9 ns (about 62 MHz).
+
+**Change.** An iterative restoring divider in each lane:
+
+- `STEP3_SUM` loads each lane's numerator (padded to 24 bits) and clears the
+  remainder and quotient.
+- `STEP3_DIVIDE` runs 8 long-division steps per cycle for `DIV_CYCLES = 3` cycles,
+  then hands the quotients to `post_proc`. Each step brings down one numerator bit,
+  subtracts `exp_sum` if it fits, and shifts the quotient bit in.
+- It is not a 3-stage pipeline. Softmax divides one row per call, so a pipeline would
+  never fill. Reusing one 8-step stage for 3 cycles gives the same latency and the
+  same per-cycle path, with about a third of the divider logic.
+
+**Why it's exact.** Restoring long division computes `floor(num / den)` exactly, the
+same as `/`. The quotient never exceeds 2^15, so it fits the same 16 bits, and the
+`exp_sum > 0` guard is kept for the divide-by-zero case. A bit-accurate model of the
+RTL loop matches floor division for all 3,068,670 reachable (exponent, sum) pairs at
+`P = 16` and `P = 32`, and the full regression is bit-exact.
+
+**Cost.** +2 cycles per softmax call: BERT +66 (+0.07%), GPT +4 per token. About +690
+FFs per softmax for the divider registers (+6% FFs overall). FFs are not the
+replication limit.
+
+**Measured** (full tables in `system_verilog/TRANSFORMER_BENCHMARK.md`, section T12):
+
+| Model | LUT | WNS (ns) | Est. Fmax (MHz) | Worst path after T12 |
+|---|---:|---:|---:|---|
+| BERT | 132,591 → 116,619 (−12.0%) | −6.074 → **+0.227** | 62.2 → **102.3** | one 8-step divider stage: 26 levels, 9.6 ns |
+| GPT | 130,271 → 113,978 (−12.5%) | −6.074 → **+0.227** | 62.2 → **102.3** | same |
+
+The +0.227 ns margin is a pre-route estimate. If routed timing misses, setting
+`DIV_CYCLES = 4` (6 steps per cycle) adds one more cycle per call for more margin.
 
 ---
 
