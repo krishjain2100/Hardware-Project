@@ -81,6 +81,7 @@ logic signed [7:0] x_mem [0:X_DEPTH-1];
 // ─── Golden references and output capture ────────────────────────────────────
 localparam int SEQ_GROUPS   = (SEQ_LEN + P - 1) / P;
 localparam int TOTAL_SCORES = SEQ_LEN * SEQ_LEN;
+localparam int SCORE_RAW_W  = $clog2(D_K * 16384 + 1) + 1;  // matches attention_core
 localparam int TOTAL_OUT    = SEQ_LEN * D_V;
 logic signed [31:0] s_golden [0:TOTAL_SCORES-1];
 logic signed [7:0]  o_golden [0:TOTAL_OUT-1];
@@ -140,7 +141,7 @@ initial begin
         for (int r = 0; r < SEQ_LEN; r++) begin
             for (int c = 0; c < SEQ_LEN; c++) begin
                 logic signed [31:0] got;
-                got = dut.u_score_ram.myBram.memory[r * SEQ_GROUPS + c / P][(c % P) * 32 +: 32];
+                got = $signed(dut.u_score_ram.myBram.memory[r * SEQ_GROUPS + c / P][(c % P) * SCORE_RAW_W +: SCORE_RAW_W]);
                 total++;
                 if (got !== s_golden[r * SEQ_LEN + c]) begin
                     $error("MISMATCH at S[%0d][%0d]: got %0d, expected %0d",

@@ -5,18 +5,20 @@
 //
 // Operates on row-wise attention score vectors:
 //   Step 1 (Numerical Stability):
-//     Finds row maximum s_max and subtracts: delta_s = s_j - s_max <= 0.
+//     Finds row maximum s_max (registered max tree) and subtracts:
+//     delta_s = s_j - s_max <= 0.
 //   Step 2 (Exponentials):
 //     Maps negative integer indices to pre-scaled integers using an exponential
 //     ROM lookup table (exp_rom) where 1.0 is represented as 127.
 //   Step 3 (Summation & Division):
-//     Accumulates exponent outputs into an INT32 sum, performs fixed-point
-//     scaled division, and passes the resulting probability values into
+//     Sums the exponents with an adder tree, performs fixed-point scaled
+//     division, and passes the resulting probability values into
 //     post_proc.sv for INT8 requantization and saturation.
 //
-// Follows all strict specifications:
-//   - Inputs/Outputs: signed INT8 (logic signed [7:0], range [-128, 127])
-//   - Intermediates, means, variances, sums: INT32 (logic signed [31:0])
+// Widths:
+//   - Inputs: SCORE_WIDTH-bit signed scores; outputs: signed INT8.
+//   - The exponent sum and the divider are sized to their exact ranges
+//     (SUM_W, NUM_W, QUO_W below), not to 32 bits.
 //   - Routes through post_proc.sv for round-half-up, right-shift, and saturation.
 //   - Pure, synthesizable SystemVerilog without external IP dependencies.
 // ============================================================================
@@ -115,6 +117,7 @@ module softmax #(
     // ─── FSM & Datapath ──────────────────────────────────────────────────────
     typedef enum logic [2:0] {
         IDLE,
+        STEP1_MAX,
         STEP1_MAX_SUB,
         STEP2_EXP_WAIT,
         STEP3_SUM,
@@ -128,6 +131,36 @@ module softmax #(
     logic [P-1:0]                         mask_reg;
     logic [P-1:0][7:0]                    exp_vals;
     logic [SUM_W-1:0]                     exp_sum;
+    logic signed [SCORE_WIDTH-1:0]        max_reg;
+
+    // Reductions are pairwise trees (log2(P) levels) rather than P-long chains.
+    // Max: masked lanes never win; the value is the same as a serial scan.
+    logic signed [SCORE_WIDTH-1:0] tree_max;
+    always_comb begin
+        logic signed [SCORE_WIDTH-1:0] v [P];
+        logic                          ok [P];
+        for (int j = 0; j < P; j++) begin
+            v[j]  = s_reg[j];
+            ok[j] = mask_reg[j];
+        end
+        for (int st = 1; st < P; st = st * 2)
+            for (int i = 0; i + st < P; i = i + 2 * st)
+                if (ok[i + st] && (!ok[i] || (v[i + st] > v[i]))) begin
+                    v[i]  = v[i + st];
+                    ok[i] = 1'b1;
+                end
+        tree_max = ok[0] ? v[0] : '0;
+    end
+
+    logic [SUM_W-1:0] tree_sum;
+    always_comb begin
+        logic [SUM_W-1:0] t [P];
+        for (int j = 0; j < P; j++) t[j] = mask_reg[j] ? SUM_W'(exp_rom_out[j]) : '0;
+        for (int st = 1; st < P; st = st * 2)
+            for (int i = 0; i + st < P; i = i + 2 * st)
+                t[i] = t[i] + t[i + st];
+        tree_sum = t[0];
+    end
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -158,31 +191,24 @@ module softmax #(
                         busy     <= 1'b1;
                         s_reg    <= in_data;
                         mask_reg <= in_mask;
-                        state    <= STEP1_MAX_SUB;
+                        state    <= STEP1_MAX;
                     end else begin
                         busy     <= 1'b0;
                     end
                 end
 
+                STEP1_MAX: begin
+                    // Step 1a: maximum across active lanes for numerical stability
+                    max_reg <= tree_max;
+                    state   <= STEP1_MAX_SUB;
+                end
+
                 STEP1_MAX_SUB: begin
-                    // Step 1: Find maximum across active lanes for numerical stability
-                    logic signed [SCORE_WIDTH-1:0] max_val;
-                    logic first_active;
-                    first_active = 1'b1;
-                    max_val = '0;
-                    for (int j = 0; j < P; j++) begin
-                        if (mask_reg[j]) begin
-                            if (first_active || ($signed(s_reg[j]) > $signed(max_val))) begin
-                                max_val = s_reg[j];
-                                first_active = 1'b0;
-                            end
-                        end
-                    end
                     // Address into exp_rom: non-negative magnitude u = s_max - s_j >= 0
                     for (int j = 0; j < P; j++) begin
                         if (mask_reg[j]) begin
-                            logic signed [31:0] diff;
-                            diff = $signed(max_val) - $signed(s_reg[j]);
+                            logic signed [SCORE_WIDTH:0] diff;
+                            diff = $signed(max_reg) - $signed(s_reg[j]);
                             if (diff < EXP_ROM_DEPTH)
                                 exp_rom_addr[j] <= (EXP_AW)'(diff);
                             else
@@ -201,18 +227,10 @@ module softmax #(
                 end
 
                 STEP3_SUM: begin
-                    // Step 3 (Summation): Accumulate exponent outputs into INT32 sum
-                    integer acc;
-                    acc = 0;
-                    for (int j = 0; j < P; j++) begin
-                        if (mask_reg[j]) begin
-                            exp_vals[j] <= exp_rom_out[j];
-                            acc = acc + 32'(exp_rom_out[j]);
-                        end else begin
-                            exp_vals[j] <= 8'd0;
-                        end
-                    end
-                    exp_sum <= SUM_W'(acc);
+                    // Step 3 (Summation): register the exponents and their tree sum
+                    for (int j = 0; j < P; j++)
+                        exp_vals[j] <= mask_reg[j] ? exp_rom_out[j] : 8'd0;
+                    exp_sum <= tree_sum;
                     state   <= STEP3_DIVIDE;
                 end
 

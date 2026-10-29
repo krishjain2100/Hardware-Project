@@ -149,6 +149,7 @@ module layernorm #(
         IDLE,
         CALC_MEAN,
         CALC_VAR,
+        CALC_ADDR,
         RSQRT_WAIT,
         SCALE_NORM,
         DRAIN_PP
@@ -164,6 +165,39 @@ module layernorm #(
     logic signed [31:0] mean_val;
     logic signed [P-1:0][DIFF_W-1:0] diff_reg;
     logic [1:0] rsqrt_shift;
+
+    // Row reductions are pairwise trees (log2(D) levels) rather than D-long
+    // chains; integer addition is associative, so the sums are unchanged.
+    localparam int MSUM_W = 8 + ((D > 1) ? $clog2(D) : 1) + 1;
+
+    logic signed [MSUM_W-1:0] tree_xsum;
+    always_comb begin
+        logic signed [MSUM_W-1:0] t [P];
+        for (int i = 0; i < P; i++)
+            t[i] = (i < D && mask_reg[i]) ? MSUM_W'($signed(x_reg[i])) : '0;
+        for (int st = 1; st < P; st = st * 2)
+            for (int i = 0; i + st < P; i = i + 2 * st)
+                t[i] = t[i] + t[i + st];
+        tree_xsum = t[0];
+    end
+
+    logic signed [P-1:0][DIFF_W-1:0] lane_d;
+    logic [VSUM_W-1:0]               tree_vsum;
+    always_comb begin
+        logic [VSUM_W-1:0] t [P];
+        for (int i = 0; i < P; i++) begin
+            logic signed [2*DIFF_W-1:0] sq;
+            lane_d[i] = (i < D && mask_reg[i]) ? DIFF_W'($signed(x_reg[i]) - mean_val) : '0;
+            sq = $signed(lane_d[i]) * $signed(lane_d[i]);
+            t[i] = VSUM_W'(unsigned'(sq));
+        end
+        for (int st = 1; st < P; st = st * 2)
+            for (int i = 0; i + st < P; i = i + 2 * st)
+                t[i] = t[i] + t[i + st];
+        tree_vsum = t[0];
+    end
+
+    logic [VSUM_W-1:0] vsum_reg;
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -202,34 +236,23 @@ module layernorm #(
                 end
 
                 CALC_MEAN: begin
-                    // Compute sum across hidden dimension D (INT32)
-                    integer s;
-                    s = 0;
-                    for (int i = 0; i < D; i++) begin
-                        if (mask_reg[i]) s = s + $signed(x_reg[i]);
-                    end
-                    mean_val <= signed'(32'(s)) / $signed(D);
+                    // Sum across hidden dimension D, then the INT32 mean
+                    mean_val <= $signed(32'(tree_xsum)) / $signed(D);
                     state    <= CALC_VAR;
                 end
 
                 CALC_VAR: begin
-                    // Compute centered differences and variance (INT32)
-                    logic [VSUM_W-1:0] v_sum;
-                    logic signed [31:0] cur_mean;
-                    logic signed [31:0] var_val;
-                    v_sum = '0;
-                    cur_mean = mean_val;
-                    for (int i = 0; i < D; i++) begin
-                        logic signed [DIFF_W-1:0] d;
-                        logic signed [2*DIFF_W-1:0] sq;
-                        d = mask_reg[i] ? DIFF_W'($signed(x_reg[i]) - cur_mean) : '0;
-                        sq = d * d;
-                        diff_reg[i] <= d;
-                        v_sum = v_sum + VSUM_W'(unsigned'(sq));
-                    end
+                    // Centered differences and the sum of their squares
+                    diff_reg <= lane_d;
+                    vsum_reg <= tree_vsum;
+                    state    <= CALC_ADDR;
+                end
+
+                CALC_ADDR: begin
                     // Range-shifted address into rsqrt ROM:
                     // 1 / sqrt(4^k * v) = (1 / 2^k) * (1 / sqrt(v))
-                    var_val = signed'(32'(v_sum / D));
+                    logic signed [31:0] var_val;
+                    var_val = signed'(32'(vsum_reg / D));
                     if (var_val < ROM_DEPTH) begin
                         rsqrt_addr  <= (ROM_AW)'(var_val);
                         rsqrt_shift <= 2'd0;

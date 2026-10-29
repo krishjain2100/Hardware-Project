@@ -50,13 +50,13 @@ and 210 DSP of that, so the **two transformers use roughly 90% of the LUTs and
 | **T1** | Narrow softmax divider from 48÷32 bits to 22÷12 bits | `softmax.sv` | Yes | 0 | Largest LUT cut and critical-path cut (256 dividers in total) | ☑ measured |
 | **T2** | Bypass the multiplier in `post_proc` when `MULT==1` | `post_proc.sv` + instances | Yes | 0 | DSPs: LeNet shows about 32 DSPs per instance wasted on `x*1` | ☑ measured |
 | **T3** | Narrow LayerNorm arithmetic (32×32 → 9×9 squares, etc.) | `layernorm.sv` | Yes | 0 | Large DSP cut: 6 LN instances × 64 lanes | ☑ measured |
-| **T4** | Put small memories in LUTRAM instead of forcing BRAM | `bram.sv`, `packed_row_*.sv` | Yes | 0 | Possibly about 100 BRAM36 per model. Shallow, wide RAMs waste whole tiles | ☐ |
-| **T5** | Narrow the attention score path from 32 to 20/13 bits | `attention_core.sv`, `softmax.sv` | Yes | 0 | Score RAM 512 → 320 bits per row; smaller softmax max tree | ☐ |
+| **T4** | Put small memories in LUTRAM instead of forcing BRAM | `bram.sv`, `packed_row_*.sv` | Yes | 0 | Possibly about 100 BRAM36 per model. Shallow, wide RAMs waste whole tiles | ↩ measured, then reverted: −73 BRAM/model, but both models are LUT-limited, and it cost GPT one copy |
+| **T5** | Narrow the attention score path from 32 to 20/13 bits | `attention_core.sv`, `softmax.sv` | Yes | 0 | Score RAM 512 → 320 bits per row; smaller softmax max tree | ☑ measured |
 | **T6** | Time-multiplex the softmax divider (1 per head instead of 32) | `softmax.sv` | Yes | about +31 per softmax row | Removes most of the remaining divider LUTs | ☐ |
-| **T7** | Each head stores only its own W_Q/W_K/W_V slices | `attention_core.sv` | Yes | 0 | W_Q/K/V ROM storage drops 4× | ☐ |
+| **T7** | Each head stores only its own W_Q/W_K/W_V slices | `attention_core.sv` | Yes | 0 | W_Q/K/V ROM storage drops 4× | ✗ skip: width-bound, 0 BRAM saved |
 | **T8** | LM-head bias in a packed ROM and a pipelined argmax | `lm_head.sv` | Yes | about +2–4 per token | Removes 16 random-read ports on a 512×32 array, plus a long compare chain | ☑ measured |
-| **T9** | Serialize the classifier dot product | `classifier_head.sv` | Yes | about +8, once | Removes up to 128 multipliers used once per inference | ☐ |
-| **T10** | Register the LayerNorm / softmax reductions (adder trees) | `layernorm.sv`, `softmax.sv` | Yes | +1–2 per call | Fmax: removes 64-input and 32-input single-cycle reductions | ☐ |
+| **T9** | Serialize the classifier dot product | `classifier_head.sv` | Yes | about +8, once | Removes up to 128 multipliers used once per inference | ☑ measured (BERT) |
+| **T10** | Register the LayerNorm / softmax reductions (adder trees) | `layernorm.sv`, `softmax.sv` | Yes | +1–2 per call | Fmax: removes 64-input and 32-input single-cycle reductions | ☑ measured |
 | **T11** | Share one X input RAM across the 4 heads | `mhsa_core.sv`, `attention_core.sv` | Yes | 0 | Small BRAM saving (3 × 2 KB per model) | ☐ |
 
 "Bit-exact" means the RTL must still produce the same BERT logits and GPT tokens
@@ -113,7 +113,7 @@ part (`xcu250-figd2104-2L-e`), 10 ns clock, `P=16` and weight files for every ro
 | T1–T3+T8 LM head | GPT | **128,129** | 60,398 | 164.5 | 572 | −24.852 | 34.852 | 28.69 | 72,395 | 2.523 | **−54.9%** | 0 | **−73.7%** |
 
 Measured on `vivado.cse.iitd.ac.in`, Vivado 2022.1, `xcu250-figd2104-2L-e`, 10 ns,
-`P=16`, source `54a578a` plus the listed changes. Rows are cumulative. The full LeNet-style observation tables are in
+`P=16`, source `54a578a` plus the listed changes. Rows are cumulative. The full LeNet-style observation tables for every step (T0–T9) are in
 `system_verilog/TRANSFORMER_BENCHMARK.md`. The current
 BERT weights give logits `[-41670, 31127]`. The `[-3124, 4795]` in `BENCHMARKS.md`
 comes from an earlier export.

@@ -91,10 +91,11 @@ module classifier_head #(
     assign cls_done = done;
 
     // ─── FSM & Pipelined Multiply-Accumulate ─────────────────────────────────
-    typedef enum logic [1:0] {
+    typedef enum logic [2:0] {
         IDLE,
         MULT_STAGE,
         ACCUM_STAGE,
+        ACCUM2_STAGE,
         DONE_STAGE
     } state_t;
 
@@ -105,6 +106,53 @@ module classifier_head #(
 
     logic signed [31:0] acc_neg;
     logic signed [31:0] acc_pos;
+
+    // The D_MODEL-term dot products are summed as trees over two cycles
+    // (groups of GRP, then the group sums plus bias) instead of one
+    // D_MODEL-long carry chain; integer addition is associative.
+    localparam int GRP    = 8;
+    localparam int NGRP   = (D_MODEL + GRP - 1) / GRP;
+    localparam int PART_W = 16 + $clog2(GRP) + 1;
+
+    logic signed [PART_W-1:0] part_neg [NGRP];
+    logic signed [PART_W-1:0] part_pos [NGRP];
+
+    logic signed [NGRP-1:0][PART_W-1:0] grp_neg, grp_pos;
+    logic signed [31:0]                 tot_neg, tot_pos;
+
+    always_comb begin
+        for (int g = 0; g < NGRP; g++) begin
+            logic signed [PART_W-1:0] tn [GRP];
+            logic signed [PART_W-1:0] tp [GRP];
+            for (int i = 0; i < GRP; i++) begin
+                tn[i] = (g * GRP + i < D_MODEL) ? PART_W'($signed(prod_neg[g * GRP + i])) : '0;
+                tp[i] = (g * GRP + i < D_MODEL) ? PART_W'($signed(prod_pos[g * GRP + i])) : '0;
+            end
+            for (int st = 1; st < GRP; st = st * 2)
+                for (int i = 0; i + st < GRP; i = i + 2 * st) begin
+                    tn[i] = tn[i] + tn[i + st];
+                    tp[i] = tp[i] + tp[i + st];
+                end
+            grp_neg[g] = tn[0];
+            grp_pos[g] = tp[0];
+        end
+    end
+
+    always_comb begin
+        logic signed [31:0] tn [NGRP];
+        logic signed [31:0] tp [NGRP];
+        for (int g = 0; g < NGRP; g++) begin
+            tn[g] = 32'(part_neg[g]);
+            tp[g] = 32'(part_pos[g]);
+        end
+        for (int st = 1; st < NGRP; st = st * 2)
+            for (int g = 0; g + st < NGRP; g = g + 2 * st) begin
+                tn[g] = tn[g] + tn[g + st];
+                tp[g] = tp[g] + tp[g + st];
+            end
+        tot_neg = tn[0] + b_neg;
+        tot_pos = tp[0] + b_pos;
+    end
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -143,16 +191,18 @@ module classifier_head #(
                 end
 
                 ACCUM_STAGE: begin
-                    // Sum products across all D_MODEL lanes and add INT32 bias
-                    integer sum_n, sum_p;
-                    sum_n = b_neg;
-                    sum_p = b_pos;
-                    for (int i = 0; i < D_MODEL; i++) begin
-                        sum_n = sum_n + $signed(prod_neg[i]);
-                        sum_p = sum_p + $signed(prod_pos[i]);
+                    // Sum products within each group of GRP lanes
+                    for (int g = 0; g < NGRP; g++) begin
+                        part_neg[g] <= grp_neg[g];
+                        part_pos[g] <= grp_pos[g];
                     end
-                    acc_neg <= signed'(32'(sum_n));
-                    acc_pos <= signed'(32'(sum_p));
+                    state <= ACCUM2_STAGE;
+                end
+
+                ACCUM2_STAGE: begin
+                    // Sum the group partials and add the INT32 bias
+                    acc_neg <= tot_neg;
+                    acc_pos <= tot_pos;
                     state   <= DONE_STAGE;
                 end
 

@@ -30,7 +30,19 @@ module post_proc #(
     logic [P-1:0] s2_mask;
     logic signed [P-1:0][31:0] s2_data;
     logic signed [P-1:0][47:0] s2_prod;
+    logic signed [P-1:0][7:0] s1_q, s2_q;
     logic signed [P-1:0][7:0] q_sat;
+
+    // round half up, arithmetic shift, saturate to int8
+    function automatic logic signed [7:0] requant(input logic signed [47:0] prod,
+                                                  input logic [5:0] sh);
+        logic signed [47:0] rounded, scaled;
+        rounded = (sh == 0) ? prod : prod + (48'sd1 <<< (sh - 1'b1));
+        scaled  = (sh == 0) ? rounded : (rounded >>> sh);
+        if (scaled < -128)     return -8'sd128;
+        else if (scaled > 127) return 8'sd127;
+        else                   return scaled[7:0];
+    endfunction
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -52,6 +64,11 @@ module post_proc #(
             s1_data[lane] <= in_group_data[lane];
             s2_prod[lane] <= $signed(s1_data[lane]) * $signed(mult);
             s2_data[lane] <= s1_data[lane];
+            // with MULT_IS_ONE, q is formed at the input and only its 8 bits
+            // travel down the pipeline (same latency); the 32-bit data stages
+            // remain only where out_group_raw is used
+            s1_q[lane] <= requant(48'($signed(in_group_data[lane])), shift);
+            s2_q[lane] <= s1_q[lane];
             out_group_raw[lane] <= s2_data[lane];
             // registered with raw, so q matches the group flagged valid
             // even when the input changes on the next cycle
@@ -60,19 +77,8 @@ module post_proc #(
     end
 
     always @* begin
-        for (int lane = 0; lane < P; lane++) begin
-            logic signed [47:0] rounded;
-            logic signed [47:0] scaled;
-            logic signed [47:0] prod;
-            // with MULT_IS_ONE the product is s2_data itself, so s2_prod is
-            // left unloaded and trimmed instead of costing 48 FFs per lane
-            prod = MULT_IS_ONE ? 48'($signed(s2_data[lane])) : $signed(s2_prod[lane]);
-            rounded = (shift == 0) ? prod : prod + (48'sd1 <<< (shift - 1'b1));
-            scaled = (shift == 0) ? rounded : (rounded >>> shift);
-            if ($signed(scaled) < -128) q_sat[lane] = -8'sd128;
-            else if ($signed(scaled) > 127) q_sat[lane] = 8'sd127;
-            else q_sat[lane] = scaled[7:0];
-        end
+        for (int lane = 0; lane < P; lane++)
+            q_sat[lane] = MULT_IS_ONE ? s2_q[lane] : requant($signed(s2_prod[lane]), shift);
     end
 
     // synthesis translate_off

@@ -72,6 +72,10 @@ localparam int DK_GROUPS   = (D_K + P - 1) / P;
 localparam int DV_GROUPS   = (D_V + P - 1) / P;
 localparam int SEQ_GROUPS  = (SEQ_LEN + P - 1) / P;
 localparam int SM_LANES    = SEQ_GROUPS * P;
+// Exact score widths for INT8 Q and K: |q . k| <= D_K * 128 * 128. Raw scores
+// are stored at SCORE_RAW_W; after >>> SCALE_SHIFT they fit SCORE_W.
+localparam int SCORE_RAW_W = $clog2(D_K * 16384 + 1) + 1;
+localparam int SCORE_W     = $clog2(((D_K * 16384) >> SCALE_SHIFT) + 1) + 1;
 localparam int TOTAL_SLOTS = NUM_LAYERS * NUM_HEADS;
 
 localparam int X_DEPTH     = SEQ_LEN * D_MODEL;
@@ -314,20 +318,23 @@ packed_row_ram #(
 
 // ─── Score RAM (stores raw pre-softmax INT32 scores) ──────────────────────────
 logic [AW-1:0] score_raddr;
-logic signed [P-1:0][31:0] score_rdata;
+logic signed [P-1:0][SCORE_RAW_W-1:0] score_rdata;
+logic signed [P-1:0][SCORE_RAW_W-1:0] score_wdata;
 logic score_we;
 logic [AW-1:0] score_waddr;
 
 assign score_we    = mm_c_valid && (state == SCORES);
 assign score_waddr = AW'(mm_c_row * SEQ_GROUPS + (mm_c_base >> LP));
+always_comb
+    for (int l = 0; l < P; l++) score_wdata[l] = SCORE_RAW_W'($signed(mm_c_data[l]));
 
 packed_row_ram #(
-    .ELEMENT_WIDTH(32), .P(P), .NUM_ROWS(S_DEPTH), .ADDR_WIDTH(AW)
+    .ELEMENT_WIDTH(SCORE_RAW_W), .P(P), .NUM_ROWS(S_DEPTH), .ADDR_WIDTH(AW)
 ) u_score_ram (
     .clk,
     .we      (score_we),
     .row_addr(score_we ? score_waddr : score_raddr),
-    .row_in  (mm_c_data),
+    .row_in  (score_wdata),
     .row_out (score_rdata)
 );
 
@@ -357,7 +364,7 @@ always_ff @(posedge clk) a_lane_r <= a_col_idx[LP-1:0];
 
 // ─── Softmax Module Integration ───────────────────────────────────────────────
 logic                      sm_start, sm_busy, sm_done, sm_out_valid;
-logic signed [SM_LANES-1:0][31:0] sm_in_scores;
+logic signed [SM_LANES-1:0][SCORE_W-1:0] sm_in_scores;
 logic [SM_LANES-1:0]              sm_in_mask;
 logic [SM_LANES-1:0]              sm_out_mask;
 logic signed [SM_LANES-1:0][7:0]  sm_out_data;
@@ -365,7 +372,7 @@ logic signed [SM_LANES-1:0][31:0] sm_out_raw;
 
 softmax #(
     .P(SM_LANES),
-    .SCORE_WIDTH(32),
+    .SCORE_WIDTH(SCORE_W),
     .EXP_ROM_DEPTH(256),
     .DIV_SCALE_BITS(15),
     .MULT(17'sd127),
@@ -577,7 +584,7 @@ always_ff @(posedge clk) begin
                     3'd2: begin
                         // Latch group sm_grp and apply sqrt(d_k) arithmetic right shift
                         for (int lane = 0; lane < P; lane++) begin
-                            sm_in_scores[sm_grp * P + lane] <= $signed(score_rdata[lane]) >>> SCALE_SHIFT;
+                            sm_in_scores[sm_grp * P + lane] <= SCORE_W'($signed(score_rdata[lane]) >>> SCALE_SHIFT);
                         end
                         if (sm_grp + 1 < SEQ_GROUPS) begin
                             sm_grp      <= sm_grp + 1'b1;

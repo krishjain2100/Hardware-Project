@@ -1,242 +1,75 @@
-# Transformer (BERT / GPT) Quick-Win Benchmark
+# Transformer (BERT / GPT) Benchmark
 
-This records the measured effect of the first quick wins from
-`Transformer_Optimizations.md` (T1, T2, T3, T8) on the complete BERT and GPT tops.
-Every row is a direct synthesis of the full `bert_encoder_top` or `gpt_decoder_top`.
-No module-level extrapolation is used. Rows are cumulative: each step contains all
-earlier steps.
+This records every quick win from `Transformer_Optimizations.md` applied to the
+complete BERT and GPT tops. Every row is a direct synthesis of the full
+`bert_encoder_top` or `gpt_decoder_top`; no module-level extrapolation is used.
+Steps are cumulative. The kept design is the chain
+T1 → T2 → T3 → T8 → T5 + T10 → T2ff → T9 (GPT stops at T2ff: T9 changes only the
+BERT classifier). T4 was measured on top of T2ff and then reverted; it has its own
+section after T9.
 
-## Configuration
+## Baseline configuration
 
-- Source revision: `54a578a` (`File structure and local bit match`) plus the listed working-tree changes
-- FPGA: `xcu250-figd2104-2L-e`
+- Source revision: `54a578a` (`File structure and local bit match`). T1–T8 were committed as `5758b98`; T5 + T10, T2ff and T9 were measured from the working tree, and T4 was measured and reverted.
+- FPGA: `xcu250-figd2104-2L-e` (1,728,000 LUT, 3,456,000 FF, 2,688 BRAM tiles, 12,288 DSP)
 - Tool: Vivado 2022.1, build 3526262, on `vivado.cse.iitd.ac.in`
 - Clock constraint: 10.000 ns (100 MHz)
-- Synthesis tops: `bert_encoder_top`, `gpt_decoder_top`, both at canonical `P=16`
+- Synthesis tops: `bert_encoder_top` and `gpt_decoder_top` at canonical `P=16`
 - Model shape: `SEQ_LEN=32`, `D_MODEL=64`, 4 heads, `D_K=D_V=16`, `D_FF=256`, 2 logical layers folded onto one physical block
-- Weights: the trained/quantized tables currently in `system_verilog/mem/bert/` and `system_verilog/mem/gpt/`
-- Flow: `system_verilog/vivado/benchmark_module_synth.tcl`. Its new BERT/GPT branch passes all 18 ROM files explicitly. Without that, the standalone tops synthesize empty ROMs, and Vivado optimizes the datapath away.
-- Remote result directories: `~/Hardware-Project-tx-<step>/benchmark_results/tx_<step>_*_xcu250_2L_100mhz/{bert_encoder_top,gpt_decoder_top}/`
+- Weights: the trained/quantized tables in `system_verilog/mem/bert/` and `system_verilog/mem/gpt/`
+- Flow: `system_verilog/vivado/benchmark_module_synth.tcl`. Its BERT/GPT branch passes all 18 ROM files explicitly; without it the standalone tops synthesize empty ROMs and the datapath is optimized away.
+- Remote result directories: `~/Hardware-Project-tx-<step>/benchmark_results/tx_<step>_*_xcu250_2L_100mhz/{bert_encoder_top,gpt_decoder_top}/`. Local copies without checkpoints are in `benchmark_results/tx_*` (gitignored).
 
-| Step | Change | Files |
-|---|---|---|
-| T0 | Baseline | — |
-| T1 | Softmax divider narrowed from 48÷32 to 22÷12 bits (exact value ranges) | `softmax.sv` |
-| T2 | `post_proc` skips its multiplier when every selectable `mult` is 1 (`MULT_IS_ONE`) | `post_proc.sv` and all callers |
-| T3 | LayerNorm arithmetic narrowed: 9-bit `x-mean`, 18-bit squares, 19-bit `norm`, 32-bit wrap-around for scale + bias | `layernorm.sv` |
-| T8 | LM-head bias read as `b_mem[group*P + lane]` plus a registered, tie-preserving argmax tree; also the `post_proc` product-register trim | `lm_head.sv`, `post_proc.sv` |
+## Functional baseline
 
-## Functional verification
+| Model | Result | Cycles | Latency at 100 MHz (ms) | Golden output |
+|---|---|---:|---:|---|
+| BERT | PASS | 97,622 | 0.97622 | 64 `[CLS]` features; logits `[-41670, 31127]` → class 1 |
+| GPT | PASS | 72,390 | 0.72390 | tokens `[45, 50, 9, 39, 37, 10, 9, 40, 53, 66, 26]` |
 
-Every step was simulated with Icarus before synthesis. Every result is bit-exact
-with the integer Python goldens. "—" means the test was not rerun at that step. The
-final T8 tree ran the complete set.
+The current BERT tables give logits `[-41670, 31127]`. The `[-3124, 4795]` in
+`BENCHMARKS.md` comes from an earlier export.
 
-| Test | T0 | T1 | T2 | T3 | T8 |
-|---|---|---|---|---|---|
-| `tb_layernorm`, `tb_softmax` (80 checks each) | — | PASS | PASS | PASS | PASS |
-| `tb_attention` (512 elements) | — | PASS | PASS | — | PASS |
-| `tb_mhsa` (256 elements) | — | — | PASS | — | PASS |
-| `tb_encoder_block` (256 elements) | — | — | PASS | PASS | PASS |
-| `tb_embedding` (256 elements) | — | — | — | PASS | PASS |
-| BERT top: 64 `[CLS]` features + logits `[-41670, 31127]` | PASS | PASS | PASS | PASS | PASS |
-| GPT top: 11 tokens `[45, 50, 9, 39, 37, 10, 9, 40, 53, 66, 26]` | PASS | PASS | PASS | PASS | PASS |
-| LeNet `tb_lenet` (`P=8`) and AudioCNN (they share `post_proc`) | — | — | PASS | — | PASS |
+### Stage cycle breakdown
 
-The current BERT tables give logits `[-41670, 31127]` (class 1). The
-`[-3124, 4795]` in `BENCHMARKS.md` comes from an earlier export.
+BERT, from the `tb_bert_encoder_top` trace:
 
-The first T2 version failed most transformer tests: an element of a `signed`
-packed array is unsigned in SystemVerilog, so `48'(s1_data[lane])` zero-extended
-negative values. The measured version uses `48'($signed(s1_data[lane]))`.
+| Step | Embedding | Layer 0 load | Layer 0 encoder (32 tokens) | Layer 1 load | Layer 1 encoder (`[CLS]` only) | Classifier + control | Total |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| T0 – T8 | 867 | 2,176 | 85,085 | 2,176 | 7,306 | 12 | 97,622 |
+| T5+T10, T2ff (and the reverted T4) | 899 | 2,176 | 85,181 | 2,176 | 7,309 | 12 | 97,753 |
+| T9 | 899 | 2,176 | 85,181 | 2,176 | 7,309 | 13 | 97,754 |
 
-### Cycles
+T5 + T10's +131 cycles are +32 in the embedding (one LayerNorm cycle per token), +96
+in layer 0 and +3 in layer 1. T9 adds one classifier cycle.
 
-| Step | BERT cycles | GPT total cycles | GPT cycles per generated token |
-|---|---:|---:|---:|
-| T0–T3 | 97,622 | 72,390 | 8,303 |
-| T8 | 97,622 | 72,395 | 8,304 |
-
-T1–T3 change no schedule. T8 adds one pipeline cycle to each LM-head call. GPT
-makes five of them, so the total is +5 cycles.
-
-**BERT stage breakdown** (from the `tb_bert_encoder_top` trace, identical for every step):
-
-| Embedding | Layer 0 load | Layer 0 encoder (32 tokens) | Layer 1 load | Layer 1 encoder (`[CLS]` only) | Classifier + control | Total |
-|---:|---:|---:|---:|---:|---:|---:|
-| 867 | 2,176 | 85,085 | 2,176 | 7,306 | 12 | 97,622 |
-
-**GPT steady-state token breakdown** (`cur_pos=6`, from the `tb_gpt_decoder_top` FSM trace):
+GPT steady-state generated token (`cur_pos=6`), from the `tb_gpt_decoder_top` FSM trace:
 
 | Step | Embed | L0 load | Decoder L0 | L1 load | Decoder L1 | LM-head load | LM head + argmax | Step/advance | Token spacing |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| T0 | 30 | 68 | 3,004 | 68 | 3,004 | 68 | 2,059 | 2 | 8,303 |
+| T0–T3 | 30 | 68 | 3,004 | 68 | 3,004 | 68 | 2,059 | 2 | 8,303 |
 | T8 | 30 | 68 | 3,004 | 68 | 3,004 | 68 | 2,060 | 2 | 8,304 |
+| T5+T10 onward | 31 | 68 | 3,007 | 68 | 3,007 | 68 | 2,060 | 2 | 8,311 |
 
-Each of the six prompt tokens costs 6,175 cycles (no LM head). The five generated
-tokens complete at cycles 39,177 / 47,481 / 55,785 / 64,089 / 72,393 in T8, against
-39,176 / 47,479 / 55,782 / 64,085 / 72,388 in T0.
+Each prompt token costs 6,175 cycles at T0 (no LM head).
 
-## Direct post-synthesis results
+## Baseline post-synthesis results (T0)
 
-### BERT (`bert_encoder_top`): direct post-synthesis results
+| Model | LUT (% of device) | FF (% of device) | BRAM tiles (% of device) | DSP (% of device) | WNS (ns) | Critical path (ns) | Estimated Fmax (MHz) | 100 MHz status | Vectorless power (W) | Estimated latency at Fmax (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 187,618 (10.86%) | 52,395 (1.52%) | 178 (6.62%) | 2,176 (17.71%) | -24.640 | 34.640 | 28.87 | Missed | 6.929 | 3.38163 |
+| GPT | 284,092 (16.44%) | 51,828 (1.50%) | 164.5 (6.12%) | 2,176 (17.71%) | -24.148 | 34.148 | 29.28 | Missed | 7.206 | 2.47197 |
 
-| Step | LUT | FF | BRAM tiles | DSP | WNS (ns) | Critical path (ns) | Estimated Fmax (MHz) | 100 MHz status | Vectorless power (W) | Cycles | Estimated latency at Fmax (ms) |
-|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|
-| T0 baseline | 187,618 | 52,395 | 178 | 2,176 | -24.640 | 34.640 | 28.87 | Missed | 6.929 | 97,622 | 3.38163 |
-| T1 softmax divider | 130,484 | 51,607 | 178 | 2,176 | -25.124 | 35.124 | 28.47 | Missed | 6.054 | 97,622 | 3.42888 |
-| T2 post_proc MULT=1 | 129,533 | 60,581 | 178 | 1,792 | -24.906 | 34.906 | 28.65 | Missed | 6.112 | 97,622 | 3.40759 |
-| T3 LayerNorm widths | 136,527 | 55,397 | 178 | 707 | -24.683 | 34.683 | 28.83 | Missed | 5.613 | 97,622 | 3.38582 |
-| T8 LM head + pp FF | 136,590 | 55,383 | 178 | 705 | -24.657 | 34.657 | 28.85 | Missed | 5.593 | 97,622 | 3.38329 |
+`Critical path = 10.000 - WNS`. `Estimated Fmax = 1000 / critical path`. These are
+post-synthesis, pre-place-and-route estimates. Vectorless power is a low-confidence
+Vivado estimate, not measured board power.
 
-### BERT (`bert_encoder_top`): change against the previous step
+### Baseline observations
 
-| Step | LUT change | FF change | BRAM change | DSP change | WNS change (ns) | Estimated Fmax change | Cycle change | Estimated latency change | Power change (W) |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| T1 softmax divider vs T0 baseline | -57,134 (-30.45%) | -788 (-1.50%) | +0 | +0 (+0.00%) | -0.484 | -1.38% | +0 (+0.00%) | **+1.40%** | -0.875 |
-| T2 post_proc MULT=1 vs T1 softmax divider | -951 (-0.73%) | +8,974 (+17.39%) | +0 | -384 (-17.65%) | +0.218 | +0.62% | +0 (+0.00%) | **-0.62%** | +0.058 |
-| T3 LayerNorm widths vs T2 post_proc MULT=1 | +6,994 (+5.40%) | -5,184 (-8.56%) | +0 | -1,085 (-60.55%) | +0.223 | +0.64% | +0 (+0.00%) | **-0.64%** | -0.499 |
-| T8 LM head + pp FF vs T3 LayerNorm widths | +63 (+0.05%) | -14 (-0.03%) | +0 | -2 (-0.28%) | +0.026 | +0.08% | +0 (+0.00%) | **-0.07%** | -0.020 |
-| **T8 LM head + pp FF vs T0 baseline (cumulative)** | -51,028 (-27.20%) | +2,988 (+5.70%) | +0 | -1,471 (-67.60%) | -0.017 | -0.05% | +0 (+0.00%) | **+0.05%** | -1.336 |
-
-### BERT (`bert_encoder_top`): timing bottleneck
-
-| Step | Worst path | Logic levels | Data-path delay (ns) | Estimated routing share |
-|---|---|---:|---:|---:|
-| T0 baseline | `head0 softmax mask_reg → exp_rom_addr_reg (max search)` | 130 | 34.485 | 74.0% |
-| T1 softmax divider | `head0 softmax mask_reg → exp_rom_addr_reg (max search)` | 133 | 34.969 | 73.5% |
-| T2 post_proc MULT=1 | `head0 softmax s_reg → exp_rom_addr_reg (max search)` | 144 | 34.751 | 71.3% |
-| T3 LayerNorm widths | `head0 softmax → exp_rom_addr_reg (max search)` | 130 | 34.528 | 73.9% |
-| T8 LM head + pp FF | `head0 softmax → exp_rom_addr_reg (max search)` | 130 | 34.502 | 73.9% |
-
-### BERT (`bert_encoder_top`): capacity for parallel copies
-
-| Step | LUT-limited | FF-limited | BRAM-limited | DSP-limited | Max copies | Limiting resource | Per-copy inferences/s | Max inferences/s at estimated Fmax |
-|---|---:|---:|---:|---:|---:|---|---:|---:|
-| T0 baseline | 9 | 65 | 15 | 5 | **5** | DSP | 296 | **1,479** |
-| T1 softmax divider | 13 | 66 | 15 | 5 | **5** | DSP | 292 | **1,458** |
-| T2 post_proc MULT=1 | 13 | 57 | 15 | 6 | **6** | DSP | 293 | **1,761** |
-| T3 LayerNorm widths | 12 | 62 | 15 | 17 | **12** | LUT | 295 | **3,544** |
-| T8 LM head + pp FF | 12 | 62 | 15 | 17 | **12** | LUT | 296 | **3,547** |
-
-### GPT (`gpt_decoder_top`): direct post-synthesis results
-
-| Step | LUT | FF | BRAM tiles | DSP | WNS (ns) | Critical path (ns) | Estimated Fmax (MHz) | 100 MHz status | Vectorless power (W) | Cycles | Estimated latency at Fmax (ms) |
-|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|
-| T0 baseline | 284,092 | 51,828 | 164.5 | 2,176 | -24.148 | 34.148 | 29.28 | Missed | 7.206 | 72,390 | 2.47197 |
-| T1 softmax divider | 225,221 | 51,096 | 164.5 | 2,176 | -24.258 | 34.258 | 29.19 | Missed | 6.193 | 72,390 | 2.47994 |
-| T2 post_proc MULT=1 | 224,105 | 65,554 | 164.5 | 1,600 | -24.262 | 34.262 | 29.19 | Missed | 6.105 | 72,390 | 2.48023 |
-| T3 LayerNorm widths | 227,109 | 59,950 | 164.5 | 565 | -24.769 | 34.769 | 28.76 | Missed | 5.651 | 72,390 | 2.51693 |
-| T8 LM head + pp FF | 128,129 | 60,398 | 164.5 | 572 | -24.852 | 34.852 | 28.69 | Missed | 5.660 | 72,395 | 2.52311 |
-
-### GPT (`gpt_decoder_top`): change against the previous step
-
-| Step | LUT change | FF change | BRAM change | DSP change | WNS change (ns) | Estimated Fmax change | Cycle change | Estimated latency change | Power change (W) |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| T1 softmax divider vs T0 baseline | -58,871 (-20.72%) | -732 (-1.41%) | +0 | +0 (+0.00%) | -0.110 | -0.32% | +0 (+0.00%) | **+0.32%** | -1.013 |
-| T2 post_proc MULT=1 vs T1 softmax divider | -1,116 (-0.50%) | +14,458 (+28.30%) | +0 | -576 (-26.47%) | -0.004 | -0.01% | +0 (+0.00%) | **+0.01%** | -0.088 |
-| T3 LayerNorm widths vs T2 post_proc MULT=1 | +3,004 (+1.34%) | -5,604 (-8.55%) | +0 | -1,035 (-64.69%) | -0.507 | -1.46% | +0 (+0.00%) | **+1.48%** | -0.454 |
-| T8 LM head + pp FF vs T3 LayerNorm widths | -98,980 (-43.58%) | +448 (+0.75%) | +0 | +7 (+1.24%) | -0.083 | -0.24% | +5 (+0.01%) | **+0.25%** | +0.009 |
-| **T8 LM head + pp FF vs T0 baseline (cumulative)** | -155,963 (-54.90%) | +8,570 (+16.54%) | +0 | -1,604 (-73.71%) | -0.704 | -2.02% | +5 (+0.01%) | **+2.07%** | -1.546 |
-
-### GPT (`gpt_decoder_top`): timing bottleneck
-
-| Step | Worst path | Logic levels | Data-path delay (ns) | Estimated routing share |
-|---|---|---:|---:|---:|
-| T0 baseline | `head0 softmax mask_reg → exp_rom_addr_reg (max search)` | 157 | 33.993 | 69.7% |
-| T1 softmax divider | `head0 softmax → exp_rom_addr_reg (max search)` | 157 | 34.103 | 69.6% |
-| T2 post_proc MULT=1 | `head0 softmax → exp_rom_addr_reg (max search)` | 157 | 34.107 | 69.6% |
-| T3 LayerNorm widths | `head0 softmax → exp_rom_addr_reg (max search)` | 156 | 34.614 | 69.4% |
-| T8 LM head + pp FF | `head0 softmax mask_reg → exp_rom_addr_reg (max search)` | 156 | 34.697 | 69.3% |
-
-### GPT (`gpt_decoder_top`): capacity for parallel copies
-
-| Step | LUT-limited | FF-limited | BRAM-limited | DSP-limited | Max copies | Limiting resource | Per-copy generated tokens/s | Max generated tokens/s at estimated Fmax |
-|---|---:|---:|---:|---:|---:|---|---:|---:|
-| T0 baseline | 6 | 66 | 16 | 5 | **5** | DSP | 3,527 | **17,635** |
-| T1 softmax divider | 7 | 67 | 16 | 5 | **5** | DSP | 3,516 | **17,578** |
-| T2 post_proc MULT=1 | 7 | 52 | 16 | 7 | **7** | LUT/DSP | 3,515 | **24,607** |
-| T3 LayerNorm widths | 7 | 57 | 16 | 21 | **7** | LUT | 3,464 | **24,248** |
-| T8 LM head + pp FF | 13 | 57 | 16 | 21 | **13** | LUT | 3,455 | **44,919** |
-
-`Critical path = 10.000 - WNS`. `Estimated Fmax = 1000 / critical path`. Latency
-combines that post-synthesis estimate with the measured cycles. These are
-pre-place-and-route figures: not routed timing, and not board-measured power.
-Vectorless power is a low-confidence Vivado estimate. Every run finished with 0
-errors and 0 critical warnings.
-
-## Where the changes come from
-
-From the hierarchical utilization reports (`utilization_hierarchical.rpt`). LUT / DSP
-values are per instance. There are 4 attention heads and 3 LayerNorms
-(embedding, LN1, LN2) per model.
-
-| Instance | Metric | T0 | T1 | T2 | T3 | T8 |
-|---|---|---:|---:|---:|---:|---:|
-| BERT `gen_heads[h].u_head/u_softmax` (each of 4) | LUT | 29,211 | **14,018** | 14,018 | — | — |
-| GPT `gen_heads[0].u_head` (whole head) | LUT | 33,168 | **18,548** | 18,671 | 18,488 | 18,487 |
-| LayerNorm `u_post_proc` (each of 3, BERT and GPT) | DSP | 128 | 128 | **0** | 0 | 0 |
-| LayerNorm `u_post_proc` (each of 3) | FF | 1,603 | 1,603 | **4,611** | 4,611 | 4,611 |
-| LayerNorm own logic (each of 3) | DSP | 448 | 448 | 448 | **64–127** | 64–69 (BERT) |
-| GPT attention-head DSP (`post_proc` with `MULT=1`) | DSP | 96 | 96 | **64** | 64 | 64 |
-| GPT `u_lm_head` (excluding its matmul) | LUT | 82,591 | 82,591 | 82,591 | 82,591 | **1,751** |
-| GPT `u_lm_head/u_matmul_lm` | LUT | 19,647 | 19,647 | 19,647 | 19,647 | **1,432** |
-| BRAM tiles (both models) | BRAM | 178 / 164.5 | same | same | same | same |
-
-"—" means the instance was not broken out in that run's extract.
-
-- **T1, softmax divider.** Each BERT softmax roughly halves, 29,211 → 14,018 LUTs.
-  Four heads account for −52,772 of BERT's −57,134 LUTs (92%). GPT sees the same
-  per-head effect, −58,871 LUTs in total. Power falls by about 0.9–1.0 W.
-- **T2, `MULT_IS_ONE`.** This removes every DSP that multiplied by 1. In BERT that
-  is the 3 LayerNorm `post_proc`s (3 × 128 = −384). GPT has `MULT=1` everywhere, so
-  the attention, W_O and FFN `post_proc`s also lose theirs (−576 in total).
-  **The DSP's internal pipeline registers move into the fabric:** each LayerNorm
-  `post_proc` rises from 1,603 to 4,611 FFs. Those are the `s1_data`/`s2_data`
-  stages, 64 lanes × (32 + 32 + 8) bits. So FFs rise by about 9k (BERT) and
-  14.5k (GPT).
-- **T3, LayerNorm widths.** The LayerNorm's own DSPs fall from 448 to 64–127 per
-  instance, because 32×32 squares become 9×9, etc. Some of the narrow multipliers
-  map to LUTs, so LUTs rise by about +3k to +7k. Overall this is the biggest DSP
-  step: BERT −1,085 DSPs, GPT −1,035 DSPs. FFs fall by about 5k, because the
-  wide `diff_reg` shrinks from 32 to 9 bits.
-- **T8, `post_proc` FF trim: no effect.** It stopped registering the 48-bit
-  product when `MULT_IS_ONE`, but the extra FFs are the `s1`/`s2` stage
-  registers, not the product (still 4,611 FFs per LayerNorm `post_proc`). Removing
-  them means dropping a pipeline stage, which changes latency; that is deferred.
-- **T8, LM head (GPT only):** `u_lm_head` falls from 102,686 to **3,613 LUTs** (−96.5%), and GPT overall falls −98,980 LUTs (−43.6%) against T3. The old `b_mem[mm_c_base + l]` read was a general 512-way mux for each of 16 lanes, followed by a 16-step serial compare chain, all in the same cycle. The new index makes each lane a 32-entry function of the group number. The registered tree also lets Vivado stop duplicating the matmul output logic that fed that cone: `u_matmul_lm` drops from 19,647 to 1,432 LUTs. DSP +7 and FF +448 come from the registered tree. BERT is unaffected (±63 LUTs).
-- **BRAM is unchanged in every step.** None of T1–T8 touches memories. T4 (LUTRAM
-  for shallow, wide memories) is the BRAM item.
-- **Hierarchy caveat.** From T3 on, Vivado assigns several thousand LUTs to the
-  top-level `(bert_encoder_top)` / `(gpt_decoder_top)` row instead of child
-  instances (BERT 7.8k → 14.1k). Compare the totals, not that row.
-
-## Observations
-
-- **Area improved a lot, timing did not move.** BERT: −27% LUT and −68% DSP. GPT:
-  −54.9% LUT and −73.7% DSP. Estimated Fmax stays at about 28.5–29.3 MHz throughout, and
-  every step misses 100 MHz by about 24.5 ns.
-- **Every worst path is the same softmax path:** the `STEP1_MAX_SUB` 32-lane serial
-  max search over 32-bit scores, then the subtract/clamp into `exp_rom_addr`.
-  It has 130–157 logic levels, about 34.5 ns, and ~70–74% estimated routing. The divider (T1)
-  was never on this path. T5 (13-bit scores) and T10 (a registered max tree)
-  target it directly.
-- **DSP no longer limits replication.** With T3, the limit moves from DSP to LUT for
-  both models (see the capacity tables). More copies fit even though each copy runs
-  at the same Fmax. BERT goes from 5 to 12 copies (1,479 → 3,547 inferences/s,
-  **2.40×**). GPT goes from 5 to 13 copies (17,635 → 44,919 generated tokens/s,
-  **2.55×**), because T8 halves its LUTs. The ceiling is a resource-arithmetic
-  upper bound: it ignores routing, I/O, memory bandwidth and power.
-- **Cycle cost is negligible:** 0 cycles for T1–T3, +1 per LM-head call for T8.
-
-## Next steps (not done yet)
-
-1. **T5 + T10:** narrow the score path and register the softmax max/sum trees.
-   This is the first change expected to move WNS.
-2. **T4:** LUTRAM for shallow, wide memories (score RAM, Q/K/V/A RAMs, FFN biases,
-   7.5 BRAM each).
-3. **`post_proc` stage trim for `MULT_IS_ONE`:** recover the ~3k FFs per LayerNorm.
-   It adds latency-dependent control changes, so it needs the full regression.
+- Both tops miss 100 MHz by about 24 ns. The worst path in both is the softmax `STEP1_MAX_SUB` 32-lane serial max search (130 levels BERT, 157 GPT).
+- DSP limits replication for both (2,176 each, about 5 copies on the device).
+- GPT is 51% larger than BERT in LUTs. `u_lm_head` alone uses 102,686 LUTs (36% of GPT).
+- The 4 softmaxes use 29k LUTs each in BERT. The 3 LayerNorms use 576 DSPs each.
 
 ## Reproduction
 
@@ -244,6 +77,7 @@ values are per instance. There are 4 attention heads and 3 LayerNorms
 # local: bit-exact checks
 ./system_verilog/run_transformer_blocks.sh
 ./system_verilog/run_attention.sh
+./system_verilog/run_classifier.sh
 ./system_verilog/run_bert_top.sh
 ./system_verilog/run_gpt_top.sh
 
@@ -259,6 +93,620 @@ done
 
 Each output directory keeps the checkpoint, flat and hierarchical utilization,
 timing summary, high-fanout, clock-utilization and vectorless-power reports, plus
-`summary.csv`, the log and the journal. Steps T0–T8 were run as separate
-snapshots (`~/Hardware-Project-tx-T0` … `-T8`), some of them concurrently. Resource
-and timing results do not depend on server load.
+`summary.csv`, the log and the journal. Steps ran as separate snapshots, several
+concurrently. Resource and timing results do not depend on server load.
+
+## Optimization comparison rules
+
+A result is comparable only when it uses the same part, clock, Vivado version,
+memory files and flow, and only after the matching RTL simulations pass bit-exact.
+Each section below reports absolute values, then changes against the **previous
+step** (the cumulative design just before it). Every run finished with 0 errors
+and 0 critical warnings.
+
+## T1: narrow the softmax divider (48÷32 → 23÷13 bits)
+
+Previous step: **T0**. Files: `softmax.sv`.
+
+### Design
+
+- `STEP3_DIVIDE` computed `(e[j] << 15) / exp_sum` with a 48-bit numerator and a 32-bit denominator, fully combinational, for each of the 32 softmax lanes. With 4 heads × 2 models that is 256 wide array dividers.
+- The real ranges: `e[j]` ≤ 127 (8-bit exponent ROM), `exp_sum` ≤ 32 × 127 = 4,064 (12 bits), numerator ≤ 127 · 2¹⁵ (22 bits), and the quotient ≤ 2¹⁵ because `exp_sum ≥ e[j]`.
+- The widths are now `SUM_W = clog2(P·255+1)`, `NUM_W = 8 + DIV_SCALE_BITS` and `QUO_W = DIV_SCALE_BITS + 1`: 23÷13 for `P=32`, sized for any 8-bit exponent. Integer division ignores leading zeros, so every quotient is identical.
+
+### Functional verification
+
+`tb_softmax` 80/80, `tb_layernorm` 80/80, `tb_attention` 512/512, BERT top and GPT top bit-exact.
+
+| Model | Result | Cycles | 100 MHz latency (ms) | Previous cycles | Change |
+|---|---|---:|---:|---:|---:|
+| BERT | PASS | 97,622 | 0.97622 | 97,622 | +0 (+0.00%) |
+| GPT | PASS | 72,390 | 0.72390 | 72,390 | +0 (+0.00%) |
+
+### Direct post-synthesis results
+
+| Model | LUT (% of device) | FF (% of device) | BRAM tiles (% of device) | DSP (% of device) | WNS (ns) | Critical path (ns) | Estimated Fmax (MHz) | 100 MHz status | Vectorless power (W) | Estimated latency at Fmax (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 130,484 (7.55%) | 51,607 (1.49%) | 178 (6.62%) | 2,176 (17.71%) | -25.124 | 35.124 | 28.47 | Missed | 6.054 | 3.42888 |
+| GPT | 225,221 (13.03%) | 51,096 (1.48%) | 164.5 (6.12%) | 2,176 (17.71%) | -24.258 | 34.258 | 29.19 | Missed | 6.193 | 2.47994 |
+
+### Change against the previous step
+
+| Model | LUT change | FF change | BRAM change | DSP change | WNS change (ns) | Estimated Fmax change | Cycle change | Estimated latency change | Power change (W) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BERT | -57,134 (-30.45%) | -788 (-1.50%) | +0 (+0.00%) | +0 (+0.00%) | -0.484 | -1.38% | +0 | **+1.40%** | -0.875 |
+| GPT | -58,871 (-20.72%) | -732 (-1.41%) | +0 (+0.00%) | +0 (+0.00%) | -0.110 | -0.32% | +0 | **+0.32%** | -1.013 |
+
+### Where the changes come from
+
+From the hierarchical utilization reports, previous → this step, per instance.
+
+| Instance | Metric | BERT | GPT |
+|---|---|---:|---:|
+| `u_softmax` (each of 4 heads) | LUT | 29,211 → **14,849** | 28,539 → **13,859** |
+| `gen_heads[0].u_head` (whole head) | LUT | 33,935 → **19,588** | 33,168 → **18,548** |
+
+- Four softmaxes account for most of each model's LUT saving. Vectorless power falls by about 0.9–1.0 W.
+- Timing does not improve, because the divider was never on the worst path. The serial max search in the same module is longer.
+
+### Timing bottleneck
+
+| Model | Worst path | Logic levels | Data-path delay (ns) | Estimated routing share | Previous worst path |
+|---|---|---:|---:|---:|---|
+| BERT | `u_softmax` `STEP1_MAX_SUB`: 32-lane serial max → `exp_rom_addr` | 133 | 34.969 | 73.5% | same |
+| GPT | `u_softmax` `STEP1_MAX_SUB`: 32-lane serial max → `exp_rom_addr` | 157 | 34.103 | 69.6% | same |
+
+### Capacity for parallel copies
+
+| Model | LUT-limited | FF-limited | BRAM-limited | DSP-limited | Max copies (previous → this) | Limiting resource | Per-copy throughput | Max throughput at estimated Fmax (previous → this) |
+|---|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 13 | 66 | 15 | 5 | 5 → **5** | DSP | 292 inf/s | 1,479 → **1,458** inf/s |
+| GPT | 7 | 67 | 16 | 5 | 5 → **5** | DSP | 3,516 tok/s | 17,635 → **17,578** tok/s |
+
+### Conclusions
+
+- Largest LUT step for BERT (−30%). No cycle cost.
+- The critical path is unchanged, so estimated Fmax stays at about 28.5–29 MHz.
+
+## T2: skip the `post_proc` multiplier when `MULT == 1`
+
+Previous step: **T1**. Files: `post_proc.sv`; all callers (`layernorm`, `softmax`, `attention_core`, `mhsa_core`, `ffn_core`, and the shared `lenet`/`audioCNN`/`mlp_core` instances).
+
+### Design
+
+- `post_proc` computed `s1_data × mult` (32×17 bits, about 2 DSPs per lane) even when `mult` was tied to 1. `mult` is a port, so Vivado never folded the constant. LeNet's reports already showed every one of its DSPs to be such an `×1` multiplier.
+- A compile-time `MULT_IS_ONE` parameter, set by each caller only when every selectable `mult` is 1, replaces the product with a sign extension. A sim-only assertion fires if a flagged instance ever sees `mult != 1`.
+- BERT uses `mult=1` only in its 3 LayerNorms. GPT uses `mult=1` in every `post_proc` except softmax (`mult=127`).
+- The first version zero-extended negative values: an element of a `signed` packed array is unsigned in SystemVerilog. The measured version uses `48'($signed(...))`.
+
+### Functional verification
+
+Full transformer set (`tb_layernorm`, `tb_softmax`, `tb_attention`, `tb_mhsa`, `tb_encoder_block`, BERT, GPT) plus LeNet `tb_lenet` (`P=8`) and AudioCNN, all bit-exact.
+
+| Model | Result | Cycles | 100 MHz latency (ms) | Previous cycles | Change |
+|---|---|---:|---:|---:|---:|
+| BERT | PASS | 97,622 | 0.97622 | 97,622 | +0 (+0.00%) |
+| GPT | PASS | 72,390 | 0.72390 | 72,390 | +0 (+0.00%) |
+
+### Direct post-synthesis results
+
+| Model | LUT (% of device) | FF (% of device) | BRAM tiles (% of device) | DSP (% of device) | WNS (ns) | Critical path (ns) | Estimated Fmax (MHz) | 100 MHz status | Vectorless power (W) | Estimated latency at Fmax (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 129,533 (7.50%) | 60,581 (1.75%) | 178 (6.62%) | 1,792 (14.58%) | -24.906 | 34.906 | 28.65 | Missed | 6.112 | 3.40759 |
+| GPT | 224,105 (12.97%) | 65,554 (1.90%) | 164.5 (6.12%) | 1,600 (13.02%) | -24.262 | 34.262 | 29.19 | Missed | 6.105 | 2.48023 |
+
+### Change against the previous step
+
+| Model | LUT change | FF change | BRAM change | DSP change | WNS change (ns) | Estimated Fmax change | Cycle change | Estimated latency change | Power change (W) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BERT | -951 (-0.73%) | +8,974 (+17.39%) | +0 (+0.00%) | -384 (-17.65%) | +0.218 | +0.62% | +0 | **-0.62%** | +0.058 |
+| GPT | -1,116 (-0.50%) | +14,458 (+28.30%) | +0 (+0.00%) | -576 (-26.47%) | -0.004 | -0.01% | +0 | **+0.01%** | -0.088 |
+
+### Where the changes come from
+
+From the hierarchical utilization reports, previous → this step, per instance.
+
+| Instance | Metric | BERT | GPT |
+|---|---|---:|---:|
+| LayerNorm `u_post_proc` (each of 3) | DSP | 128 → **0** | 128 → **0** |
+| LayerNorm `u_post_proc` (each of 3) | FF | 1,603 → **4,611** | 1,603 → **4,611** |
+| `gen_heads[0].u_head` | DSP | 96 → 96 | 96 → **64** |
+| `u_post_wo` (W_O) | DSP | 32 → 32 | 32 → **0** |
+| `u_ffn` | DSP | 32 → 32 | 32 → **0** |
+
+- **FFs rise** (+9k BERT, +14.5k GPT). A DSP has built-in input and pipeline registers, and Vivado had folded the `s1_data`/`s2_data` stages into them. Without the DSP those stages become 64 lanes × (32+32+8) fabric FFs per LayerNorm `post_proc`. T2ff fixes this.
+
+### Timing bottleneck
+
+| Model | Worst path | Logic levels | Data-path delay (ns) | Estimated routing share | Previous worst path |
+|---|---|---:|---:|---:|---|
+| BERT | `u_softmax` `STEP1_MAX_SUB`: 32-lane serial max → `exp_rom_addr` | 144 | 34.751 | 71.3% | same |
+| GPT | `u_softmax` `STEP1_MAX_SUB`: 32-lane serial max → `exp_rom_addr` | 157 | 34.107 | 69.6% | same |
+
+### Capacity for parallel copies
+
+| Model | LUT-limited | FF-limited | BRAM-limited | DSP-limited | Max copies (previous → this) | Limiting resource | Per-copy throughput | Max throughput at estimated Fmax (previous → this) |
+|---|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 13 | 57 | 15 | 6 | 5 → **6** | DSP | 293 inf/s | 1,458 → **1,761** inf/s |
+| GPT | 7 | 52 | 16 | 7 | 5 → **7** | LUT/DSP | 3,515 tok/s | 17,578 → **24,607** tok/s |
+
+### Conclusions
+
+- −384 DSPs (BERT) and −576 DSPs (GPT) at zero cycle cost.
+- The FF increase is fixed later by T2ff.
+
+## T3: narrow the LayerNorm datapath
+
+Previous step: **T2**. Files: `layernorm.sv`.
+
+### Design
+
+- Each LayerNorm runs 64 lanes, and there are 3 per model. Its arithmetic was 32×32 (`d·d`), 32×17 (`d·rsqrt`) and 48×8 (`·gamma`) per lane.
+- The real ranges: `x`, mean ∈ [−128, 127] → `d = x − mean` fits **9 bits**; `d²` ≤ 65,025 (18 bits signed); the 64-term sum fits 22 bits; `rsqrt` ≤ 256 (9 bits, guaranteed by `EPSILON ≥ 1`, which is now checked at elaboration); `norm = d·rsqrt` fits **19 bits**.
+- Only `scaled[31:0]` was ever kept, so `norm·gamma + beta` is computed with 32-bit wrap-around and gives identical low 32 bits.
+- A width trap was caught before testing: a size cast makes its contents self-determined, so `d*d` gets its own 18-bit variable.
+
+### Functional verification
+
+`tb_layernorm` 80/80 (including the large-variance case), `tb_encoder_block`, `tb_embedding`, BERT, GPT bit-exact.
+
+| Model | Result | Cycles | 100 MHz latency (ms) | Previous cycles | Change |
+|---|---|---:|---:|---:|---:|
+| BERT | PASS | 97,622 | 0.97622 | 97,622 | +0 (+0.00%) |
+| GPT | PASS | 72,390 | 0.72390 | 72,390 | +0 (+0.00%) |
+
+### Direct post-synthesis results
+
+| Model | LUT (% of device) | FF (% of device) | BRAM tiles (% of device) | DSP (% of device) | WNS (ns) | Critical path (ns) | Estimated Fmax (MHz) | 100 MHz status | Vectorless power (W) | Estimated latency at Fmax (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 136,527 (7.90%) | 55,397 (1.60%) | 178 (6.62%) | 707 (5.75%) | -24.683 | 34.683 | 28.83 | Missed | 5.613 | 3.38582 |
+| GPT | 227,109 (13.14%) | 59,950 (1.73%) | 164.5 (6.12%) | 565 (4.60%) | -24.769 | 34.769 | 28.76 | Missed | 5.651 | 2.51693 |
+
+### Change against the previous step
+
+| Model | LUT change | FF change | BRAM change | DSP change | WNS change (ns) | Estimated Fmax change | Cycle change | Estimated latency change | Power change (W) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BERT | +6,994 (+5.40%) | -5,184 (-8.56%) | +0 (+0.00%) | -1,085 (-60.55%) | +0.223 | +0.64% | +0 | **-0.64%** | -0.499 |
+| GPT | +3,004 (+1.34%) | -5,604 (-8.55%) | +0 (+0.00%) | -1,035 (-64.69%) | -0.507 | -1.46% | +0 | **+1.48%** | -0.454 |
+
+### Where the changes come from
+
+From the hierarchical utilization reports, previous → this step, per instance.
+
+| Instance | Metric | BERT | GPT |
+|---|---|---:|---:|
+| Embedding LayerNorm own logic | DSP | 448 → **64** | 448 → **64** |
+| LN1 own logic | DSP | 448 → **68** | 448 → **126** |
+| LN2 own logic | DSP | 448 → **127** | 448 → **119** |
+| `u_ln1` (whole) | LUT | 10,294 → **12,044** | 10,387 → **6,481** |
+| `u_ln1` (whole) | FF | 7,772 → **6,208** | 7,778 → **5,682** |
+
+- The largest DSP step. Some of the 9×9 multipliers now map to LUTs (+3k to +7k LUTs).
+- FFs fall by about 5k, because `diff_reg` shrinks from 64 × 32 to 64 × 9 bits.
+
+### Timing bottleneck
+
+| Model | Worst path | Logic levels | Data-path delay (ns) | Estimated routing share | Previous worst path |
+|---|---|---:|---:|---:|---|
+| BERT | `u_softmax` `STEP1_MAX_SUB`: 32-lane serial max → `exp_rom_addr` | 130 | 34.528 | 73.9% | same |
+| GPT | `u_softmax` `STEP1_MAX_SUB`: 32-lane serial max → `exp_rom_addr` | 156 | 34.614 | 69.4% | same |
+
+### Capacity for parallel copies
+
+| Model | LUT-limited | FF-limited | BRAM-limited | DSP-limited | Max copies (previous → this) | Limiting resource | Per-copy throughput | Max throughput at estimated Fmax (previous → this) |
+|---|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 12 | 62 | 15 | 17 | 6 → **12** | LUT | 295 inf/s | 1,761 → **3,544** inf/s |
+| GPT | 7 | 57 | 16 | 21 | 7 → **7** | LUT | 3,464 tok/s | 24,607 → **24,248** tok/s |
+
+### Conclusions
+
+- BERT −1,085 DSPs and GPT −1,035 DSPs. DSP stops being the replication limit for both models; LUT takes over.
+
+## T8: LM-head bias read and registered argmax tree (GPT)
+
+Previous step: **T3**. Files: `lm_head.sv`; `post_proc.sv` (product-register trim).
+
+### Design
+
+- `lm_head` read `b_mem[mm_c_base + l]` for 16 lanes in one cycle. `mm_c_base` is a runtime 16-bit value, so each lane became a full 512-way × 32-bit mux. The same cycle then ran a 16-step serial compare chain.
+- `mm_c_base` is always a group start, so the bias is now indexed `b_mem[(mm_c_base >> LP) * P + l]`: a 32-entry function of the group for each lane. The bias add is registered.
+- The argmax is a registered pairwise tree. The higher-index side wins only when strictly greater, which keeps the serial scan's lowest-index-wins tie rule. The FSM waits for both new stages to drain (+1 cycle per LM-head call).
+- Also in this step: the 48-bit `post_proc` product register is no longer used when `MULT_IS_ONE`.
+
+### Functional verification
+
+Full transformer set, LeNet and AudioCNN, all bit-exact. GPT tokens match at +1 cycle per LM-head call (2,059 → 2,060).
+
+| Model | Result | Cycles | 100 MHz latency (ms) | Previous cycles | Change |
+|---|---|---:|---:|---:|---:|
+| BERT | PASS | 97,622 | 0.97622 | 97,622 | +0 (+0.00%) |
+| GPT | PASS | 72,395 | 0.72395 | 72,390 | +5 (+0.01%) |
+
+### Direct post-synthesis results
+
+| Model | LUT (% of device) | FF (% of device) | BRAM tiles (% of device) | DSP (% of device) | WNS (ns) | Critical path (ns) | Estimated Fmax (MHz) | 100 MHz status | Vectorless power (W) | Estimated latency at Fmax (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 136,590 (7.90%) | 55,383 (1.60%) | 178 (6.62%) | 705 (5.74%) | -24.657 | 34.657 | 28.85 | Missed | 5.593 | 3.38329 |
+| GPT | 128,129 (7.41%) | 60,398 (1.75%) | 164.5 (6.12%) | 572 (4.65%) | -24.852 | 34.852 | 28.69 | Missed | 5.660 | 2.52311 |
+
+### Change against the previous step
+
+| Model | LUT change | FF change | BRAM change | DSP change | WNS change (ns) | Estimated Fmax change | Cycle change | Estimated latency change | Power change (W) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BERT | +63 (+0.05%) | -14 (-0.03%) | +0 (+0.00%) | -2 (-0.28%) | +0.026 | +0.08% | +0 | **-0.07%** | -0.020 |
+| GPT | -98,980 (-43.58%) | +448 (+0.75%) | +0 (+0.00%) | +7 (+1.24%) | -0.083 | -0.24% | +5 | **+0.25%** | +0.009 |
+
+### Where the changes come from
+
+From the hierarchical utilization reports, previous → this step, per instance.
+
+| Instance | Metric | BERT | GPT |
+|---|---|---:|---:|
+| `u_lm_head` (whole) | LUT | n/a | 102,686 → **3,613** |
+| `u_lm_head` own logic | LUT | n/a | 82,591 → **1,751** |
+| `u_lm_head/u_matmul_lm` | LUT | n/a | 19,647 → **1,432** |
+| `u_lm_head` (whole) | FF | n/a | 1,830 → **2,355** |
+| LayerNorm `u_post_proc` (each of 3) | FF | 4,612 → 4,612 | 4,610 → **4,611** |
+
+- The registered tree also stops Vivado from duplicating the matmul output logic that fed the old cone (19,647 → 1,432 LUTs).
+- **The product-register trim had no effect** (LayerNorm `post_proc` FFs stay at about 4,610). The extra FFs from T2 are the `s1`/`s2` data stages, not the product register. That is fixed by T2ff.
+
+### Timing bottleneck
+
+| Model | Worst path | Logic levels | Data-path delay (ns) | Estimated routing share | Previous worst path |
+|---|---|---:|---:|---:|---|
+| BERT | `u_softmax` `STEP1_MAX_SUB`: 32-lane serial max → `exp_rom_addr` | 130 | 34.502 | 73.9% | same |
+| GPT | `u_softmax` `STEP1_MAX_SUB`: 32-lane serial max → `exp_rom_addr` | 156 | 34.697 | 69.3% | same |
+
+### Capacity for parallel copies
+
+| Model | LUT-limited | FF-limited | BRAM-limited | DSP-limited | Max copies (previous → this) | Limiting resource | Per-copy throughput | Max throughput at estimated Fmax (previous → this) |
+|---|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 12 | 62 | 15 | 17 | 12 → **12** | LUT | 296 inf/s | 3,544 → **3,547** inf/s |
+| GPT | 13 | 57 | 16 | 21 | 7 → **13** | LUT | 3,455 tok/s | 24,248 → **44,919** tok/s |
+
+### Conclusions
+
+- GPT −98,980 LUTs (−43.6%). GPT copies on the device go from 7 to 13. BERT is unaffected.
+
+## T5 + T10: narrow the score path and register the reductions
+
+Previous step: **T8**. Files: `attention_core.sv`, `softmax.sv`, `layernorm.sv`, `tb_attention.sv` (score-RAM stride).
+
+### Design
+
+- **T5.** |q·k| ≤ D_K · 128 · 128 = 262,144, so raw scores are stored at their exact **20 bits** (score-RAM row 512 → 320 bits). After `>>> SCALE_SHIFT` (7) they fit **13 bits**, and softmax runs at `SCORE_WIDTH = 13` instead of 32. Raw scores are stored, not pre-shifted, so `tb_attention`'s raw-score check stays meaningful. Its read stride now comes from the same width formula.
+- **T10, softmax.** The 32-lane serial `first_active` max chain becomes a pairwise tree with its own registered state (`STEP1_MAX`), and the exponent sum becomes a pairwise tree. Masked lanes never win, so the max value is unchanged.
+- **T10, LayerNorm.** The mean and the sum of squares become pairwise trees. The variance is registered before the divide and the `rsqrt` range compare (new `CALC_ADDR` state).
+- Each softmax and LayerNorm call takes one extra cycle (9 → 10 in the unit tests).
+
+### Functional verification
+
+Full transformer set bit-exact (`tb_attention` 512/512 at 1,906 cycles vs 1,890).
+
+| Model | Result | Cycles | 100 MHz latency (ms) | Previous cycles | Change |
+|---|---|---:|---:|---:|---:|
+| BERT | PASS | 97,753 | 0.97753 | 97,622 | +131 (+0.13%) |
+| GPT | PASS | 72,465 | 0.72465 | 72,395 | +70 (+0.10%) |
+
+### Direct post-synthesis results
+
+| Model | LUT (% of device) | FF (% of device) | BRAM tiles (% of device) | DSP (% of device) | WNS (ns) | Critical path (ns) | Estimated Fmax (MHz) | 100 MHz status | Vectorless power (W) | Estimated latency at Fmax (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 134,112 (7.76%) | 52,222 (1.51%) | 166 (6.18%) | 640 (5.21%) | -12.906 | 22.906 | 43.66 | Missed | 5.395 | 2.23913 |
+| GPT | 129,314 (7.48%) | 58,492 (1.69%) | 152.5 (5.67%) | 448 (3.65%) | -6.097 | 16.097 | 62.12 | Missed | 5.370 | 1.16647 |
+
+### Change against the previous step
+
+| Model | LUT change | FF change | BRAM change | DSP change | WNS change (ns) | Estimated Fmax change | Cycle change | Estimated latency change | Power change (W) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BERT | -2,478 (-1.81%) | -3,161 (-5.71%) | -12 (-6.74%) | -65 (-9.22%) | +11.751 | +51.30% | +131 | **-33.82%** | -0.198 |
+| GPT | +1,185 (+0.92%) | -1,906 (-3.16%) | -12 (-7.29%) | -124 (-21.68%) | +18.755 | +116.51% | +70 | **-53.77%** | -0.290 |
+
+### Where the changes come from
+
+From the hierarchical utilization reports, previous → this step, per instance.
+
+| Instance | Metric | BERT | GPT |
+|---|---|---:|---:|
+| `u_score_ram` (each of 4) | BRAM | 7.5 → **4.5** | 7.5 → **4.5** |
+| `u_softmax` (each of 4) | LUT | 14,153 → **12,387** | 13,859 → **12,772** |
+| `u_softmax` (each of 4) | FF | 3,203 → **2,828** | 3,212 → **2,826** |
+| `gen_heads[0].u_head` | LUT | 19,318 → **17,338** | 18,487 → **16,754** |
+| `u_ln1` (whole) | LUT | 11,963 → **11,727** | 6,481 → **11,728** |
+
+- This step moves timing for the first time: the softmax max search leaves the worst path.
+- BERT's next worst path is the classifier's 130-term single-cycle sum (fixed by T9). GPT's is the softmax divider.
+
+### Timing bottleneck
+
+| Model | Worst path | Logic levels | Data-path delay (ns) | Estimated routing share | Previous worst path |
+|---|---|---:|---:|---:|---|
+| BERT | `u_cls_head`: `prod_neg` → `acc_neg` (130-term sum in one cycle) | 134 | 22.751 | 62.2% | `u_softmax` `STEP1_MAX_SUB`: 32-lane serial max → `exp_rom_addr` |
+| GPT | `u_softmax` `STEP3_DIVIDE`: `exp_sum` → `pp_in_data` (23÷13 divide in one cycle) | 65 | 15.942 | 59.0% | `u_softmax` `STEP1_MAX_SUB`: 32-lane serial max → `exp_rom_addr` |
+
+### Capacity for parallel copies
+
+| Model | LUT-limited | FF-limited | BRAM-limited | DSP-limited | Max copies (previous → this) | Limiting resource | Per-copy throughput | Max throughput at estimated Fmax (previous → this) |
+|---|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 12 | 66 | 16 | 19 | 12 → **12** | LUT | 447 inf/s | 3,547 → **5,359** inf/s |
+| GPT | 13 | 59 | 17 | 27 | 13 → **13** | LUT | 7,475 tok/s | 44,919 → **97,173** tok/s |
+
+### Conclusions
+
+- Estimated Fmax: BERT 28.9 → 43.7 MHz (+51%), GPT 28.7 → 62.1 MHz (+117%), for +0.13% / +0.10% cycles.
+- −12 BRAM per model from the narrower score RAM.
+
+## T2ff: pipeline only the 8-bit `q` in `post_proc` (`MULT_IS_ONE`)
+
+Previous step: **T5 + T10**. Files: `post_proc.sv`.
+
+### Design
+
+- With `MULT_IS_ONE`, the round-and-saturate (`requant`) is applied at the input, and only the 8-bit `q` travels the three pipeline stages: 24 FFs per lane instead of 72. Latency is unchanged, so no caller is affected.
+- The 32-bit `s1_data`/`s2_data` stages remain only where `out_group_raw` is used. Vivado trims them elsewhere, as in LayerNorm.
+- Dropping a pipeline stage instead was rejected, because several callers time off `post_proc`.
+
+### Functional verification
+
+Full transformer set plus LeNet, AudioCNN and MLP, all bit-exact, with unchanged cycles.
+
+| Model | Result | Cycles | 100 MHz latency (ms) | Previous cycles | Change |
+|---|---|---:|---:|---:|---:|
+| BERT | PASS | 97,753 | 0.97753 | 97,753 | +0 (+0.00%) |
+| GPT | PASS | 72,465 | 0.72465 | 72,465 | +0 (+0.00%) |
+
+### Direct post-synthesis results
+
+| Model | LUT (% of device) | FF (% of device) | BRAM tiles (% of device) | DSP (% of device) | WNS (ns) | Critical path (ns) | Estimated Fmax (MHz) | 100 MHz status | Vectorless power (W) | Estimated latency at Fmax (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 134,072 (7.76%) | 43,021 (1.24%) | 166 (6.18%) | 640 (5.21%) | -12.906 | 22.906 | 43.66 | Missed | 5.317 | 2.23913 |
+| GPT | 129,405 (7.49%) | 44,477 (1.29%) | 152.5 (5.67%) | 448 (3.65%) | -6.046 | 16.046 | 62.32 | Missed | 5.323 | 1.16277 |
+
+### Change against the previous step
+
+| Model | LUT change | FF change | BRAM change | DSP change | WNS change (ns) | Estimated Fmax change | Cycle change | Estimated latency change | Power change (W) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BERT | -40 (-0.03%) | -9,201 (-17.62%) | +0 (+0.00%) | +0 (+0.00%) | +0.000 | +0.00% | +0 | **+0.00%** | -0.078 |
+| GPT | +91 (+0.07%) | -14,015 (-23.96%) | +0 (+0.00%) | +0 (+0.00%) | +0.051 | +0.32% | +0 | **-0.32%** | -0.047 |
+
+### Where the changes come from
+
+From the hierarchical utilization reports, previous → this step, per instance.
+
+| Instance | Metric | BERT | GPT |
+|---|---|---:|---:|
+| LayerNorm `u_post_proc` (each of 3) | FF | 4,612 → **1,540** | 4,610 → **1,538** |
+| LayerNorm `u_post_proc` (each of 3) | LUT | 3,012 → 3,012 | 3,012 → 3,012 |
+| `u_post_wo` (W_O) | FF | 422 → 422 | 1,174 → **150** |
+| `u_ffn` | FF | 2,180 → 2,180 | 3,442 → **2,674** |
+
+- Each LayerNorm `post_proc` goes from 4,610 to 1,538 FFs, back near its T0 level of 1,603.
+- GPT saves more because its attention, W_O and FFN `post_proc`s are also `MULT_IS_ONE`.
+
+### Timing bottleneck
+
+| Model | Worst path | Logic levels | Data-path delay (ns) | Estimated routing share | Previous worst path |
+|---|---|---:|---:|---:|---|
+| BERT | `u_cls_head`: `prod_neg` → `acc_neg` (130-term sum in one cycle) | 134 | 22.751 | 62.2% | same |
+| GPT | `u_softmax` `STEP3_DIVIDE`: `exp_sum` → `pp_in_data` (23÷13 divide in one cycle) | 65 | 15.891 | 58.9% | same |
+
+### Capacity for parallel copies
+
+| Model | LUT-limited | FF-limited | BRAM-limited | DSP-limited | Max copies (previous → this) | Limiting resource | Per-copy throughput | Max throughput at estimated Fmax (previous → this) |
+|---|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 12 | 80 | 16 | 19 | 12 → **12** | LUT | 447 inf/s | 5,359 → **5,359** inf/s |
+| GPT | 13 | 77 | 17 | 27 | 13 → **13** | LUT | 7,499 tok/s | 97,173 → **97,482** tok/s |
+
+### Conclusions
+
+- BERT −9,201 FFs (−17.6%), GPT −14,015 FFs (−24.0%). LUT, BRAM, DSP, timing and cycles are unchanged.
+
+## T9: classifier dot product as a two-stage tree (BERT)
+
+Previous step: **T2ff**. Files: `classifier_head.sv`.
+
+### Design
+
+- `ACCUM_STAGE` summed 2 × 64 INT8 products plus bias in one cycle: a 130-term carry chain, BERT's worst path after T5 + T10.
+- It now sums groups of 8 as trees (registered), then the 8 group sums plus bias as a tree (new `ACCUM2_STAGE`). Integer addition is associative, so the logits are identical. The classifier takes 6 cycles instead of 5.
+- GPT has no classifier and is unaffected; its final configuration is T2ff.
+- These numbers are from the final tree (T2ff + T9, no T4). T9 was first measured on top of T4 and gave the same deltas (−1,477 LUT, +317 FF, +6.859 ns WNS), so the effect does not depend on T4.
+
+### Functional verification
+
+`tb_classifier_head` and BERT top bit-exact (logits `[-41670, 31127]`).
+
+| Model | Result | Cycles | 100 MHz latency (ms) | Previous cycles | Change |
+|---|---|---:|---:|---:|---:|
+| BERT | PASS | 97,754 | 0.97754 | 97,753 | +1 (+0.00%) |
+| GPT | n/a (not affected) | | | | |
+
+### Direct post-synthesis results
+
+| Model | LUT (% of device) | FF (% of device) | BRAM tiles (% of device) | DSP (% of device) | WNS (ns) | Critical path (ns) | Estimated Fmax (MHz) | 100 MHz status | Vectorless power (W) | Estimated latency at Fmax (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 132,595 (7.67%) | 43,338 (1.25%) | 166 (6.18%) | 640 (5.21%) | -6.047 | 16.047 | 62.32 | Missed | 5.294 | 1.56866 |
+| GPT | unchanged from the previous step (no `classifier_head`) | | | | | | | | | |
+
+### Change against the previous step
+
+| Model | LUT change | FF change | BRAM change | DSP change | WNS change (ns) | Estimated Fmax change | Cycle change | Estimated latency change | Power change (W) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BERT | -1,477 (-1.10%) | +317 (+0.74%) | +0 (+0.00%) | +0 (+0.00%) | +6.859 | +42.74% | +1 | **-29.94%** | -0.023 |
+| GPT | — | — | — | — | — | — | — | — | — |
+
+### Where the changes come from
+
+From the hierarchical utilization reports, previous → this step, per instance.
+
+| Instance | Metric | BERT | GPT |
+|---|---|---:|---:|
+| `u_cls_head` | LUT | 6,151 → **4,436** | n/a |
+| `u_cls_head` | FF | 2,327 → **2,644** | n/a |
+
+- BERT's worst path becomes the softmax divider, the same wall GPT hit after T5 + T10.
+
+### Timing bottleneck
+
+| Model | Worst path | Logic levels | Data-path delay (ns) | Estimated routing share | Previous worst path |
+|---|---|---:|---:|---:|---|
+| BERT | `u_softmax` `STEP3_DIVIDE`: `exp_sum` → `pp_in_data` (23÷13 divide in one cycle) | 65 | 15.892 | 58.9% | `u_cls_head`: `prod_neg` → `acc_neg` (130-term sum in one cycle) |
+| GPT | unchanged | | | | |
+
+### Capacity for parallel copies
+
+| Model | LUT-limited | FF-limited | BRAM-limited | DSP-limited | Max copies (previous → this) | Limiting resource | Per-copy throughput | Max throughput at estimated Fmax (previous → this) |
+|---|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 13 | 79 | 16 | 19 | 12 → **13** | LUT | 637 inf/s | 5,359 → **8,287** inf/s |
+| GPT | | | | | unchanged | | | |
+
+### Conclusions
+
+- BERT estimated Fmax 43.7 → 62.3 MHz (+43%) for +1 cycle. Both models now run at about 62 MHz, limited by the softmax divider.
+
+## Reverted experiment — T4: put shallow memories in LUTRAM
+
+Previous step: **T2ff**. Files: `bram.sv`, `packed_row_ram.sv`, `packed_row_rom.sv`.
+
+### Design
+
+- `bram.sv` forced `ram_style = "block"` on every memory. A BRAM36 is at most 72 bits wide, so a 128- to 512-bit row costs 2–8 tiles whatever its depth.
+- `bram` now takes a `RAM_STYLE` parameter. `packed_row_ram`/`packed_row_rom` default it to `"distributed"` for ≤ 64 rows and `"block"` otherwise. A one-module Vivado test confirmed that 2022.1 honours a parameter-valued `ram_style` (64 × 512: block = 7.5 BRAM, distributed = 0 BRAM + 512 LUTRAM).
+- The read stays registered, so latency is unchanged. The array name `memory` is unchanged too, so testbench probes still work.
+- Affected per model: 4 score RAMs, 20 Q/K/K^T/V/A RAMs, and the 2 FFN bias ROMs.
+
+### Functional verification
+
+Full transformer set, LeNet, AudioCNN, MLP, plus `tb_conv_layer` and `tb_packed_activations` (which write/read `packed_row_*` memories hierarchically), all bit-exact.
+
+| Model | Result | Cycles | 100 MHz latency (ms) | Previous cycles | Change |
+|---|---|---:|---:|---:|---:|
+| BERT | PASS | 97,753 | 0.97753 | 97,753 | +0 (+0.00%) |
+| GPT | PASS | 72,465 | 0.72465 | 72,465 | +0 (+0.00%) |
+
+### Direct post-synthesis results
+
+| Model | LUT (% of device) | FF (% of device) | BRAM tiles (% of device) | DSP (% of device) | WNS (ns) | Critical path (ns) | Estimated Fmax (MHz) | 100 MHz status | Vectorless power (W) | Estimated latency at Fmax (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 138,370 (8.01%) | 47,040 (1.36%) | 93 (3.46%) | 640 (5.21%) | -12.906 | 22.906 | 43.66 | Missed | 5.171 | 2.23913 |
+| GPT | 133,896 (7.75%) | 48,944 (1.42%) | 79.5 (2.96%) | 448 (3.65%) | -6.046 | 16.046 | 62.32 | Missed | 5.158 | 1.16277 |
+
+### Change against the previous step
+
+| Model | LUT change | FF change | BRAM change | DSP change | WNS change (ns) | Estimated Fmax change | Cycle change | Estimated latency change | Power change (W) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BERT | +4,298 (+3.21%) | +4,019 (+9.34%) | -73 (-43.98%) | +0 (+0.00%) | +0.000 | +0.00% | +0 | **+0.00%** | -0.146 |
+| GPT | +4,491 (+3.47%) | +4,467 (+10.04%) | -73 (-47.87%) | +0 (+0.00%) | +0.000 | +0.00% | +0 | **+0.00%** | -0.165 |
+
+### Where the changes come from
+
+From the hierarchical utilization reports, previous → this step, per instance.
+
+| Instance | Metric | BERT | GPT |
+|---|---|---:|---:|
+| `u_score_ram` (each of 4) | BRAM | 4.5 → **0** | 4.5 → **0** |
+| `u_score_ram` (each of 4) | LUTRAM | 0 → **208** | 0 → **208** |
+| `u_q` (same for `u_k/kt/v/a`; each of 4) | BRAM | 2 → **0** | 2 → **0** |
+| `u_q` (each of 4) | LUTRAM | 0 → **128** | 0 → **128** |
+| `ffn_core.u_b1` | BRAM | 7.5 → **0** | 7.5 → **0** |
+| `ffn_core.u_b1` | LUTRAM | 0 → **512** | 0 → **512** |
+| `ffn_core.u_b2` | BRAM | 7.5 → **0** | 7.5 → **0** |
+
+- −73 BRAM per model, exactly the 73 nearly-empty tiles counted in the BRAM-efficiency analysis below.
+- Cost: about +4.3–4.5k LUTs (LUTRAM) and +4.0–4.5k FFs (one output register per bit).
+
+### Timing bottleneck
+
+| Model | Worst path | Logic levels | Data-path delay (ns) | Estimated routing share | Previous worst path |
+|---|---|---:|---:|---:|---|
+| BERT | `u_cls_head`: `prod_neg` → `acc_neg` (130-term sum in one cycle) | 134 | 22.751 | 62.2% | same |
+| GPT | `u_softmax` `STEP3_DIVIDE`: `exp_sum` → `pp_in_data` (23÷13 divide in one cycle) | 65 | 15.891 | 58.9% | same |
+
+### Capacity for parallel copies
+
+| Model | LUT-limited | FF-limited | BRAM-limited | DSP-limited | Max copies (previous → this) | Limiting resource | Per-copy throughput | Max throughput at estimated Fmax (previous → this) |
+|---|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 12 | 73 | 28 | 19 | 12 → **12** | LUT | 447 inf/s | 5,359 → **5,359** inf/s |
+| GPT | 12 | 70 | 33 | 27 | 13 → **12** | LUT | 7,499 tok/s | 97,482 → **89,983** tok/s |
+
+### Conclusions
+
+- BRAM halves for both models (BERT 166 → 93, GPT 152.5 → 79.5).
+- **It is a trade-off for a transformer on its own.** Both models are LUT-limited, so the extra LUTs cost GPT one copy (13 → 12). It pays off where BRAM is scarce, e.g. the unified top, where LeNet and AudioCNN are BRAM-limited.
+- **Reverted.** The final design keeps forced BRAM (`bram.sv`, `packed_row_ram.sv`, `packed_row_rom.sv` are back at `5758b98`). The section is kept as a measured record. T4 should be reapplied, restricted to the lowest-efficiency memories, if the unified top becomes the target.
+
+## Summary across all steps
+
+### BERT
+
+| Step | LUT | FF | BRAM | DSP | WNS (ns) | Est. Fmax (MHz) | Cycles | Est. latency (ms) | Power (W) | Max copies | Limiting |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| T0 | 187,618 | 52,395 | 178 | 2,176 | -24.640 | 28.87 | 97,622 | 3.38163 | 6.929 | 5 | DSP |
+| T1 | 130,484 | 51,607 | 178 | 2,176 | -25.124 | 28.47 | 97,622 | 3.42888 | 6.054 | 5 | DSP |
+| T2 | 129,533 | 60,581 | 178 | 1,792 | -24.906 | 28.65 | 97,622 | 3.40759 | 6.112 | 6 | DSP |
+| T3 | 136,527 | 55,397 | 178 | 707 | -24.683 | 28.83 | 97,622 | 3.38582 | 5.613 | 12 | LUT |
+| T8 | 136,590 | 55,383 | 178 | 705 | -24.657 | 28.85 | 97,622 | 3.38329 | 5.593 | 12 | LUT |
+| T5 + T10 | 134,112 | 52,222 | 166 | 640 | -12.906 | 43.66 | 97,753 | 2.23913 | 5.395 | 12 | LUT |
+| T2ff | 134,072 | 43,021 | 166 | 640 | -12.906 | 43.66 | 97,753 | 2.23913 | 5.317 | 12 | LUT |
+| T9 | 132,595 | 43,338 | 166 | 640 | -6.047 | 62.32 | 97,754 | 1.56866 | 5.294 | 13 | LUT |
+| T4 (reverted; on T2ff) | 138,370 | 47,040 | 93 | 640 | -12.906 | 43.66 | 97,753 | 2.23913 | 5.171 | 12 | LUT |
+
+### GPT
+
+| Step | LUT | FF | BRAM | DSP | WNS (ns) | Est. Fmax (MHz) | Cycles | Est. latency (ms) | Power (W) | Max copies | Limiting |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| T0 | 284,092 | 51,828 | 164.5 | 2,176 | -24.148 | 29.28 | 72,390 | 2.47197 | 7.206 | 5 | DSP |
+| T1 | 225,221 | 51,096 | 164.5 | 2,176 | -24.258 | 29.19 | 72,390 | 2.47994 | 6.193 | 5 | DSP |
+| T2 | 224,105 | 65,554 | 164.5 | 1,600 | -24.262 | 29.19 | 72,390 | 2.48023 | 6.105 | 7 | LUT/DSP |
+| T3 | 227,109 | 59,950 | 164.5 | 565 | -24.769 | 28.76 | 72,390 | 2.51693 | 5.651 | 7 | LUT |
+| T8 | 128,129 | 60,398 | 164.5 | 572 | -24.852 | 28.69 | 72,395 | 2.52311 | 5.660 | 13 | LUT |
+| T5 + T10 | 129,314 | 58,492 | 152.5 | 448 | -6.097 | 62.12 | 72,465 | 1.16647 | 5.370 | 13 | LUT |
+| T2ff | 129,405 | 44,477 | 152.5 | 448 | -6.046 | 62.32 | 72,465 | 1.16277 | 5.323 | 13 | LUT |
+| T4 (reverted; on T2ff) | 133,896 | 48,944 | 79.5 | 448 | -6.046 | 62.32 | 72,465 | 1.16277 | 5.158 | 12 | LUT |
+
+### Cumulative change, T0 → final
+
+| Model (final step) | LUT | FF | BRAM | DSP | Est. Fmax | Est. latency | Cycles | Power | Max throughput |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BERT (T9) | -29.33% | -17.29% | 178 → 166 (-6.74%) | -70.59% | 28.9 → 62.3 MHz (+115.87%) | **-53.61%** | +0.14% | -1.635 W | 1,479 → **8,287** inf/s (5.60×) |
+| GPT (T2ff) | -54.45% | -14.18% | 164.5 → 152.5 (-7.29%) | -79.41% | 29.3 → 62.3 MHz (+112.81%) | **-52.96%** | +0.10% | -1.883 W | 17,635 → **97,482** tok/s (5.53×) |
+
+### Timing bottleneck progression
+
+| Steps | BERT worst path | GPT worst path |
+|---|---|---|
+| T0 – T8 | Softmax 32-lane serial max (130–144 levels, ~34.5 ns) | Same (156–157 levels) |
+| T5+T10, T2ff (and T4) | Classifier 130-term sum (134 levels, 22.8 ns) | Softmax divider (65 levels, 15.9 ns) |
+| T9 | Softmax divider (65 levels, 15.9 ns) | n/a |
+
+## BRAM efficiency analysis (why T4 works and T7 does not)
+
+A BRAM36 is at most 512 rows × 72 bits, so a memory costs about
+⌈width / 72⌉ × ⌈depth / 512⌉ tiles. At `P=16`, every packed row is at least 128 bits
+wide (2 tiles side by side). BERT, before T4:
+
+| Memory | Count | Rows × bits | BRAM each | Data stored | Efficiency |
+|---|---:|---|---:|---:|---:|
+| `u_token_rom` | 1 | 8,192 × 128 | 28.5 | 1.05 Mb | ~100% |
+| `u_w1`, `u_w2` | 2 | 2,048 × 128 | 7.5 | 256 Kb | 95% |
+| `u_wq`, `u_wk`, `u_wv` | 12 | 512 × 128 | 2 | 64 Kb | 89% |
+| `u_q`, `u_k`, `u_kt`, `u_v`, `u_a` | 20 | 64 × 128 | 2 | 8 Kb | 11% |
+| `u_score_ram` (after T5) | 4 | 64 × 320 | 4.5 | 20 Kb | 12% |
+| `u_b1` | 1 | 32 × 512 | 7.5 | 16 Kb | 6% |
+| `u_b2` | 1 | 8 × 512 | 7.5 | 4 Kb | 1.5% |
+
+- **The 26 shallow memories hold 73 tiles at 1.5–12% efficiency.** T4 removes exactly those 73 tiles.
+- **T7 (per-head weight-ROM trimming) is skipped.** The W_Q/W_K/W_V ROMs are width-bound: 128 bits needs 2 BRAM36 whether the ROM holds 512 rows or the head's own 128. Trimming would save 0 BRAM.
+- **89% is the ceiling for INT8.** Each 72-bit BRAM row is 64 data bits plus 8 parity bits, and INT8 data never uses the parity bits.
+- **Larger P costs BRAM for small memories.** It makes rows wider and shallower: a 1 KB per-head RAM is 2 tiles at `P=16`, 1 at `P=8` and 0.5 at `P=4`. The big ROMs are unaffected.
+
+## Next steps
+
+1. **Pipeline the softmax divider**, the worst path in both models (65 levels, 15.9 ns, about 62 MHz). Options:
+   - a 2–3-stage pipelined divider (+2 cycles per softmax call);
+   - T6, one iterative divider per softmax (+~31 cycles per row);
+   - a reciprocal-multiply, which is not bit-exact and needs a golden update.
+2. T4 is reverted because both transformers are LUT-limited. If the unified top (BRAM-limited) becomes the target, reapply it restricted to the lowest-efficiency memories: the two FFN biases at 1.5–6%, then the score RAMs.
+3. T11 (shared X RAM) saves about 1.5 BRAM per model and is low priority.
+4. Causal-mask skipping in the score and AV matmuls is a real cycle optimization for GPT, but not a trivial one.
