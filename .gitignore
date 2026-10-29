@@ -21,3 +21,6 @@ data/
 system_verilog/demo/out/
 system_verilog/demo/waves/
 system_verilog/demo/logs/
+
+# Generated RTL run logs, vectors and simulation outputs
+system_verilog/out/

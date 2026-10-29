@@ -32,7 +32,7 @@ module tb_lenet #(
   .C2_W_FILE("system_verilog/mem/lenet/tb_c2_weights.hex"),.C2_B_FILE("system_verilog/mem/lenet/tb_c2_bias.hex"),
   .C3_W_FILE("system_verilog/mem/lenet/tb_c3_weights.hex"),.C3_B_FILE("system_verilog/mem/lenet/tb_c3_bias.hex"),
   .FC1_W_FILE("system_verilog/mem/lenet/tb_fc1_weights.hex"),.FC1_B_FILE("system_verilog/mem/lenet/tb_fc1_bias.hex"),
-  .FC2_W_FILE("system_verilog/mem/lenet/tb_fc2_weights.hex"),.FC2_B_FILE("system_verilog/mem/lenet/tb_fc2_bias.hex")) dut(.*);
+  .FC2_W_FILE("system_verilog/mem/lenet/tb_fc2_weights.hex"),.FC2_B_FILE("system_verilog/mem/lenet/tb_fc2_bias.hex")) dut(.input_ready(),.result_valid(),.result_ready(1'b1),.result_id(),.*);
  // +dump=<file> writes every raw conv/fc output group, to compare two builds
  integer dump_fd=0; string dump_name;
  initial if($value$plusargs("dump=%s",dump_name))dump_fd=$fopen(dump_name,"w");
@@ -42,6 +42,31 @@ module tb_lenet #(
   if(dut.c3_we)$fdisplay(dump_fd,"c3 %0d %h",dut.c3_out_addr,dut.c3_odata);
   if(dut.fc1_we)$fdisplay(dump_fd,"fc1 %0d %h",dut.fc1_addr,dut.fc1_raw);
   if(dut.fc2_we)$fdisplay(dump_fd,"fc2 %0d %h",dut.fc2_addr,dut.fc2_raw);
+ end
+ // Stage events accompany the legacy state trace: the new tail FSM can
+ // be idle while the independent Conv1/Conv2 schedulers are working.
+ integer trace_tick=0, trace_accept=0;
+ always @(posedge clk) if(!reset) begin
+  trace_tick=trace_tick+1;
+  if(dut.accept)trace_accept=trace_tick;
+  if(dut.c1_start)$display("EVENT c1_start cycle=%0d",trace_tick-trace_accept);
+  if(dut.c1_drained)$display("EVENT c1_drained cycle=%0d",trace_tick-trace_accept);
+  if(dut.c2_start)$display("EVENT c2_start cycle=%0d",trace_tick-trace_accept);
+  if(dut.c2_drained)$display("EVENT c2_drained cycle=%0d",trace_tick-trace_accept);
+  if(dut.c3_start)$display("EVENT c3_start cycle=%0d",trace_tick-trace_accept);
+  if(dut.fc1_start)$display("EVENT fc1_start cycle=%0d",trace_tick-trace_accept);
+  if(dut.fc2_start)$display("EVENT fc2_start cycle=%0d",trace_tick-trace_accept);
+ end
+ integer p1_writes=0,p2_writes=0;
+ always @(posedge clk) if(!reset) begin
+  if(dut.p1_we)begin
+   if(dut.p1_in!==exp_pool1[dut.pool1_addr])$fatal(1,"Pool1 tensor mismatch row %0d",dut.pool1_addr);
+   p1_writes++;
+  end
+  if(dut.p2_we)begin
+   if(dut.p2_in!==exp_pool2[dut.pool2_addr])$fatal(1,"Pool2 tensor mismatch row %0d",dut.pool2_addr);
+   p2_writes++;
+  end
  end
  initial begin
   $readmemh("system_verilog/mem/lenet/tb_lenet_input.hex",image);
@@ -60,13 +85,7 @@ module tb_lenet #(
    end
    if(cycles>3_000_000)$fatal(1,"LeNet timeout state=%0d",dut.state);
   end
-  // the fused pools leave both pooled maps in their buffers
-  for(int i=0;i<P1R;i++)if(dut.p1Buffer.myBram.memory[i]!==exp_pool1[i])begin
-   if(errors<5)$error("pool1 row %0d got %h expected %h",i,dut.p1Buffer.myBram.memory[i],exp_pool1[i]);errors++;
-  end
-  for(int i=0;i<P2R;i++)if(dut.p2Buffer.myBram.memory[i]!==exp_pool2[i])begin
-   if(errors<5)$error("pool2 row %0d got %h expected %h",i,dut.p2Buffer.myBram.memory[i],exp_pool2[i]);errors++;
-  end
+  if(p1_writes!=P1R || p2_writes!=P2R)$fatal(1,"Incorrect pooled tensor lengths");
   $display("Final LeNet output logits:");
   for(int group=0;group<OG;group++)begin
    out_group_addr=group;

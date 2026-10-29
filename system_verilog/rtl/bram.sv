@@ -3,7 +3,8 @@ module bram #(
     parameter int DATA_WIDTH = 8,
     parameter int MEM_DEPTH = 64,
     parameter int ADDR_WIDTH = (MEM_DEPTH > 1) ? $clog2(MEM_DEPTH) : 1,
-    parameter INIT_FILE = ""
+    parameter INIT_FILE = "",
+    parameter MEMORY_STYLE = "block"
 ) (
     input logic clk,
     input logic we,
@@ -11,7 +12,7 @@ module bram #(
     input logic signed [DATA_WIDTH-1:0] data_in,
     output logic signed [DATA_WIDTH-1:0] data_out
 );
-    (* ram_style = "block" *)
+    (* ram_style = MEMORY_STYLE *)
     logic signed [DATA_WIDTH-1:0] memory [0:MEM_DEPTH-1];
 
     //either use IP --gui on vivado

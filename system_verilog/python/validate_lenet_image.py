@@ -8,7 +8,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 ROM = ROOT / "mem/lenet/trained/p8_k5"
 P = 8
-KPAR = 5
+FACTORS = {'c1': 5, 'c2': 5, 'c3': 5}
 
 
 def signed(value, bits):
@@ -21,22 +21,23 @@ def unpack_rows(path, lanes, bits):
 
 
 def layer(name, in_dim, out_dim, kernel=0, in_channels=0):
+    kpar = FACTORS.get(name, 1)
     groups=(out_dim+P-1)//P
     lanes=(out_dim+groups-1)//groups
-    wrows=unpack_rows(ROM/f"tb_{name}_weights.hex",lanes*(KPAR if kernel else 1),8)
+    wrows=unpack_rows(ROM/f"tb_{name}_weights.hex",lanes*kpar,8)
     brows=unpack_rows(ROM/f"tb_{name}_bias.hex",lanes,32)
     bias=np.array([brows[oc//lanes][oc%lanes] for oc in range(out_dim)],dtype=np.int64)
     weights=np.zeros((in_dim,out_dim),dtype=np.int64)
     if kernel:
         terms=kernel*in_channels
-        chunks=(terms+KPAR-1)//KPAR
+        chunks=(terms+kpar-1)//kpar
         for oc in range(out_dim):
             group,lane=divmod(oc,lanes)
             for ky in range(kernel):
                 for chunk in range(chunks):
                     row=wrows[(group*kernel+ky)*chunks+chunk]
-                    for t in range(KPAR):
-                        term=chunk*KPAR+t
+                    for t in range(kpar):
+                        term=chunk*kpar+t
                         if term<terms:
                             weights[ky*terms+term,oc]=row[t*lanes+lane]
     else:
@@ -77,10 +78,18 @@ def reference(image_id):
 
 
 def main():
+    global ROM
     ap=argparse.ArgumentParser()
     ap.add_argument("log",type=Path)
-    ap.add_argument("--images",type=int,choices=(1,2),default=1)
+    ap.add_argument("--images",type=int,default=1)
+    ap.add_argument("--rom-dir",type=Path,default=ROM)
+    for layer_name in FACTORS:
+        ap.add_argument(f"--{layer_name}-kpar",type=int,default=5)
     args=ap.parse_args()
+    if args.images < 1: ap.error("--images must be positive")
+    ROM=args.rom_dir
+    FACTORS.update({name: getattr(args, name+'_kpar') for name in FACTORS})
+    if min(FACTORS.values()) < 1: ap.error("reduction factors must be positive")
     text=args.log.read_text()
     matches=re.findall(r"^RESULT image=(\d+) class=(\d+) logit=(-?\d+)$",text,re.M)
     if len(matches)!=10*args.images:
@@ -108,6 +117,10 @@ def main():
         raise SystemExit("missing first-image latency")
     first_latency=int(first.group(1))
     print(f"First-image latency: {first_latency:,} cycles")
+    if args.images>2:
+        ticks=[int(re.search(rf"^PRED image={i} class=\d+ done_tick=(\d+)$",text,re.M).group(1)) for i in range(args.images)]
+        gaps=[b-a for a,b in zip(ticks,ticks[1:])]
+        print(f"Stream: {args.images} checked images; completion spacing min/mean/max = {min(gaps)}/{sum(gaps)/len(gaps):.2f}/{max(gaps)} cycles")
     if args.images==2:
         second=re.search(r"^CYCLES second_done_from_first_start=(\d+) completion_spacing=(\d+) cross_overlap=(\d+)$",text,re.M)
         if not second:
@@ -120,7 +133,8 @@ def main():
         print(f"Both images complete: {both:,} cycles after image 1 start")
         print(f"Completion spacing: {spacing:,} cycles; cross-image overlap: {overlap:,} cycles")
         print(f"Sequential current design: {serial_current:,} cycles; saved {serial_current-both:,} ({(serial_current-both)/serial_current:.1%})")
-        print(f"Sequential pre-pipeline baseline: {old_serial:,} cycles; saved {old_serial-both:,} ({(old_serial-both)/old_serial:.1%})")
+        if all(k==5 for k in FACTORS.values()):
+            print(f"Sequential pre-pipeline baseline: {old_serial:,} cycles; saved {old_serial-both:,} ({(old_serial-both)/old_serial:.1%})")
 
 
 if __name__=="__main__":

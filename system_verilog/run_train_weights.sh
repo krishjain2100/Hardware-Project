@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cd "$(dirname "$0")/.."
 SCRIPT=system_verilog/python/weight_gen/train_weights.py
+# Recommended stream packing; explicit caller options below can override it.
+set -- --c1-kpar 5 --c2-kpar 8 --c3-kpar 3 "$@"
+if .venv/bin/python -c 'import torch,numpy' >/dev/null 2>&1; then
+  exec .venv/bin/python "$SCRIPT" "$@"
+fi
 if python3 -c 'import torch, numpy' >/dev/null 2>&1; then
   exec python3 "$SCRIPT" "$@"
 fi

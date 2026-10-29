@@ -51,13 +51,29 @@ module tb_lenet_pipeline #(
         end
     end
 
+    integer p1_writes[2];
+    integer p2_writes[2];
+    initial begin p1_writes[0]=0;p1_writes[1]=0;p2_writes[0]=0;p2_writes[1]=0;end
+    always @(posedge clk) if(!reset) begin
+        if(dut.p1_we) begin
+            if(dut.p1_in !== (dut.c1_bank==0 ? pool10[dut.pool1_addr] : pool11[dut.pool1_addr]))
+                $fatal(1,"Pool1 tensor mismatch");
+            p1_writes[dut.c1_bank]++;
+        end
+        if(dut.p2_we) begin
+            if(dut.p2_in !== (dut.c2_bank==0 ? pool20[dut.pool2_addr] : pool21[dut.pool2_addr]))
+                $fatal(1,"Pool2 tensor mismatch");
+            p2_writes[dut.c2_bank]++;
+        end
+    end
+
     lenet #(.P(P),.K_PAR(K_PAR),.C1_K_PAR(C1_K_PAR),
       .C2_K_PAR(C2_K_PAR),.C3_K_PAR(C3_K_PAR),
       .C1_W_FILE("system_verilog/mem/lenet/tb_c1_weights.hex"),.C1_B_FILE("system_verilog/mem/lenet/tb_c1_bias.hex"),
       .C2_W_FILE("system_verilog/mem/lenet/tb_c2_weights.hex"),.C2_B_FILE("system_verilog/mem/lenet/tb_c2_bias.hex"),
       .C3_W_FILE("system_verilog/mem/lenet/tb_c3_weights.hex"),.C3_B_FILE("system_verilog/mem/lenet/tb_c3_bias.hex"),
       .FC1_W_FILE("system_verilog/mem/lenet/tb_fc1_weights.hex"),.FC1_B_FILE("system_verilog/mem/lenet/tb_fc1_bias.hex"),
-      .FC2_W_FILE("system_verilog/mem/lenet/tb_fc2_weights.hex"),.FC2_B_FILE("system_verilog/mem/lenet/tb_fc2_bias.hex")) dut(.*);
+      .FC2_W_FILE("system_verilog/mem/lenet/tb_fc2_weights.hex"),.FC2_B_FILE("system_verilog/mem/lenet/tb_fc2_bias.hex")) dut(.input_ready(),.result_valid(),.result_ready(1'b1),.result_id(),.*);
 
     task automatic load_image(input integer image_id);
         begin
@@ -82,26 +98,7 @@ module tb_lenet_pipeline #(
         logic [PC1*DW-1:0] expected_p1;
         logic [PC2*DW-1:0] expected_p2;
         begin
-            for (integer i=0; i<P1R; i++) begin
-                expected_p1=(image_id==0)?pool10[i]:pool11[i];
-                if ((image_id==0 ? dut.p1Buffer.myBram.memory[i] :
-                                  dut.p1Buffer1.myBram.memory[i]) !== expected_p1) begin
-                    if (errors<10) $error("image %0d pool1 row %0d got %h expected %h",
-                                           image_id,i,(image_id==0 ? dut.p1Buffer.myBram.memory[i] :
-                                                                dut.p1Buffer1.myBram.memory[i]),expected_p1);
-                    errors++;
-                end
-            end
-            for (integer i=0; i<P2R; i++) begin
-                expected_p2=(image_id==0)?pool20[i]:pool21[i];
-                if ((image_id==0 ? dut.p2Buffer.myBram.memory[i] :
-                                  dut.p2Buffer1.myBram.memory[i]) !== expected_p2) begin
-                    if (errors<10) $error("image %0d pool2 row %0d got %h expected %h",
-                                           image_id,i,(image_id==0 ? dut.p2Buffer.myBram.memory[i] :
-                                                                dut.p2Buffer1.myBram.memory[i]),expected_p2);
-                    errors++;
-                end
-            end
+            if(p1_writes[image_id]!=P1R || p2_writes[image_id]!=P2R)$fatal(1,"Incomplete pooled maps");
             for (integer group=0; group<OG; group++) begin
                 out_group_addr=OAW'(group);
                 expected_row=(image_id==0)?logits0[group]:logits1[group];

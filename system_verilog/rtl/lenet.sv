@@ -16,6 +16,12 @@
 module lenet #(
     parameter int DATA_WIDTH=8,
     parameter int P=16,
+    // Bounded reusable image slots; accepts an unlimited ordered stream.
+    parameter int IMAGE_SLOTS=2,
+    // 0: block memories, 1: distributed biases/FC inputs, 2: also small weights.
+    parameter int MEMORY_OPT=2,
+    parameter bit PACK_ACTIVATIONS=1'b1,
+    parameter bit OUTPUT_BACKPRESSURE=1'b0,
     // conv reduction terms per cycle
     parameter int K_PAR=5,
     // Optional per-layer factors for balancing the pipeline without widening
@@ -51,6 +57,10 @@ module lenet #(
     input logic signed [P-1:0][DATA_WIDTH-1:0] in_group_data,
     input logic start,
     output logic busy, done,
+    output logic input_ready,
+    output logic result_valid,
+    input logic result_ready,
+    output logic [31:0] result_id,
     input logic [OUT_GROUP_AW-1:0] out_group_addr,
     output logic signed [P-1:0][31:0] out_group_data,
     output logic [P-1:0] out_group_mask,
@@ -94,63 +104,90 @@ module lenet #(
 
     initial if (!LINE_BUF) $fatal(1, "lenet: only LINE_BUF = 1 is supported");
 
-    // ---------------- buffers ----------------
-    logic signed [P-1:0][DATA_WIDTH-1:0] input_row, input_row0, input_row1;
-    logic [IN_GROUP_AW-1:0] input_addr0, input_addr1;
-    logic [C1_RAW-1:0] c1_row_addr;
-    logic write_bank, accepted_bank, second_bank;
-    logic c1_bank, c2_bank, c3_bank;
-    logic second_accepted, c1_started_second, c2_started_second;
-    logic c1_finished_first, c2_finished_first, c2_finished_second;
-    logic second_tail;
-    logic c1_start_second, c2_start_second;
-    logic input_load_allowed;
-    assign input_load_allowed = !second_accepted || second_tail;
-    packed_row_ram #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P),.NUM_ROWS(IN_GROUPS),.ADDR_WIDTH(IN_GROUP_AW))
-    input_ram(.clk(clk),.we(in_group_we&&input_load_allowed&&!write_bank),.row_addr(input_addr0),.row_in(in_group_data),.row_out(input_row0));
-    packed_row_ram #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P),.NUM_ROWS(IN_GROUPS),.ADDR_WIDTH(IN_GROUP_AW))
-    input_ram1(.clk(clk),.we(in_group_we&&input_load_allowed&&write_bank),.row_addr(input_addr1),.row_in(in_group_data),.row_out(input_row1));
-    assign input_row = c1_bank ? input_row1 : input_row0;
+    localparam int BANK_AW=(IMAGE_SLOTS>1)?$clog2(IMAGE_SLOTS):1;
+    localparam B_STYLE=(MEMORY_OPT>=1)?"distributed":"block";
+    localparam SMALL_W_STYLE=(MEMORY_OPT>=2)?"distributed":"block";
+    initial if (IMAGE_SLOTS < 2) $fatal(1,"lenet: IMAGE_SLOTS must be at least 2");
 
-    // Pool1 and Conv2 use independent ports. The committed-row watermark
-    // prevents Conv2's prefetcher from reading a row before Pool1 writes it.
-    logic p1_we;
+    function automatic [BANK_AW-1:0] next_bank(input [BANK_AW-1:0] bank);
+        next_bank = (bank == IMAGE_SLOTS-1) ? '0 : bank + 1'b1;
+    endfunction
+
+    logic [BANK_AW-1:0] write_bank, c1_next, c2_next, tail_next;
+    logic [BANK_AW-1:0] c1_bank, c2_bank, c3_bank;
+    logic [IMAGE_SLOTS-1:0] allocated, c1_pending, c2_pending, tail_pending;
+    logic [31:0] image_ids [IMAGE_SLOTS];
+    logic [31:0] accept_id;
+    logic accept, retire, c1_running, c2_running, c1_seen, c2_seen;
+    logic c1_launch, c2_launch, c1_drained, c2_drained;
+    logic signed [P-1:0][DATA_WIDTH-1:0] input_row;
+    logic [C1_RAW-1:0] c1_row_addr;
+    wire [P-1:0][DATA_WIDTH-1:0] input_rows [IMAGE_SLOTS];
+    logic p1_we, p2_we;
     logic [P1_AW-1:0] pool1_addr, c2_row_addr;
-    logic [P1_AW:0] p1_committed0, p1_committed1, p1_committed;
-    logic signed [PC1-1:0][DATA_WIDTH-1:0] p1_in, p1_out, p1_out0, p1_out1;
-    packed_row_ram_rw #(.ELEMENT_WIDTH(DATA_WIDTH),.P(PC1),.NUM_ROWS(P1_ROWS),.ADDR_WIDTH(P1_AW))
-    p1Buffer(.clk(clk),.we(p1_we&&!c1_bank),.write_addr(pool1_addr),.row_in(p1_in),
-             .read_addr(c2_row_addr),.row_out(p1_out0));
-    packed_row_ram_rw #(.ELEMENT_WIDTH(DATA_WIDTH),.P(PC1),.NUM_ROWS(P1_ROWS),.ADDR_WIDTH(P1_AW))
-    p1Buffer1(.clk(clk),.we(p1_we&&c1_bank),.write_addr(pool1_addr),.row_in(p1_in),
-             .read_addr(c2_row_addr),.row_out(p1_out1));
-    assign p1_out = c2_bank ? p1_out1 : p1_out0;
-    assign p1_committed = c2_bank ? p1_committed1 : p1_committed0;
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            p1_committed0 <= '0;
-            p1_committed1 <= '0;
-        end else begin
-            if (state == S_START_C1 && !accepted_bank) p1_committed0 <= '0;
-            else if (c1_start_second && !second_bank) p1_committed0 <= '0;
-            else if (p1_we && !c1_bank) p1_committed0 <= p1_committed0 + 1'b1;
-            if (state == S_START_C1 && accepted_bank) p1_committed1 <= '0;
-            else if (c1_start_second && second_bank) p1_committed1 <= '0;
-            else if (p1_we && c1_bank) p1_committed1 <= p1_committed1 + 1'b1;
+    logic [P2_AW-1:0] pool2_addr, c3_row_addr;
+    logic [P1_AW:0] p1_committed [IMAGE_SLOTS];
+    logic [P1_AW:0] c2_committed;
+    logic signed [PC1-1:0][DATA_WIDTH-1:0] p1_in, p1_out;
+    logic signed [PC2-1:0][DATA_WIDTH-1:0] p2_in, p2_out;
+    wire [PC1-1:0][DATA_WIDTH-1:0] p1_rows [IMAGE_SLOTS];
+    wire [PC2-1:0][DATA_WIDTH-1:0] p2_rows [IMAGE_SLOTS];
+    assign input_ready = !reset && !allocated[write_bank];
+    assign accept = start && input_ready;
+    assign input_row = input_rows[c1_bank];
+    assign p1_out = p1_rows[c2_bank];
+    assign p2_out = p2_rows[c3_bank];
+    assign c2_committed = p1_committed[c2_bank];
+    // Each boundary needs one writer and one reader. Concatenate a slot
+    // tag with the local address to share depth without adding memory ports.
+    // Power-of-two slot strides avoid a multiply in the address path.
+    generate if (PACK_ACTIVATIONS) begin : g_packed
+        localparam int IA=IN_GROUP_AW+BANK_AW, A1=P1_AW+BANK_AW, A2=P2_AW+BANK_AW;
+        wire [IA-1:0] iw={write_bank,in_group_addr}, ir={c1_bank,IN_GROUP_AW'(c1_row_addr)};
+        wire [A1-1:0] w1={c1_bank,pool1_addr}, r1={c2_bank,c2_row_addr};
+        wire [A2-1:0] w2={c2_bank,pool2_addr}, r2={c3_bank,c3_row_addr};
+        wire [P-1:0][DATA_WIDTH-1:0] idata;
+        wire [PC1-1:0][DATA_WIDTH-1:0] d1;
+        wire [PC2-1:0][DATA_WIDTH-1:0] d2;
+        packed_row_ram_rw #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P),.NUM_ROWS(IMAGE_SLOTS*(1<<IN_GROUP_AW)),.ADDR_WIDTH(IA))
+        input_ram(.clk(clk),.we(in_group_we && input_ready),.write_addr(iw),.row_in(in_group_data),.read_addr(ir),.row_out(idata));
+        packed_row_ram_rw #(.ELEMENT_WIDTH(DATA_WIDTH),.P(PC1),.NUM_ROWS(IMAGE_SLOTS*(1<<P1_AW)),.ADDR_WIDTH(A1))
+        p1Buffer(.clk(clk),.we(p1_we),.write_addr(w1),.row_in(p1_in),.read_addr(r1),.row_out(d1));
+        packed_row_ram_rw #(.ELEMENT_WIDTH(DATA_WIDTH),.P(PC2),.NUM_ROWS(IMAGE_SLOTS*(1<<P2_AW)),.ADDR_WIDTH(A2))
+        p2Buffer(.clk(clk),.we(p2_we),.write_addr(w2),.row_in(p2_in),.read_addr(r2),.row_out(d2));
+        // The mux at the consumer disappears because every entry is the
+        // same physical port. The selected slot is part of the read address.
+        for (genvar n=0;n<IMAGE_SLOTS;n++) begin : g_data
+            localparam int N=n;
+            assign input_rows[N]=idata;
+            assign p1_rows[N]=d1;
+            assign p2_rows[N]=d2;
+        end
+    end else begin : g_separate
+        for (genvar slot=0;slot<IMAGE_SLOTS;slot++) begin : g_bank
+            localparam int B=slot;
+            wire [P-1:0][DATA_WIDTH-1:0] ir;
+            wire [PC1-1:0][DATA_WIDTH-1:0] p1r;
+            wire [PC2-1:0][DATA_WIDTH-1:0] p2r;
+            assign input_rows[B]=ir;assign p1_rows[B]=p1r;assign p2_rows[B]=p2r;
+            wire host_write=in_group_we && input_ready && write_bank==B;
+            wire [IN_GROUP_AW-1:0] input_addr=host_write?in_group_addr:IN_GROUP_AW'(c1_row_addr);
+            packed_row_ram #(.ELEMENT_WIDTH(DATA_WIDTH),.P(P),.NUM_ROWS(IN_GROUPS),.ADDR_WIDTH(IN_GROUP_AW))
+            input_ram(.clk(clk),.we(host_write),.row_addr(input_addr),.row_in(in_group_data),.row_out(ir));
+            packed_row_ram_rw #(.ELEMENT_WIDTH(DATA_WIDTH),.P(PC1),.NUM_ROWS(P1_ROWS),.ADDR_WIDTH(P1_AW))
+            p1Buffer(.clk(clk),.we(p1_we && c1_bank==B),.write_addr(pool1_addr),.row_in(p1_in),.read_addr(c2_row_addr),.row_out(p1r));
+            packed_row_ram_rw #(.ELEMENT_WIDTH(DATA_WIDTH),.P(PC2),.NUM_ROWS(P2_ROWS),.ADDR_WIDTH(P2_AW))
+            p2Buffer(.clk(clk),.we(p2_we && c2_bank==B),.write_addr(pool2_addr),.row_in(p2_in),.read_addr(c3_row_addr),.row_out(p2r));
+        end
+    end endgenerate
+    for(genvar n=0;n<IMAGE_SLOTS;n++) begin : g_committed
+        localparam int N=n;
+        always_ff @(posedge clk) begin
+            if(reset) p1_committed[N]<='0;
+            else if(c1_launch && c1_next==N) p1_committed[N]<='0;
+            else if(p1_we && c1_bank==N) p1_committed[N]<=p1_committed[N]+1'b1;
         end
     end
-
-    // Pool2 writes p2Buffer while Conv2 runs; Conv3 then reads it.
-    logic p2_we;
-    logic [P2_AW-1:0] pool2_addr, c3_row_addr;
-    logic signed [PC2-1:0][DATA_WIDTH-1:0] p2_in, p2_out, p2_out0, p2_out1;
-    packed_row_ram_rw #(.ELEMENT_WIDTH(DATA_WIDTH),.P(PC2),.NUM_ROWS(P2_ROWS),.ADDR_WIDTH(P2_AW))
-    p2Buffer(.clk(clk),.we(p2_we&&!c2_bank),.write_addr(pool2_addr),.row_in(p2_in),
-             .read_addr(c3_row_addr),.row_out(p2_out0));
-    packed_row_ram_rw #(.ELEMENT_WIDTH(DATA_WIDTH),.P(PC2),.NUM_ROWS(P2_ROWS),.ADDR_WIDTH(P2_AW))
-    p2Buffer1(.clk(clk),.we(p2_we&&c2_bank),.write_addr(pool2_addr),.row_in(p2_in),
-              .read_addr(c3_row_addr),.row_out(p2_out1));
-    assign p2_out = c3_bank ? p2_out1 : p2_out0;
 
     //conv1
     logic c1_start,c1_done,c1_busy,c1_we;
@@ -208,6 +245,7 @@ module lenet #(
     convLayer #(.DATA_WIDTH(DATA_WIDTH),.IN_H(`CNN_IN_H),.IN_W(`CNN_IN_W),.IN_C(`CNN_IN_C),
       .OUT_C(`CNN_C1_OUT_C),.KERNEL(`CNN_C1_KERNEL),.STRIDE(`CNN_C1_STRIDE),
       .PADDING(`CNN_C1_PADDING),.P(PC1),.K_PAR(C1_K_PAR),.LINE_BUF(1'b1),.IN_P(P),
+      .W_MEMORY_STYLE(SMALL_W_STYLE),.B_MEMORY_STYLE(B_STYLE),
       .W_FILE(C1_W_FILE),.B_FILE(C1_B_FILE))
       conv1(
       .clk(clk),.reset(reset),.start(c1_start),.stream_guard(1'b0),.committed_rows('0),.in_addr(),.in_data('0),
@@ -238,9 +276,10 @@ module lenet #(
     convLayer #(.DATA_WIDTH(DATA_WIDTH),.IN_H(`CNN_P1_OUT_H),.IN_W(`CNN_P1_OUT_W),.IN_C(`CNN_P1_OUT_C),
       .OUT_C(`CNN_C2_OUT_C),.KERNEL(`CNN_C2_KERNEL),.STRIDE(`CNN_C2_STRIDE),
       .PADDING(`CNN_C2_PADDING),.P(PC2),.K_PAR(C2_K_PAR),.LINE_BUF(1'b1),.IN_P(PC1),
+      .W_MEMORY_STYLE(SMALL_W_STYLE),.B_MEMORY_STYLE(B_STYLE),
       .W_FILE(C2_W_FILE),.B_FILE(C2_B_FILE))
       conv2(
-      .clk(clk),.reset(reset),.start(c2_start),.stream_guard(1'b1),.committed_rows(p1_committed),.in_addr(),.in_data('0),
+      .clk(clk),.reset(reset),.start(c2_start),.stream_guard(1'b1),.committed_rows(c2_committed),.in_addr(),.in_data('0),
       .in_row_addr(c2_row_addr),.in_row_data(p1_out),
       .out_group_we(c2_we),.out_group_addr(c2_out_addr),.out_group_mask(c2_mask),
       .out_group_data(c2_odata),.done(c2_done),.busy(c2_busy));
@@ -268,7 +307,8 @@ module lenet #(
     convLayer #(.DATA_WIDTH(DATA_WIDTH),.IN_H(`CNN_P2_OUT_H),.IN_W(`CNN_P2_OUT_W),
       .IN_C(`CNN_P2_OUT_C),.OUT_C(`CNN_C3_OUT_C),.KERNEL(`CNN_C3_KERNEL),
       .STRIDE(`CNN_C3_STRIDE),.PADDING(`CNN_C3_PADDING),.P(PC3),.K_PAR(C3_K_PAR),
-      .LINE_BUF(1'b1),.IN_P(PC2),.W_FILE(C3_W_FILE),.B_FILE(C3_B_FILE)) conv3 (
+      .LINE_BUF(1'b1),.IN_P(PC2),.W_MEMORY_STYLE("block"),.B_MEMORY_STYLE(B_STYLE),
+      .W_FILE(C3_W_FILE),.B_FILE(C3_B_FILE)) conv3 (
       .clk(clk),.reset(reset),.start(c3_start),.stream_guard(1'b0),.committed_rows('0),.in_addr(),.in_data('0),
       .in_row_addr(c3_row_addr),.in_row_data(p2_out),
       .out_group_we(c3_we),
@@ -287,6 +327,7 @@ module lenet #(
 
     mlp_core #(.IN_DIM(`CNN_FC1_IN),.OUT_DIM(`CNN_FC1_OUT),.P(PF1),.IN_P(PC3),.RELU(1'b1),
       .SHIFT(6'(FC1_SHIFT)),
+      .W_MEMORY_STYLE("block"),.B_MEMORY_STYLE(B_STYLE),.IN_MEMORY_STYLE(B_STYLE),
       .W_FILE(FC1_W_FILE),.B_FILE(FC1_B_FILE)) fc1 (
       .clk(clk),.reset(reset),.start(fc1_start),
       .in_group_we(c3_pp_valid),.in_group_addr(c3_pp_addr),
@@ -296,6 +337,7 @@ module lenet #(
       .out_group_raw(fc1_raw),.out_group_data(fc1_data));
 
     mlp_core #(.IN_DIM(`CNN_FC2_IN),.OUT_DIM(`CNN_FC2_OUT),.P(PF2),.IN_P(PF1),.RELU(1'b0),
+      .W_MEMORY_STYLE(SMALL_W_STYLE),.B_MEMORY_STYLE(B_STYLE),.IN_MEMORY_STYLE(B_STYLE),
       .W_FILE(FC2_W_FILE),.B_FILE(FC2_B_FILE)) fc2 (
       .clk(clk),.reset(reset),.start(fc2_start),
       .in_group_we(fc1_we),.in_group_addr(fc1_addr),
@@ -304,77 +346,70 @@ module lenet #(
       .out_group_addr(fc2_addr),.out_group_mask(fc2_mask),
       .out_group_raw(fc2_raw),.out_group_data(fc2_data));
 
-    logic c2_done_seen;
-    always_ff @(posedge clk) begin
-        if (reset || state == S_START_C1) c2_done_seen <= 1'b0;
-        else if (c2_done) c2_done_seen <= 1'b1;
-    end
+    // Each stage advances its own ordered ring cursor. A slot is retained
+    // through result consumption, so no producer can overwrite live data.
+    assign c1_launch = !reset && !c1_running && c1_pending[c1_next];
+    assign c2_launch = !reset && !c2_running && c2_pending[c2_next];
+    assign c1_drained = c1_running && c1_seen && !c1_busy && !pp_busy && !pool1_busy;
+    assign c2_drained = c2_running && c2_seen && !c2_busy && !c2_pp_busy && !pool2_busy;
+    assign c1_start = c1_launch;
+    assign c2_start = c2_launch;
+    assign c3_start = state == S_START_C3;
+    assign fc1_start = state == S_START_FC1;
+    assign fc2_start = state == S_START_FC2;
+    assign result_valid = state == S_DONE || state == S_WAIT;
+    assign retire = result_valid && (!OUTPUT_BACKPRESSURE || result_ready);
 
-    // The host writes the next bank while Conv1 reads the current bank.
-    assign input_addr0 = (in_group_we && !write_bank) ? in_group_addr : IN_GROUP_AW'(c1_row_addr);
-    assign input_addr1 = (in_group_we && write_bank) ? in_group_addr : IN_GROUP_AW'(c1_row_addr);
-
-    // A second image may be queued while the first is running. Conv1 is
-    // reused after its first pool drains; Conv2 is reused after its first
-    // pool drains. The tail remains serial and returns results in order.
-    assign c1_start_second = second_accepted && c1_finished_first &&
-                             !c1_started_second && !c1_busy && !pp_busy && !pool1_busy;
-    assign c2_start_second = c1_started_second && c2_finished_first &&
-                             !c2_started_second && !c2_busy && !c2_pp_busy && !pool2_busy;
     always_ff @(posedge clk) begin
         if (reset) begin
-            write_bank <= 1'b0;
-            accepted_bank <= 1'b0;
-            second_bank <= 1'b0;
-            c1_bank <= 1'b0;
-            c2_bank <= 1'b0;
-            c3_bank <= 1'b0;
-            second_accepted <= 1'b0;
-            c1_started_second <= 1'b0;
-            c2_started_second <= 1'b0;
-            c1_finished_first <= 1'b0;
-            c2_finished_first <= 1'b0;
-            c2_finished_second <= 1'b0;
-            second_tail <= 1'b0;
+            allocated <= '0; c1_pending <= '0; c2_pending <= '0; tail_pending <= '0;
+            write_bank <= '0; c1_next <= '0; c2_next <= '0; tail_next <= '0;
+            c1_bank <= '0; c2_bank <= '0; c3_bank <= '0;
+            c1_running <= 0; c2_running <= 0; c1_seen <= 0; c2_seen <= 0;
+            accept_id <= 0; result_id <= 0;
+            for (int b=0;b<IMAGE_SLOTS;b++) image_ids[b] <= 0;
         end else begin
-            if (start && state == S_IDLE) begin
-                accepted_bank <= write_bank;
-                write_bank <= !write_bank;
-                second_accepted <= 1'b0;
-                c1_started_second <= 1'b0;
-                c2_started_second <= 1'b0;
-                c1_finished_first <= 1'b0;
-                c2_finished_first <= 1'b0;
-                c2_finished_second <= 1'b0;
-                second_tail <= 1'b0;
-            end else if (start && !second_accepted && state != S_DONE && state != S_WAIT) begin
-                second_bank <= write_bank;
-                write_bank <= !write_bank;
-                second_accepted <= 1'b1;
+            if (accept) begin
+                allocated[write_bank] <= 1;
+                c1_pending[write_bank] <= 1;
+                image_ids[write_bank] <= accept_id;
+                accept_id <= accept_id + 1'b1;
+                write_bank <= next_bank(write_bank);
             end
-            if (c1_start) c1_bank <= c1_start_second ? second_bank : accepted_bank;
-            if (c2_start) c2_bank <= c2_start_second ? second_bank : accepted_bank;
-            if (c3_start) c3_bank <= second_tail ? second_bank : accepted_bank;
-            if (c1_done && !c1_started_second) c1_finished_first <= 1'b1;
-            if (c2_done && !c2_started_second) c2_finished_first <= 1'b1;
-            if (c2_done && c2_started_second) c2_finished_second <= 1'b1;
-            if (c1_start_second) c1_started_second <= 1'b1;
-            if (c2_start_second) c2_started_second <= 1'b1;
-            if (state == S_WAIT_C2_SECOND && next_state == S_START_C3)
-                second_tail <= 1'b1;
+            if (c1_launch) begin
+                c1_pending[c1_next] <= 0;
+                c2_pending[c1_next] <= 1;
+                c1_bank <= c1_next;
+                c1_next <= next_bank(c1_next);
+                c1_running <= 1; c1_seen <= 0;
+            end
+            if (c1_done) c1_seen <= 1;
+            if (c1_drained) c1_running <= 0;
+            if (c2_launch) begin
+                c2_pending[c2_next] <= 0;
+                c2_bank <= c2_next;
+                c2_next <= next_bank(c2_next);
+                c2_running <= 1; c2_seen <= 0;
+            end
+            if (c2_done) c2_seen <= 1;
+            if (c2_drained) begin
+                c2_running <= 0;
+                tail_pending[c2_bank] <= 1;
+            end
+            if (state==S_IDLE && tail_pending[tail_next]) begin
+                c3_bank <= tail_next;
+                result_id <= image_ids[tail_next];
+                tail_pending[tail_next] <= 0;
+                tail_next <= next_bank(tail_next);
+            end
+            if (retire) allocated[c3_bank] <= 0;
         end
     end
 
     always_comb begin
         next_state = state;
         case (state)
-            S_IDLE: if (start) next_state = S_START_C1;
-            S_START_C1: next_state = S_RUN_C1;
-            S_RUN_C1:if (c1_done) next_state = S_DRAIN_C1;
-            // the last pooled row is written one cycle after post_proc empties
-            S_DRAIN_C1: if (!pp_busy && !pool1_busy) next_state = S_RUN_C2;
-            S_RUN_C2: if (c2_done || c2_done_seen) next_state = S_DRAIN_C2;
-            S_DRAIN_C2: if (!c2_pp_busy && !pool2_busy) next_state = S_START_C3;
+            S_IDLE: if (tail_pending[tail_next]) next_state = S_START_C3;
             S_START_C3: next_state = S_RUN_C3;
             S_RUN_C3: if (c3_done) next_state = S_DRAIN_C3;
             S_DRAIN_C3: if (!c3_pp_busy) next_state = S_START_FC1;
@@ -382,37 +417,30 @@ module lenet #(
             S_RUN_FC1: if (fc1_done) next_state = S_START_FC2;
             S_START_FC2: next_state = S_RUN_FC2;
             S_RUN_FC2: if (fc2_done) next_state = S_DONE;
-            S_DONE: if (second_accepted && !second_tail) next_state = S_WAIT_C2_SECOND;
-                    else next_state = S_WAIT;
-            S_WAIT_C2_SECOND:
-                if (c2_finished_second && !c2_pp_busy && !pool2_busy)
-                    next_state = S_START_C3;
-            S_WAIT: if (!start)  next_state = S_IDLE;
+            S_DONE, S_WAIT: if (retire) next_state = S_IDLE; else next_state = S_WAIT;
             default: next_state = S_IDLE;
         endcase
     end
-
     always_ff @(posedge clk) begin
         if (reset) state <= S_IDLE;
         else state <= next_state;
     end
-
-    assign c1_start = (state == S_START_C1) || c1_start_second;
-    assign c2_start = (state == S_START_C1) || c2_start_second;
-    assign c3_start = (state == S_START_C3);
-    assign fc1_start = (state == S_START_FC1);
-    assign fc2_start = (state == S_START_FC2);
 
     // Pool1 has separate read and write ports; Pool2 remains sequential.
     assign p1_we   = pool1_we;
     assign p2_we   = pool2_we;
 
     // synthesis translate_off
-    always @(posedge clk) if (!reset && p1_we) begin
-        if ({1'b0,pool1_addr} !== (c1_bank ? p1_committed1 : p1_committed0))
-            $error("Pool1 write address and committed watermark differ");
-        if ((c1_bank ? p1_committed1 : p1_committed0) >= P1_ROWS)
-            $error("Pool1 wrote past its buffer");
+    always @(posedge clk) if (!reset) begin
+        if (p1_we) begin
+            if ({1'b0,pool1_addr} !== p1_committed[c1_bank] || p1_committed[c1_bank] >= P1_ROWS)
+                $fatal(1,"Pool1 address/watermark mismatch");
+            if (!allocated[c1_bank]) $fatal(1,"Pool1 write to free slot");
+        end
+        if (p2_we && !allocated[c2_bank]) $fatal(1,"Pool2 write to free slot");
+        if (c1_launch && !allocated[c1_next]) $fatal(1,"Conv1 launched on free slot");
+        if (c2_launch && !allocated[c2_next]) $fatal(1,"Conv2 launched on free slot");
+        if (retire && !allocated[c3_bank]) $fatal(1,"Retiring free slot");
     end
     // synthesis translate_on
 
@@ -450,8 +478,7 @@ module lenet #(
         end
     end
 
-    assign busy = (state != S_IDLE) &&
-                  ((state != S_DONE) || (second_accepted && !second_tail));
+    assign busy = |allocated;
     assign done = (state == S_DONE);
     // the host still reads P-lane groups: class = out_group_addr*P + lane
     always_comb begin

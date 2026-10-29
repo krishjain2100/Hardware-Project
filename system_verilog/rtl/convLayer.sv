@@ -17,6 +17,8 @@ module convLayer #(
     parameter bit LINE_BUF=1'b0,
     // LINE_BUF only: lanes per packed input row (the producer's width)
     parameter int IN_P=P,
+    parameter W_MEMORY_STYLE="block",
+    parameter B_MEMORY_STYLE="block",
     parameter W_FILE="",
     parameter B_FILE="",
     parameter int IN_DEPTH =IN_H*IN_W*IN_C,
@@ -259,14 +261,14 @@ module convLayer #(
     // a row holds K_PAR such groups, term i of the chunk in lanes i*P..i*P+P-1.
     packed_row_rom #(
         .ELEMENT_WIDTH(DATA_WIDTH), .ELEMENTS_PER_ROW(K_PAR*P),
-        .NUM_ROWS(WEIGHT_ROWS), .ADDR_WIDTH(WEIGHT_AW), .INIT_FILE(W_FILE)
+        .NUM_ROWS(WEIGHT_ROWS), .ADDR_WIDTH(WEIGHT_AW), .INIT_FILE(W_FILE), .MEMORY_STYLE(W_MEMORY_STYLE)
     ) u_weights (
         .clk(clk), .row_addr(mm_b_addr), .row_data(weight_data)
     );
 
     packed_row_rom #(
         .ELEMENT_WIDTH(32), .ELEMENTS_PER_ROW(P),
-        .NUM_ROWS(BIAS_GROUPS), .ADDR_WIDTH(BIAS_AW), .INIT_FILE(B_FILE)
+        .NUM_ROWS(BIAS_GROUPS), .ADDR_WIDTH(BIAS_AW), .INIT_FILE(B_FILE), .MEMORY_STYLE(B_MEMORY_STYLE)
     ) u_biases (
         .clk(clk), .row_addr(bias_rom_addr), .row_data(bias_data)
     );

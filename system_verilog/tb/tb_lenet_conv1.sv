@@ -31,7 +31,7 @@ module tb_lenet_conv1;
     integer cycles;
 
     lenet #(.P(P), .C1_W_FILE("system_verilog/mem/lenet/tb_conv1_weights.hex"),
-            .C1_B_FILE("system_verilog/mem/lenet/tb_conv1_bias.hex")) dut (.*);
+            .C1_B_FILE("system_verilog/mem/lenet/tb_conv1_bias.hex")) dut (.input_ready(),.result_valid(),.result_ready(1'b1),.result_id(),.*);
 
     // lenet never stores the full Conv1 map: each post_proc -> ReLU group
     // streams straight into Pool1. Capture every group by its output address.

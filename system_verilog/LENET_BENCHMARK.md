@@ -1,3 +1,5 @@
+> **Trained-checkpoint result (2026-10-29):** P8, 5/8/3, three slots sustains 4,176 cycles/image with 18,436 LUTs, 13,581 FFs, 18.5 BRAM tiles and zero DSPs. Resource bound: 93 copies, **2,227,011 images/s at 100 MHz**; WNS +4.067 ns, critical period 5.933 ns. See [trained CNN measurements](README_AUDIO_STREAMING.md#trained-lenet-synthesis-in-the-same-run). Earlier rows retain their original fixture/provenance.
+
 # LeNet Baseline Benchmark
 
 This is the optimization baseline for the complete `lenet` RTL top. Every row is synthesized directly; no layer/module extrapolation is used.
@@ -996,3 +998,10 @@ Reproduce the two-image checks with:
 bash system_verilog/run_lenet_pipeline.sh 8 8 8 8 8 3 1 0
 bash system_verilog/run_lenet_pipeline.sh 8 8 8 8 8 3 1 1
 ```
+
+## Continuous-stream and memory-packing follow-up
+
+The subsequent implementation, controlled full-top comparisons, sustained-stream
+validation, resource-based replica bounds, and paper-backed design decisions are
+recorded in [README_LENET_STREAMING.md](README_LENET_STREAMING.md). Historical
+two-image completion spacing above remains distinct from sustained throughput.

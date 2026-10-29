@@ -37,7 +37,10 @@ set_property include_dirs [list $include_dir] [current_fileset]
 
 set generics [list P=$p]
 if {$top eq "lenet"} {
-    if {$k_par ne ""} {
+    if {[info exists ::env(LENET_ROM_DIR)]} {
+        set mem_dir [file normalize $::env(LENET_ROM_DIR)]
+        lappend generics K_PAR=$k_par LINE_BUF=$line_buf C1_K_PAR=$c1_k_par C2_K_PAR=$c2_k_par C3_K_PAR=$c3_k_par
+    } elseif {$k_par ne ""} {
         lappend generics K_PAR=$k_par LINE_BUF=$line_buf
         if {$argc == 10} {
             lappend generics C1_K_PAR=$c1_k_par C2_K_PAR=$c2_k_par C3_K_PAR=$c3_k_par
@@ -78,9 +81,26 @@ if {$top eq "lenet"} {
         FC2_W_FILE=[file join $mem_dir tb_fc2_weights.hex] \
         FC2_B_FILE=[file join $mem_dir tb_fc2_bias.hex]
 } elseif {$top eq "audioCNN"} {
+    set c1_k_par 3; set c2_k_par 3
+    if {[info exists ::env(AUDIO_C1_K_PAR)]} {set c1_k_par $::env(AUDIO_C1_K_PAR)}
+    if {[info exists ::env(AUDIO_C2_K_PAR)]} {set c2_k_par $::env(AUDIO_C2_K_PAR)}
     set mem_dir [file join $repo_root benchmark_mem_sweeps audio p$p]
-    if {![file isdirectory $mem_dir]} {
-        set mem_dir [file join $repo_root system_verilog mem]
+    if {[info exists ::env(AUDIO_ROM_DIR)]} {
+        set mem_dir [file normalize $::env(AUDIO_ROM_DIR)]
+    } elseif {![file isdirectory $mem_dir]} {
+        set mem_dir [file join $repo_root system_verilog mem audio]
+    }
+    foreach name {C1_K_PAR C2_K_PAR C1_SHIFT C2_SHIFT FC1_SHIFT IMAGE_SLOTS MEMORY_OPT OUTPUT_BACKPRESSURE} {
+        if {[info exists ::env(AUDIO_$name)]} {lappend generics $name=$::env(AUDIO_$name)}
+    }
+    foreach layer {c1 c2 fc1 fc2} {
+        foreach kind {weights bias} {
+            set rom_path [file join $mem_dir audio_${layer}_${kind}.hex]
+            if {![file exists $rom_path] || [file size $rom_path] == 0} {
+                puts stderr "missing or empty AudioCNN ROM: $rom_path"
+                exit 2
+            }
+        }
     }
     lappend generics \
         C1_W_FILE=[file join $mem_dir audio_c1_weights.hex] \
@@ -118,6 +138,17 @@ if {$top eq "lenet"} {
         lappend generics $generic=$rom_path
     }
 }
+# Optional controlled LeNet experiments; original command-line interface stays valid.
+if {$top eq "lenet"} {
+    foreach name {IMAGE_SLOTS MEMORY_OPT PACK_ACTIVATIONS OUTPUT_BACKPRESSURE C1_SHIFT C2_SHIFT C3_SHIFT FC1_SHIFT} {
+        if {[info exists ::env(LENET_$name)]} {
+            lappend generics $name=$::env(LENET_$name)
+        }
+    }
+}
+set manifest [open [file join $output_dir generics.txt] w]
+puts $manifest $generics
+close $manifest
 synth_design -top $top -part $part -generic $generics
 create_clock -name clk -period $clock_ns [get_ports clk]
 

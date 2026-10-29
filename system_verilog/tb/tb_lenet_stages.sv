@@ -7,7 +7,7 @@ module tb_lenet_stages;
  logic signed [P-1:0][DW-1:0] in_group_data; logic busy,done;
  logic [0:0] out_group_addr,pred_group_addr; logic signed [P-1:0][31:0] out_group_data;
  logic [P-1:0] out_group_mask,pred_group_lane;
- lenet #(.P(P),.C1_W_FILE("system_verilog/mem/lenet/tb_conv1_weights.hex"),.C1_B_FILE("system_verilog/mem/lenet/tb_conv1_bias.hex")) dut(.*);
+ lenet #(.P(P),.C1_W_FILE("system_verilog/mem/lenet/tb_conv1_weights.hex"),.C1_B_FILE("system_verilog/mem/lenet/tb_conv1_bias.hex")) dut(.input_ready(),.result_valid(),.result_ready(1'b1),.result_id(),.*);
  initial begin
   in_group_mask='1; in_group_data='0; in_group_addr='0;
   repeat(3) @(negedge clk); reset=0; @(negedge clk); start=1; @(negedge clk); start=0;

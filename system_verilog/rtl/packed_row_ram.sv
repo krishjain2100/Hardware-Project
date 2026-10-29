@@ -3,6 +3,7 @@ module packed_row_ram #(
     parameter int P = 16,
     parameter int NUM_ROWS=8,
     parameter int ADDR_WIDTH= (NUM_ROWS > 1) ? $clog2(NUM_ROWS) : 1,
+    parameter MEMORY_STYLE = "block",
     parameter INIT_FILE= ""
 )(    
     input logic clk,
@@ -21,7 +22,8 @@ module packed_row_ram #(
         .DATA_WIDTH (ROW_WIDTH),
         .MEM_DEPTH (NUM_ROWS),
         .ADDR_WIDTH (ADDR_WIDTH),
-        .INIT_FILE (INIT_FILE)
+        .INIT_FILE (INIT_FILE),
+        .MEMORY_STYLE (MEMORY_STYLE)
     ) myBram (
         .clk (clk),
         .we (we),

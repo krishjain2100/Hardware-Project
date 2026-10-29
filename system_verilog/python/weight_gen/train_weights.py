@@ -2,8 +2,8 @@
 """Train the exact LeNet shape used by RTL, then export INT8/INT32 ROMs.
 
 Forward training uses straight-through rounding at every RTL quantization
-boundary. The RTL has mult=1, shift=0 after convolutions, so its activations
-are integer, clamped to signed INT8, then ReLU and max pool. This script uses
+boundary, with mult=1 and shifts 0/2/4/3 at Conv1/Conv2/Conv3/FC1.
+Activations are rounded, clamped to signed INT8, then ReLU and max pool. This script uses
 the same order. Reported test accuracy is from the quantized PyTorch forward;
 the image demo also checks exported ROMs against an independent integer model.
 """
@@ -194,11 +194,16 @@ def main():
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--p", type=int, default=8)
     ap.add_argument("--kpar", type=int, default=5)
+    for layer in ("c1", "c2", "c3"):
+        ap.add_argument(f"--{layer}-kpar", type=int)
     ap.add_argument("--outdir", type=Path)
     ap.add_argument("--checkpoint", type=Path, help="load this checkpoint instead of training")
     args = ap.parse_args()
+    factors = {name: args.kpar if getattr(args, name+"_kpar") is None else getattr(args, name+"_kpar") for name in ("c1","c2","c3")}
+    if min(args.p, args.kpar, *factors.values()) < 1: ap.error("parallelism must be positive")
     if args.outdir is None:
-        args.outdir = ROOT / f"mem/lenet/trained/p{args.p}_k{args.kpar}"
+        suffix = str(args.kpar) if len(set(factors.values())) == 1 and factors["c1"] == args.kpar else "_".join(map(str, factors.values()))
+        args.outdir = ROOT / f"mem/lenet/trained/p{args.p}_k{suffix}"
     torch.manual_seed(args.seed)
     torch.set_num_threads(min(4, torch.get_num_threads()))
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -233,11 +238,11 @@ def main():
     test_loader = torch.utils.data.DataLoader(test, batch_size=args.batch_size)
     correct,total,activation_counts = evaluate(model,test_loader,device)
     args.outdir.mkdir(parents=True,exist_ok=True)
-    stats = {name: export_layer(getattr(model,name),name,args.p,args.kpar,args.outdir)
+    stats = {name: export_layer(getattr(model,name),name,args.p,factors.get(name,args.kpar),args.outdir)
              for name in ("c1","c2","c3","fc1","fc2")}
     previous = {}
-    if args.checkpoint and (args.outdir/"metrics.json").exists():
-        previous = json.loads((args.outdir/"metrics.json").read_text())
+    if args.checkpoint and (args.checkpoint.parent/"metrics.json").exists():
+        previous = json.loads((args.checkpoint.parent/"metrics.json").read_text())
     activation_stats = {name:{"zero_activations":v[0],"total_activations":v[1],
                               "zero_fraction":v[0]/v[1]}
                         for name,v in activation_counts.items()}
@@ -245,7 +250,7 @@ def main():
                "training_images":training_images or previous.get("training_images"),
                "training_epochs":training_epochs or previous.get("training_epochs"),
                "shifts":SHIFTS,
-               "p":args.p,"kpar":args.kpar,"seed":args.seed,
+               "p":args.p,"kpar":args.kpar,"factors":factors,"seed":args.seed,
                "layers":stats,"activations":activation_stats}
     (args.outdir/"metrics.json").write_text(json.dumps(summary,indent=2)+"\n")
     torch.save(model.cpu().state_dict(),args.outdir/"checkpoint.pt")

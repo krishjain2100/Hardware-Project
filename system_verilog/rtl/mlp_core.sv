@@ -8,6 +8,9 @@ module mlp_core #(
     parameter bit RELU = 1'b1,
     parameter logic signed [16:0] MULT = 17'sd1,
     parameter logic [5:0] SHIFT = 6'd0,
+    parameter W_MEMORY_STYLE = "block",
+    parameter B_MEMORY_STYLE = "block",
+    parameter IN_MEMORY_STYLE = "block",
     parameter W_FILE = "",
     parameter B_FILE = "",
     parameter int IN_GROUPS = (IN_DIM+IN_P-1)/IN_P,
@@ -57,7 +60,7 @@ module mlp_core #(
     assign mm_a_data = input_row_data[input_lane];
 
     packed_row_ram #(
-        .ELEMENT_WIDTH(8), .P(IN_P), .NUM_ROWS(IN_GROUPS), .ADDR_WIDTH(IN_GAW)
+        .ELEMENT_WIDTH(8), .P(IN_P), .NUM_ROWS(IN_GROUPS), .ADDR_WIDTH(IN_GAW), .MEMORY_STYLE(IN_MEMORY_STYLE)
     ) u_input (
         .clk, .we(in_group_we && !busy), .row_addr(input_row_addr),
         .row_in(in_group_data), .row_out(input_row_data)
@@ -65,7 +68,7 @@ module mlp_core #(
 
     packed_row_rom #(
         .ELEMENT_WIDTH(8), .ELEMENTS_PER_ROW(P),
-        .NUM_ROWS(W_DEPTH), .ADDR_WIDTH(BW), .INIT_FILE(W_FILE)
+        .NUM_ROWS(W_DEPTH), .ADDR_WIDTH(BW), .INIT_FILE(W_FILE), .MEMORY_STYLE(W_MEMORY_STYLE)
     ) u_weights (
         .clk, .row_addr(mm_b_addr), .row_data(weight_data)
     );
@@ -98,7 +101,7 @@ module mlp_core #(
 
     packed_row_ram #(
         .ELEMENT_WIDTH(32), .P(P), .NUM_ROWS(OUT_GROUPS),
-        .ADDR_WIDTH(OUT_GAW), .INIT_FILE(B_FILE)
+        .ADDR_WIDTH(OUT_GAW), .INIT_FILE(B_FILE), .MEMORY_STYLE(B_MEMORY_STYLE)
     ) u_bias (
         .clk, .we(bias_we), .row_addr(bias_addr), .row_in('0), .row_out(bias_data)
     );

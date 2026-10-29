@@ -7,7 +7,7 @@ module tb_audio_cnn #(parameter int P=16, parameter int C1_K_PAR=3, C2_K_PAR=3);
   logic [P-1:0] in_group_mask;
   logic signed [P-1:0][7:0] in_group_data;
   logic signed [P-1:0][31:0] out_group_data;
-  logic [P-1:0] out_group_mask; logic [3:0] pred_class; logic busy,done;
+  logic [P-1:0] out_group_mask; logic [3:0] pred_class; logic busy,done,input_ready,result_valid; logic result_ready=1; logic [31:0] result_id;
   logic [P*8-1:0] input_hex[0:ING-1];
   logic [P*32-1:0] expected[0:OG-1];
   localparam int PC1=(P<8)?P:8,PC2=(P<16)?P:16;

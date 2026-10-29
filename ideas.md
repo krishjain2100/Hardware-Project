@@ -1,6 +1,55 @@
-# LeNet optimization ideas
+# CNN optimization ideas
 
 This separates ideas proposed for this RTL from techniques adapted from published work. Cycle and resource results live in [the LeNet benchmark](system_verilog/LENET_BENCHMARK.md); a paper citation does not imply that the paper measured this design.
+
+## AudioCNN and trained-model extension: one-line ideas
+
+- **Keep a controlled 2D audio-CNN baseline:** retain the existing topology while optimizing RTL; log-mel convolution/pooling/classifier structure is supported by [Sainath & Parada, Interspeech 2015](https://www.isca-archive.org/interspeech_2015/sainath15b_interspeech.pdf), but exact 8/16/64 widths are local choices, not a paper replica.
+- **Identify the dense-head tradeoff:** FC1 owns 99.02% of this model's weights; a pooling head suggested by [Hello Edge](https://arxiv.org/abs/1711.07128) is a future retraining/accuracy experiment, not part of the measured optimization.
+- **Question small-kernel frequency coverage:** [TC-ResNet, Interspeech 2019](https://www.isca-archive.org/interspeech_2019/choi19_interspeech.html) motivates investigating temporal convolutions as an alternative, without transferring its phone speedup to our FPGA.
+- **Reuse the continuous scheduler for audio:** overlap clips with independent Conv1/Conv2 cursors, bounded slots and result backpressure — ordinary queue engineering adapted from our LeNet implementation.
+- **Measure audio slot count independently:** AudioCNN has a different latency/interval ratio, so test two slots instead of assuming LeNet's three-slot choice — ordinary pipeline occupancy analysis.
+- **Preserve large FC storage in BRAM:** keep Audio FC1's 188,416 weights and 2,944-byte input in block memory while distributing shallow memories — local policy motivated by [GECCO 2020 memory fragmentation](https://arxiv.org/abs/2003.12449).
+- **Copy HWC words directly:** when the lane width divides the pooled channel count exactly, copy one complete packed word/cycle into FC1 instead of serially scanning bytes — ordinary layout-equivalence optimization; padded lanes retain the generic repacker.
+- **Balance the class maximum tree:** replace AudioCNN's long serial argmax chain with a masked signed comparison tree, preserving lowest-class ties and cycle counts — ordinary tree reduction, prompted by the baseline's failing 100 MHz timing path.
+- **Tune Audio Conv2 separately:** sweep reduction factors and lane counts against copies × samples/s, rather than copying LeNet's factors — resource/performance balancing inspired by [FINN-R](https://arxiv.org/abs/1809.04570).
+- **Train the actual integer topology:** use straight-through rounded weights and the exact RTL shifts/saturation, including HWC flattening — general quantization-aware training motivation from [Jacob et al., CVPR 2018](https://arxiv.org/abs/1712.05877), not a reproduction of its full affine quantizer.
+- **Prevent speaker leakage:** hash the speaker prefix to keep train/validation/test disjoint and choose the Audio checkpoint on validation only — ordinary evaluation hygiene on [Speech Commands](https://arxiv.org/abs/1804.03209).
+- **Compare identical trained weights:** synthesize original and pipelined Audio with the same checkpoint and shifts, and measure LeNet again with trained ROMs — controlled benchmarking, since ROM contents affect mapping.
+- **Make trained inference the default:** PNG/WAV scripts select trained exports; synthetic audio regression requires an explicit flag — ordinary workflow correctness.
+
+See [the Audio streaming README](system_verilog/README_AUDIO_STREAMING.md) for measurements, limitations and full design decisions.
+
+## Continuous-stream implementation: one-line ideas
+
+These are the ideas used in the current changes; citations identify inspiration, not a claim that we reproduced a paper's complete architecture. See [the new README](system_verilog/README_LENET_STREAMING.md) for implementation, trade-offs, tests, and measured results.
+
+- **Whole-chip objective:** maximize resource-feasible copies × sustained images/s per copy, counting LUT/FF/BRAM/DSP and restricted resources rather than BRAM alone — your objective; straightforward resource accounting.
+- **Reusable image ring:** replace first/second-image flags with ordered slot cursors and IDs so bounded storage handles arbitrarily many images — ordinary queue engineering.
+- **Conservative ownership:** retain each image slot until its result is consumed to prevent overwrite races, accepting that a longer tail may need a third slot — our scheduling trade-off.
+- **Layer/image overlap:** retain independent Conv1/Conv2 engines and start Conv2 using committed Pool1 words — pipeline motivation from [DNNBuilder, ICCAD 2018](https://research.ibm.com/publications/dnnbuilder-an-automated-tool-for-building-high-performance-dnn-hardware-accelerators-for-fpgas).
+- **Line-buffer reuse:** retain raster reads, sliding windows, and fused Conv/ReLU/pooling instead of materializing convolution maps — related streaming architecture in [AoCStream, FPGA 2023 poster](https://arxiv.org/abs/2212.11438); already present in the starting RTL.
+- **Share BRAM depth between images:** put same-boundary image slots in separate address regions of one read/one write RAM — your suggestion, implemented within [UG573's physical port limits](https://docs.amd.com/r/en-US/ug573-ultrascale-memory-resources/Block-RAM-Summary).
+- **Cheap bank addressing:** concatenate slot and local address using power-of-two strides, trading padding for simple address logic — ordinary hardware engineering.
+- **Small memories in LUTs:** move shallow biases and tiny FC input buffers out of block RAM, preserving synchronous latency at an LUT/FF cost — our mapping policy motivated by [memory-fragmentation analysis, GECCO 2020](https://arxiv.org/abs/2003.12449).
+- **Selective weight mapping:** also use distributed Conv1/Conv2/FC2 weights while retaining large Conv3/FC1 weight memories in BRAM — our policy informed by [memory packing, FPT 2020](https://arxiv.org/abs/2011.07317), without its faster-clock/FIFO mechanism.
+- **Balance parallelism:** use P=8 and factors 5/8/3 to reduce Conv3 compute/storage while three slots preserve the measured 4,176-cycle interval — per-layer resource/performance balancing from [FINN-R, TRETS 2018](https://arxiv.org/abs/1809.04570).
+- **Backpressure and reset:** expose input readiness, hold results until accepted, and cancel slot ownership on reset — ordinary streaming-interface correctness.
+- **Retain upstream constant-multiply removal:** keep `MULT_IS_ONE` from `5758b98`, replacing multiplication by one with sign extension at unchanged pipeline latency — ordinary strength reduction, credited to upstream rather than this work.
+- **Preserve model values:** keep INT8/INT32 arithmetic and repack existing ROMs when changing factors instead of changing weights or retraining — ordinary layout conversion, checked against independent ROM generation.
+- **Measure real steady state:** check 100 distinct images, wraparound, stalls, reset, intermediate tensors, and every logit; use matched full-range weight controls to expose fixture-dependent synthesis — experimental controls, not a paper-derived algorithm.
+
+## Deferred ideas: one-line reasons
+
+- **Faster-clock memory packing:** [FCMP, FPT 2020](https://arxiv.org/abs/2011.07317) can exchange extra memory-clock bandwidth for fewer blocks, but needs clock/FIFO design and demonstrated timing margin; not implemented.
+- **Independent buffer allocation per boundary:** release input/Pool1 storage earlier to shorten lifetimes, but require more ownership bookkeeping and drain checks; deferred after simple sharing already proved useful.
+- **Smaller Conv3 factor 2:** tested functionally at 5/8/2, but its 4,581-cycle interval makes the serial tail the bottleneck; no synthesis-based whole-chip ranking is claimed for this candidate.
+- **Revisit LUT versus DSP MAC mapping:** after BRAM optimization makes LUTs the limit and upstream removes post-processing DSPs, evaluate moving some MACs into available DSPs; not implemented or measured in this memory/scheduling sweep.
+- **INT4, pruning, and compressed sparsity:** could reduce arithmetic/storage further but require separate model-accuracy validation; numerical changes are outside this implementation.
+
+## Earlier experiments and research notes
+
+The sections below preserve the historical proposals and measurements; “implemented” there describes the corresponding experiment, not necessarily a feature enabled in the current streaming RTL.
 
 ## Self
 

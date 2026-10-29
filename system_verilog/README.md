@@ -1,3 +1,5 @@
+> **Trained CNN update:** See [AudioCNN streaming, training and synthesis](README_AUDIO_STREAMING.md) and [the LeNet PNG pipeline command](README_LENET_STREAMING.md#trained-weights-and-the-image-pipeline-runner). WAV inference now uses trained weights by default.
+
 # SystemVerilog Deep Learning Accelerators
 
 ## Unified AI Inference Hardware Accelerator Wrapper (COL-8085)
@@ -256,7 +258,7 @@ pack model weights.
 ```bash
 bash system_verilog/run_lenet_pipeline.sh 8 5
 bash system_verilog/run_lenet_pipeline.sh 8 5 5 8 5
-bash system_verilog/run_lenet_pipeline.sh 8 8 8 8 8 3
+bash system_verilog/run_lenet_pipeline.sh 8 8 8 8 8
 ```
 
 This generates two different image fixtures with one set of weights, puts both
@@ -264,10 +266,10 @@ images in the pipeline, checks both pooled maps and logits in RTL, checks the
 transcript with Python, and prints first-image latency and A→B completion
 spacing. Run from the repository root. The strategy and buffer-bank schedule
 are documented in [the pipeline benchmark](LENET_BENCHMARK.md#pipeline-overlap-conv1-and-conv2).
-Arguments 3–5 select the Conv1/Conv2/Conv3 reduction factors separately;
-argument 6 selects Conv2 output-channel group parallelism. `8 8 8` is the
-current synthesis winner among the earlier pipeline configurations. Synthesis
-has not established its resource cost or clock frequency. The trained custom
+Arguments 3–5 select the Conv1/Conv2/Conv3 reduction factors separately.
+For the continuous image queue, packed activation memories, sustained-stream
+regression, and current synthesis comparisons, see
+[README_LENET_STREAMING.md](README_LENET_STREAMING.md). The trained custom
 image runner below still uses the 5/5/5 ROM layout; this sweep uses separate
 random-weight Python goldens for each reduction layout.
 
@@ -305,8 +307,14 @@ between results at `P=8, K_PAR=5`. Running two images serially through the
 current one-image pipeline would take 20,644 compute cycles; the older
 pre-pipeline design would take 26,132. These serial numbers omit input loading,
 whereas the 16,433-cycle observed interval includes loading B while A runs.
-The current top supports two images in flight; it has two banks and one queued
-`start` slot, so the script rejects a third path.
+Those cycle counts describe the historical two-image controller. The current
+runner accepts any positive number of image paths and recycles two image slots
+using input-ready and output-ready handshakes. The new controller adds one cycle
+to these first-image/steady-interval counts at 5/5/5. For three or more images,
+the Python checker reports minimum, mean, and maximum completion spacing.
+`IMAGE_SLOTS` can increase residency in RTL; the number of input paths need not
+match the number of physical slots. `LENET_ROM_DIR` optionally selects another
+directory of compatible P=8, K_PAR=5 ROMs with the same activation shifts.
 
 The trained model uses post-processing shifts C1=0, C2=2, C3=4, FC1=3. They
 are explicit `lenet` parameters; the existing synthetic-vector regressions

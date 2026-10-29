@@ -10,6 +10,7 @@ P = 16
 KP = 1      # conv reduction terms per ROM row, set from --kpar
 KP_BY_LAYER = {}
 RNG = None  # random fixture when --seed is given
+WEIGHT_BITS = None
 
 def pack(values, bits):
     mask = (1 << bits) - 1
@@ -34,7 +35,8 @@ def make_weights(name, kdim, out_c, seed, row_terms=None):
     matrix = [[0] * out_c for _ in range(kdim)]
     for k in range(kdim):
         for oc in range(out_c):
-            if RNG: matrix[k][oc] = RNG.randint(-2, 2)
+            if RNG:
+                matrix[k][oc] = RNG.randint(-(1 << (WEIGHT_BITS-1)), (1 << (WEIGHT_BITS-1))-1) if WEIGHT_BITS else RNG.randint(-2, 2)
             else: matrix[k][oc] = ((k * 3 + oc * 5 + seed) % 3) - 1
     def lanes(k, group):
         return [matrix[k][group*L+l] if k is not None and group*L+l < out_c else 0 for l in range(L)]
@@ -148,9 +150,12 @@ ap.add_argument("--c2-kpar",type=int)
 ap.add_argument("--c3-kpar",type=int)
 ap.add_argument("--line-buf",type=int,choices=(0,1),default=1,help="lenet LINE_BUF")
 ap.add_argument("--seed",type=int,help="random k-dependent weights and input")
+ap.add_argument("--weight-bits",type=int,choices=range(2,9),help="signed random weight width; omit for historical -2..2 fixture")
 ap.add_argument("--input-variant",type=int,default=0,
                 help="alternate deterministic image while keeping the same weights")
 args=ap.parse_args()
+WEIGHT_BITS=args.weight_bits
+if WEIGHT_BITS and args.seed is None: ap.error("--weight-bits requires --seed")
 P = args.p
 KP = args.kpar if args.line_buf else min(args.kpar, P+1)
 KP_BY_LAYER = {name: value for name, value in

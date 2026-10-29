@@ -1,5 +1,10 @@
 # LeNet RTL Optimization Plan
 
+The continuous-stream controller, packed image slots, measured memory-policy
+comparisons, and current design decisions are documented in
+[README_LENET_STREAMING.md](system_verilog/README_LENET_STREAMING.md).
+The experiments below retain their historical configuration and measurements.
+
 ## Scope
 
 This plan targets the repository's signed-INT8 LeNet inference path:
