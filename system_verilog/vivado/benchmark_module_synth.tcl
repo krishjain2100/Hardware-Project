@@ -149,7 +149,11 @@ if {$top eq "lenet"} {
 set manifest [open [file join $output_dir generics.txt] w]
 puts $manifest $generics
 close $manifest
-synth_design -top $top -part $part -generic $generics
+# benchmark_module_impl.tcl sets ::OOC to synthesize out of context (no I/O
+# buffers) before place and route.
+set synth_mode {}
+if {[info exists ::OOC] && $::OOC} { set synth_mode {-mode out_of_context} }
+synth_design -top $top -part $part -generic $generics {*}$synth_mode
 create_clock -name clk -period $clock_ns [get_ports clk]
 
 write_checkpoint -force [file join $output_dir post_synth.dcp]

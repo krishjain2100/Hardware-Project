@@ -43,9 +43,16 @@ module tb_unified_accelerator;
 
     always @(posedge clk) begin
         if (dut.wrap_state == dut.WRAP_RUN) begin
+            // progress heartbeat: reports only the model that is running
             if (dut.cycle_cnt % 20000 == 0 && dut.cycle_cnt > 0) begin
-                $display("  [DEBUG] Cycle %0d | model=%0d | audio_busy=%b audio_state=%0d lenet_state=%0d",
-                    dut.cycle_cnt, dut.active_model, dut.audio_busy, dut.u_audiocnn.state, dut.u_lenet.state);
+                case (dut.active_model)
+                    0: $display("  [PROGRESS] Cycle %0d | MLP running   | busy=%b", dut.cycle_cnt, dut.mlp_busy);
+                    1: $display("  [PROGRESS] Cycle %0d | LeNet running | busy=%b state=%0d", dut.cycle_cnt, dut.lenet_busy, dut.u_lenet.state);
+                    2: $display("  [PROGRESS] Cycle %0d | Audio running | busy=%b state=%0d", dut.cycle_cnt, dut.audio_busy, dut.u_audiocnn.state);
+                    3: $display("  [PROGRESS] Cycle %0d | BERT running", dut.cycle_cnt);
+                    4: $display("  [PROGRESS] Cycle %0d | GPT running", dut.cycle_cnt);
+                    default: $display("  [PROGRESS] Cycle %0d | model=%0d", dut.cycle_cnt, dut.active_model);
+                endcase
             end
         end
     end
@@ -261,7 +268,24 @@ module tb_unified_accelerator;
         $display("BERT Completed in %0d cycles.", total_cycles);
         $display("Prediction: %0d (%s)", pred_class, (pred_class == 1) ? "POSITIVE" : "NEGATIVE");
         $display("Logit Neg: %0d | Logit Pos: %0d", $signed(class_logits[0]), $signed(class_logits[1]));
-        $display("[PASS] BERT Transformer execution complete!");
+        // compare with the Python integer golden for the default input
+        if (tok_file == "system_verilog/mem/bert/input_tokens.mem") begin
+            logic signed [31:0] golden [0:1];
+            logic               golden_pred;
+            $readmemh("system_verilog/mem/bert/expected_logits.mem", golden);
+            golden_pred = (golden[1] > golden[0]);
+            if ($signed(class_logits[0]) !== golden[0] || $signed(class_logits[1]) !== golden[1]
+                || pred_class !== golden_pred) begin
+                $error("[FAIL] BERT logits [%0d, %0d] do not match Python golden [%0d, %0d]!",
+                       $signed(class_logits[0]), $signed(class_logits[1]), golden[0], golden[1]);
+                errors++;
+            end else begin
+                $display("[PASS] BERT bit-exact match with Python golden logits [%0d, %0d]!",
+                         golden[0], golden[1]);
+            end
+        end else begin
+            $display("[INFO] Custom BERT input: no golden to compare against.");
+        end
     endtask
 
     task automatic test_gpt();
@@ -336,14 +360,18 @@ module tb_unified_accelerator;
         repeat (4) @(negedge clk);
         reset = 0;
 
-        if ($value$plusargs("MODEL=%s", run_only)) begin
+        if ($value$plusargs("MODEL=%s", run_only) && run_only != "all") begin
             $display("Filter requested: MODEL=%s", run_only);
             if (run_only == "mlp")       test_mlp();
             else if (run_only == "lenet") test_lenet();
             else if (run_only == "audio") test_audiocnn();
             else if (run_only == "bert")  test_bert();
             else if (run_only == "gpt")   test_gpt();
-            else $display("Unknown model filter: %s", run_only);
+            else begin
+                // an unknown name must not end in "ALL ... PASSED" with nothing run
+                $error("[FAIL] Unknown model filter: %s (use mlp, lenet, audio, bert, gpt or all)", run_only);
+                errors++;
+            end
         end else begin
             // Run all 5 workloads sequentially with inter-workload resets
             test_mlp();

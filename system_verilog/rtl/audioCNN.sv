@@ -36,7 +36,6 @@ module audioCNN #(
     typedef enum logic [3:0] {IDLE,CONV_START,CONV_RUN,CONV_DRAIN,
       FL_START,FL_RUN,F1_START,F1_RUN,F2_START,F2_RUN,FINISH,WAIT_LOW} state_t;
     state_t state;
-    assign busy=|allocated;
     assign done=(state==FINISH);
     localparam int BANK_AW=(IMAGE_SLOTS>1)?$clog2(IMAGE_SLOTS):1;
     localparam B_STYLE=(MEMORY_OPT>=1)?"distributed":"block";
@@ -47,6 +46,7 @@ module audioCNN #(
     endfunction
     logic [BANK_AW-1:0] write_bank,c1_next,c2_next,tail_next,c1_bank,c2_bank,tail_bank;
     logic [IMAGE_SLOTS-1:0] allocated,c1_pending,c2_pending,tail_pending;
+    assign busy=|allocated;   // after its declaration
     logic [31:0] sample_ids[IMAGE_SLOTS];
     logic [31:0] accept_id;
     logic accept,retire,c1_running,c2_running,c1_seen,c2_seen,c1_drained,c2_drained;

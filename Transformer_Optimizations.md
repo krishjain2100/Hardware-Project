@@ -59,6 +59,7 @@ and 210 DSP of that, so the **two transformers use roughly 90% of the LUTs and
 | **T10** | Register the LayerNorm / softmax reductions (adder trees) | `layernorm.sv`, `softmax.sv` | Yes | +1–2 per call | Fmax: removes 64-input and 32-input single-cycle reductions | ☑ measured |
 | **T11** | Share one X input RAM across the 4 heads | `mhsa_core.sv`, `attention_core.sv` | Yes | 0 | −1.5 BRAM per model (<1%); BRAM is not the limit, so no throughput change | ☐ |
 | **T12** | Multi-cycle softmax divider (3 cycles, 8 quotient bits per cycle) | `softmax.sv` | Yes | +2 per softmax call | Measured: both models meet 100 MHz post-synthesis (102.3 MHz), LUT −12% | ☑ measured |
+| **T12b** | `DIV_CYCLES = 4`: 6 quotient bits per cycle instead of 8 | `softmax.sv` | Yes | +1 per softmax call | Measured: post-synthesis WNS +2.46 ns, LUT −4.4%; **routed: BERT 110.9 MHz, GPT 120.9 MHz** | ☑ measured (current default) |
 
 "Bit-exact" means the RTL must still produce the same BERT logits and GPT tokens
 as the integer golden, and the LayerNorm/Softmax unit tests must still pass 80/80.
@@ -111,7 +112,8 @@ part (`xcu250-figd2104-2L-e`), 10 ns clock, `P=16` and weight files for every ro
 | +T2ff q pipeline | BERT | 134,072 | 43,021 | 166 | 640 | −12.906 | 22.906 | 43.66 | 97,753 | 2.239 | −28.5% | −12 | −70.6% |
 | +T9 classifier tree | BERT | 132,595 | 43,338 | 166 | 640 | −6.047 | 16.047 | 62.32 | 97,754 | 1.569 | −29.3% | −12 | −70.6% |
 | +Refactor (no functional change) | BERT | 132,591 | 43,468 | 166 | 640 | −6.074 | 16.074 | 62.21 | 97,754 | 1.571 | −29.3% | −12 | −70.6% |
-| **+T12 divider (final)** | BERT | 116,619 | 46,231 | 166 | 640 | +0.227 | 9.773 | 102.32 | 97,820 | 0.956 | **−37.8%** | −12 | **−70.6%** |
+| +T12 divider | BERT | 116,619 | 46,231 | 166 | 640 | +0.227 | 9.773 | 102.32 | 97,820 | 0.956 | −37.8% | −12 | −70.6% |
+| **+T12b DIV_CYCLES=4 (final)** | BERT | 111,495 | 46,354 | 166 | 640 | +2.463 | 7.537 | 132.68 | 97,853 | 0.738 | **−40.6%** | −12 | **−70.6%** |
 | T4 LUTRAM (reverted; on T2ff) | BERT | 138,370 | 47,040 | 93 | 640 | −12.906 | 22.906 | 43.66 | 97,753 | 2.239 | −26.2% | −85 | −70.6% |
 | T0 baseline | GPT | 284,092 | 51,828 | 164.5 | 2,176 | −24.148 | 34.148 | 29.28 | 72,390 | 2.472 | — | — | — |
 | T1 softmax div | GPT | 225,221 | 51,096 | 164.5 | 2,176 | −24.258 | 34.258 | 29.19 | 72,390 | 2.480 | −20.7% | 0 | 0 |
@@ -121,11 +123,12 @@ part (`xcu250-figd2104-2L-e`), 10 ns clock, `P=16` and weight files for every ro
 | T1–T3+T8+T5+T10 scores/trees | GPT | 129,314 | 58,492 | 152.5 | 448 | −6.097 | 16.097 | 62.12 | 72,465 | 1.166 | −54.5% | −12 | −79.4% |
 | +T2ff q pipeline | GPT | 129,405 | 44,477 | 152.5 | 448 | −6.046 | 16.046 | 62.32 | 72,465 | 1.163 | −54.4% | −12 | −79.4% |
 | +Refactor (no functional change) | GPT | 130,271 | 44,610 | 152.5 | 448 | −6.074 | 16.074 | 62.21 | 72,465 | 1.165 | −54.1% | −12 | −79.4% |
-| **+T12 divider (final)** | GPT | 113,978 | 47,365 | 152.5 | 448 | +0.227 | 9.773 | 102.32 | 72,505 | 0.709 | **−59.9%** | −12 | **−79.4%** |
+| +T12 divider | GPT | 113,978 | 47,365 | 152.5 | 448 | +0.227 | 9.773 | 102.32 | 72,505 | 0.709 | −59.9% | −12 | −79.4% |
+| **+T12b DIV_CYCLES=4 (final)** | GPT | 108,901 | 47,493 | 152.5 | 448 | +2.463 | 7.537 | 132.68 | 72,525 | 0.547 | **−61.7%** | −12 | **−79.4%** |
 | T4 LUTRAM (reverted; on T2ff) | GPT | 133,896 | 48,944 | 79.5 | 448 | −6.046 | 16.046 | 62.32 | 72,465 | 1.163 | −52.9% | −85 | −79.4% |
 
 Measured on `vivado.cse.iitd.ac.in`, Vivado 2022.1, `xcu250-figd2104-2L-e`, 10 ns,
-`P=16`, source `54a578a` plus the listed changes. Rows are cumulative; the T4 rows were measured on T2ff and then reverted. The full LeNet-style observation tables for every step (T0–T12) are in
+`P=16`, source `54a578a` plus the listed changes. Rows are cumulative; the T4 rows were measured on T2ff and then reverted. The full LeNet-style observation tables for every step (T0–T12b, plus routed results) are in
 `system_verilog/TRANSFORMER_BENCHMARK.md`. The current
 BERT weights give logits `[-41670, 31127]`. The `[-3124, 4795]` in `BENCHMARKS.md`
 comes from an earlier export.
@@ -145,8 +148,9 @@ comes from an earlier export.
 - **Critical path:** T0–T8 all stop at the softmax `STEP1_MAX_SUB` 32-lane serial
   max (130–157 logic levels, ~35 ns). T5 + T10 remove it. The next walls are BERT's
   classifier sum (fixed by T9) and the single-cycle softmax divide (fixed by T12).
-  **After T12 both models meet 100 MHz post-synthesis** (WNS +0.227 ns, 102.3 MHz);
-  the worst path is one 8-step divider stage (26 levels, 9.6 ns).
+  **After T12 both models meet 100 MHz post-synthesis** (WNS +0.227 ns, 102.3 MHz).
+  T12b (`DIV_CYCLES = 4`) raises that to +2.463 ns, and **place and route confirms it:
+  BERT +0.982 ns (110.9 MHz), GPT +1.726 ns (120.9 MHz)**, hold met, fully routed.
 - **T2ff:** pipelining only the 8-bit `q` in `post_proc` recovers the FFs from T2
   (BERT −17.6%, GPT −24.0%).
 - **Refactor:** resource-neutral (LUT −4 BERT, +866 GPT; WNS within 0.03 ns).
@@ -450,8 +454,13 @@ replication limit.
 | BERT | 132,591 → 116,619 (−12.0%) | −6.074 → **+0.227** | 62.2 → **102.3** | one 8-step divider stage: 26 levels, 9.6 ns |
 | GPT | 130,271 → 113,978 (−12.5%) | −6.074 → **+0.227** | 62.2 → **102.3** | same |
 
-The +0.227 ns margin is a pre-route estimate. If routed timing misses, setting
-`DIV_CYCLES = 4` (6 steps per cycle) adds one more cycle per call for more margin.
+The +0.227 ns margin was a pre-route estimate. Routing costs 0.7–1.5 ns on these designs, so it
+would very likely not have held. **The default is now `DIV_CYCLES = 4` (T12b):** 6 steps per cycle
+and one more cycle per softmax call (BERT +33, GPT +2 per token). It also uses about 4.4% fewer
+LUTs. Post-synthesis WNS is +2.463 ns, and **after place and route (out of context) both models
+meet 100 MHz**: BERT +0.982 ns (110.9 MHz) and GPT +1.726 ns (120.9 MHz), with hold met and 0
+routing errors. BERT's routed worst path is the `layer_id` fan-out to the LayerNorms (97%
+routing); GPT's is still a divider stage.
 
 ---
 

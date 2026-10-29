@@ -32,7 +32,7 @@ module softmax #(
     parameter int EXP_ROM_DEPTH   = 256,    // Depth of exponential lookup table
     parameter real EXP_STEP_SIZE  = 0.125,  // Score LSB represented by one ROM address
     parameter int DIV_SCALE_BITS  = 15,     // Fixed-point division scale (1.0 = 2^15 = 32768)
-    parameter int DIV_CYCLES      = 3,      // Cycles per division (quotient bits split evenly)
+    parameter int DIV_CYCLES      = 4,      // Cycles per division (quotient bits split evenly)
     // post_proc requantization parameters:
     // MULT=127 and SHIFT=15 scale (quotient * 127) >>> 15 to INT8 [0, 127]
     parameter logic signed [16:0] MULT  = 17'sd127,
