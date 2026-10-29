@@ -1,4 +1,5 @@
-// Compile-time selector. MATMUL_IMPL=1 selects scalar v1; 2 selects vector v2.
+// Compile-time selector. Only MATMUL_IMPL=2 (vector matmul_v2) is implemented;
+// any other value stops elaboration.
 module matmul #(
     parameter int MATMUL_IMPL = 2,
     parameter int P = 16,

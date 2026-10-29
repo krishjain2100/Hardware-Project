@@ -65,6 +65,7 @@ logic signed [P-1:0][7:0]  out_data_q;
 
 attention_core #(
     .SEQ_LEN(SEQ_LEN), .D_MODEL(D_MODEL), .D_K(D_K), .D_V(D_V), .P(P),
+    .NUM_HEADS(1), .NUM_LAYERS(1),
     .PROJ_MULT(PROJ_MULT), .PROJ_SHIFT(PROJ_SHIFT), .SCALE_SHIFT(SCALE_SHIFT),
     .WQ_FILE(WQ_FILE), .WK_FILE(WK_FILE), .WV_FILE(WV_FILE)
 ) dut (

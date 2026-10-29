@@ -93,6 +93,9 @@ module embedding_layer #(
         .clk, .row_addr(pos_rom_addr), .row_data(pos_vec)
     );
 
+    logic signed [P-1:0][7:0] tok_pos_sum;
+    sat_add_i8 #(.P(P)) u_tok_pos_add (.a(token_vec), .b(pos_vec), .y(tok_pos_sum));
+
     // ─── LayerNorm Instance ─────────────────────────────────────────────────
     logic                            ln_start, ln_busy, ln_done;
     logic [D_MODEL-1:0]              ln_in_mask;
@@ -105,6 +108,7 @@ module embedding_layer #(
     layernorm #(
         .D(D_MODEL),
         .P(D_MODEL),
+        .NUM_LAYERS(1),   // one embedding LayerNorm, not layer-folded
         .MULT(LN_MULT),
         .SHIFT(LN_SHIFT),
         .GAMMA_FILE(LN_GAMMA_FILE),
@@ -198,16 +202,8 @@ module embedding_layer #(
 
                 ADD_STAGE: begin
                     // Add token_vec + pos_vec with saturation
-                    for (int l = 0; l < P; l++) begin
-                        logic signed [8:0] s;
-                        s = $signed(token_vec[l]) + $signed(pos_vec[l]);
-                        if (s > 9'sd127)
-                            row_accum[grp_cnt * P + l] <= 8'sd127;
-                        else if (s < -9'sd128)
-                            row_accum[grp_cnt * P + l] <= -8'sd128;
-                        else
-                            row_accum[grp_cnt * P + l] <= s[7:0];
-                    end
+                    for (int l = 0; l < P; l++)
+                        row_accum[grp_cnt * P + l] <= tok_pos_sum[l];
 
                     if (grp_cnt + 1 < DM_GROUPS) begin
                         grp_cnt <= grp_cnt + 1;

@@ -30,7 +30,7 @@ iverilog -g2012 -I include -s tb_embedding \
     "-Ptb_embedding.GOLDEN_FILE=\"$OUTDIR/emb_x_golden.hex\"" \
     -o /tmp/tb_embedding_sim.vvp \
     tb/tb_embedding.sv \
-    rtl/embedding.sv rtl/layernorm.sv rtl/rsqrt_rom.sv rtl/post_proc.sv rtl/packed_row_rom.sv rtl/bram.sv
+    rtl/embedding_layer.sv rtl/sat_add_i8.sv rtl/layernorm.sv rtl/tree_sum.sv rtl/rsqrt_rom.sv rtl/post_proc.sv rtl/packed_row_rom.sv rtl/bram.sv
 
 echo "==> 3. Running Self-Checking Embedding Simulation"
 vvp /tmp/tb_embedding_sim.vvp

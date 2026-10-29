@@ -12,7 +12,7 @@ echo "==> 2. Compiling classifier_head RTL & Testbench"
 iverilog -g2012 -I include -s tb_classifier_head \
     -o /tmp/tb_classifier_sim.vvp \
     tb/tb_classifier_head.sv \
-    rtl/classifier_head.sv
+    rtl/classifier_head.sv rtl/tree_sum.sv
 
 echo "==> 3. Running Self-Checking Classifier Simulation"
 vvp /tmp/tb_classifier_sim.vvp

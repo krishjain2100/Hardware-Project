@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
 
-// Self-checking testbench shared by matmul_v1 and matmul_v2.
+// Self-checking testbench for matmul (the matmul_v2 implementation).
 module tb_matmul;
     parameter int MATMUL_IMPL = 2;
     parameter int P = 4;

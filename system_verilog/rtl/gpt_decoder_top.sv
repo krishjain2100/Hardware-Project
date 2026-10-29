@@ -11,7 +11,7 @@
 //       1. kv_cache_en = 0: Full Sequence Recomputation (re-embeds and recomputes all tokens)
 //       2. kv_cache_en = 1: KV-Cache Fast Decode (1-token incremental step, O(1) per token)
 //   - On-chip Embedding Layer (token + learned positional + LayerNorm)
-//   - Single Reused Physical Decoder Block (Layer 0 & Layer 1 folded)
+//   - Single Reused Physical Block (transformer_block.sv, CAUSAL=1; Layer 0 & Layer 1 folded)
 //   - Language Model Head (lm_head.sv) with matmul_v2 and streaming argmax
 //   - Built-in hardware cycle counter for benchmarking speedup
 // ============================================================================
@@ -200,7 +200,8 @@ module gpt_decoder_top #(
     logic signed [P-1:0][31:0] dec_out_data;
     logic signed [P-1:0][7:0]  dec_out_data_q;
 
-    decoder_block #(
+    transformer_block #(
+        .CAUSAL(1'b1),
         .SEQ_LEN(SEQ_LEN),
         .D_MODEL(D_MODEL),
         .NUM_HEADS(NUM_HEADS),

@@ -139,32 +139,16 @@ module lm_head #(
     end
 
     // ─── Intra-group Argmax Tree (registered) ───────────────────────────────
-    // Pairwise tree; the higher-index side wins only when strictly greater,
-    // so ties resolve to the lowest index exactly as the serial scan did.
+    // tree_argmax keeps the serial scan's tie rule: the lowest index wins.
     logic signed [31:0] grp_best_logit;
     logic [15:0]        grp_best_idx;
+    logic [LP-1:0]      grp_best_lane;
 
-    always_comb begin
-        logic signed [31:0] val [P];
-        logic [15:0]        idx [P];
-        logic               ok  [P];
-        for (int l = 0; l < P; l++) begin
-            val[l] = s1_logit[l];
-            idx[l] = s1_base + 16'(l);
-            ok[l]  = s1_ok[l];
-        end
-        for (int st = 1; st < P; st = st * 2) begin
-            for (int i = 0; i + st < P; i = i + 2 * st) begin
-                if (ok[i + st] && (!ok[i] || (val[i + st] > val[i]))) begin
-                    val[i] = val[i + st];
-                    idx[i] = idx[i + st];
-                    ok[i]  = 1'b1;
-                end
-            end
-        end
-        grp_best_logit = val[0];
-        grp_best_idx   = idx[0];
-    end
+    tree_argmax #(.N(P), .W(32), .IW(LP)) u_argmax (
+        .val(s1_logit), .ok(s1_ok),
+        .max_val(grp_best_logit), .max_idx(grp_best_lane), .max_ok()
+    );
+    assign grp_best_idx = s1_base + 16'(grp_best_lane);
 
     logic               s2_valid;
     logic signed [31:0] s2_best_logit;

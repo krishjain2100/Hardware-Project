@@ -19,6 +19,7 @@ iverilog -g2012 -s tb_layernorm \
     -o /tmp/tb_layernorm.vvp \
     tb/tb_layernorm.sv \
     rtl/layernorm.sv \
+    rtl/tree_sum.sv \
     rtl/rsqrt_rom.sv \
     rtl/post_proc.sv
 
@@ -32,6 +33,8 @@ iverilog -g2012 -s tb_softmax \
     -o /tmp/tb_softmax.vvp \
     tb/tb_softmax.sv \
     rtl/softmax.sv \
+    rtl/tree_sum.sv \
+    rtl/tree_argmax.sv \
     rtl/exp_rom.sv \
     rtl/post_proc.sv
 

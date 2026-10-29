@@ -52,6 +52,7 @@ module tb_mhsa #(
         .D_K(D_K),
         .D_V(D_V),
         .P(P),
+        .NUM_LAYERS(1),
         .PROJ_MULT(PROJ_MULT),
         .PROJ_SHIFT(PROJ_SHIFT),
         .SCALE_SHIFT(SCALE_SHIFT),
@@ -80,6 +81,7 @@ module tb_mhsa #(
 
     // Flat memories for loading X and Golden reference
     localparam int TOTAL_ELEMENTS = SEQ_LEN * D_MODEL;
+    localparam int SCORE_RAW_W    = $clog2(D_K * 16384 + 1) + 1;  // matches attention_core
     logic signed [7:0] x_mem      [0:TOTAL_ELEMENTS-1];
     logic signed [7:0] y_golden   [0:TOTAL_ELEMENTS-1];
 
@@ -160,6 +162,10 @@ module tb_mhsa #(
         $display("mhsa_core finished in %0d cycles with %0d output groups emitted.",
                  cyc_cnt, valid_groups);
 
+`ifdef MHSA_DEBUG
+        // Debug only (compile with -DMHSA_DEBUG): peeks inside head 0's
+        // memories, so it is excluded by default to keep the test independent
+        // of attention_core's internal names and layouts.
         $display("RTL Q0 row 0: %0d %0d %0d %0d %0d %0d %0d %0d",
             $signed(dut.gen_heads[0].u_head.u_q.myBram.memory[0][7:0]),
             $signed(dut.gen_heads[0].u_head.u_q.myBram.memory[0][15:8]),
@@ -191,12 +197,13 @@ module tb_mhsa #(
             $signed(dut.gen_heads[0].u_head.u_v.myBram.memory[0][63:56]));
 
         $display("RTL S0 raw scores in score_ram row 0:");
-        for (int i = 0; i < 16; i++) $write("%0d ", $signed(dut.gen_heads[0].u_head.u_score_ram.myBram.memory[0][i*32 +: 32]));
+        for (int i = 0; i < 16; i++) $write("%0d ", $signed(dut.gen_heads[0].u_head.u_score_ram.myBram.memory[0][i*SCORE_RAW_W +: SCORE_RAW_W]));
         $write("\n");
 
         $display("RTL A0 all 16 elements row 0:");
         for (int i = 0; i < 16; i++) $write("%0d ", $signed(dut.gen_heads[0].u_head.u_a.myBram.memory[0][i*8 +: 8]));
         $write("\n");
+`endif
 
         $display("RTL A0 all 16 elements row 1:");
         for (int i = 0; i < 16; i++) $write("%0d ", $signed(dut.gen_heads[0].u_head.u_a.myBram.memory[1][i*8 +: 8]));

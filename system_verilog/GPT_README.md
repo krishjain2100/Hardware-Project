@@ -47,7 +47,7 @@ All model and hardware dimensions are power-of-two values chosen so that layer n
 | **Attention Heads** | $H$ | `4` | Parallel multi-head self-attention processing ($d_k = 16, d_v = 16$). |
 | **Head Dimension** | $d_k, d_v$ | `16` | $\sqrt{d_k} = \sqrt{16} = 4 \implies$ exact `>>> 2` arithmetic right shift. |
 | **FFN Expansion** | $d_{ff}$ | `256` | $4 \times d$ hidden expansion with saturating ReLU activation. |
-| **Decoder Layers** | $L$ | `2` | 2 logical layers folded onto **1 physical `decoder_block`**. |
+| **Decoder Layers** | $L$ | `2` | 2 logical layers folded onto **1 physical `transformer_block`** (`CAUSAL=1`). |
 | **Vector Parallelism** | $P$ | `16` | SIMD execution lanes (16 parallel MACs and byte lanes). |
 | **Special Tokens** | — | `0..3` | `0`: `<pad>`, `1`: `<unk>`, `2`: `<bos>`, `3`: `<eos>` |
 
@@ -91,10 +91,10 @@ graph TD
     Prompt[Prompt Token IDs] -->|cur_pos = 0..P_LEN-1| EMB[embedding_layer: Token + Pos + LN]
     EMB -->|Single token or full seq| BUF_A[Ping-Pong Activation BUF_A]
     
-    subgraph Folded Decoder Core [decoder_block.sv - Layer Folded]
-        BUF_A -->|layer_id = 0| DEC_L0[decoder_block: MHSA + LN1 + FFN + LN2]
+    subgraph Folded Decoder Core [transformer_block.sv - CAUSAL=1, Layer Folded]
+        BUF_A -->|layer_id = 0| DEC_L0[transformer_block: MHSA + LN1 + FFN + LN2]
         DEC_L0 -->|Write intermediate| BUF_B[Ping-Pong Activation BUF_B]
-        BUF_B -->|layer_id = 1| DEC_L1[decoder_block: MHSA + LN1 + FFN + LN2]
+        BUF_B -->|layer_id = 1| DEC_L1[transformer_block: MHSA + LN1 + FFN + LN2]
         DEC_L1 -->|Write final rep| BUF_A
     end
 
@@ -116,8 +116,8 @@ graph TD
 ### Top-Level FSM States:
 1. **`S_IDLE`**: Latches prompt tokens, resets cycle counter, and initializes `cur_pos` (starts at `0` for KV-cache prefill).
 2. **`S_INIT_POS` / `S_EMBED`**: Runs [`embedding_layer.sv`](rtl/embedding_layer.sv). In KV-cache mode, fetches, normalizes, and emits only the single row `cur_pos` at `out_row = 0`.
-3. **`S_DEC_L0_LD` $\to$ `S_DEC_L0`**: Loads activations into [`decoder_block.sv`](rtl/decoder_block.sv) and executes Layer 0 with `layer_id = 0`.
-4. **`S_DEC_L1_LD` $\to$ `S_DEC_L1`**: Streams Layer 0 output into [`decoder_block.sv`](rtl/decoder_block.sv) with `layer_id = 1`. During prompt prefill, skips LM Head and advances `cur_pos`.
+3. **`S_DEC_L0_LD` $\to$ `S_DEC_L0`**: Loads activations into [`transformer_block.sv`](rtl/transformer_block.sv) and executes Layer 0 with `layer_id = 0`.
+4. **`S_DEC_L1_LD` $\to$ `S_DEC_L1`**: Streams Layer 0 output into [`transformer_block.sv`](rtl/transformer_block.sv) with `layer_id = 1`. During prompt prefill, skips LM Head and advances `cur_pos`.
 5. **`S_LM_HEAD_LD` $\to$ `S_LM_HEAD`**: Passes the final layer's representation vector into [`lm_head.sv`](rtl/lm_head.sv) to compute vocabulary logits and extract `argmax`.
 6. **`S_STEP_TOKEN` $\to$ `S_ADVANCE_POS`**: Appends predicted `next_token_id` into `token_id_mem[cur_pos + 1]`, increments `cur_pos`, and launches the next single-token decode step.
 7. **`S_DONE`**: Generation complete; asserts `ap_done` and outputs complete token sequence.
@@ -160,9 +160,9 @@ sm_in_mask[i] <= (i < SEQ_LEN) && (!is_causal || (i <= cur_pos));
 ### 5.5 Single-Row Execution Across Core Modules
 When `kv_cache_en = 1`, all subsequent modules operate on $m\_dim = 1$:
 * `u_matmul_wo` in [`mhsa_core.sv`](rtl/mhsa_core.sv): $1 \times 64 \cdot 64 \times 64$
-* LayerNorm 1 in [`decoder_block.sv`](rtl/decoder_block.sv): 1 row ($D=64$)
+* LayerNorm 1 in [`transformer_block.sv`](rtl/transformer_block.sv): 1 row ($D=64$)
 * `u_ffn` in [`ffn_core.sv`](rtl/ffn_core.sv): $1 \times 64 \cdot 64 \times 256 \to 1 \times 256 \cdot 256 \times 64$
-* LayerNorm 2 in [`decoder_block.sv`](rtl/decoder_block.sv): 1 row ($D=64$)
+* LayerNorm 2 in [`transformer_block.sv`](rtl/transformer_block.sv): 1 row ($D=64$)
 
 ---
 
@@ -171,7 +171,7 @@ When `kv_cache_en = 1`, all subsequent modules operate on $m\_dim = 1$:
 | Module | File | Function & Microarchitectural Details |
 | :--- | :--- | :--- |
 | **`gpt_decoder_top`** | [`rtl/gpt_decoder_top.sv`](rtl/gpt_decoder_top.sv) | Top-level controller managing prompt prefill, autoregressive loop, ping-pong RAMs, token ID memory, and simulation cycle counting. |
-| **`decoder_block`** | [`rtl/decoder_block.sv`](rtl/decoder_block.sv) | Transformer Decoder block folding Layer 0 & 1 onto one physical instance. Instantiates MHSA, FFN, and dual integer LayerNorms with residual adders. |
+| **`transformer_block`** | [`rtl/transformer_block.sv`](rtl/transformer_block.sv) | Transformer block (shared with BERT; `CAUSAL=1` here) folding Layer 0 & 1 onto one physical instance. Instantiates MHSA, FFN, and dual integer LayerNorms with residual adders. |
 | **`mhsa_core`** | [`rtl/mhsa_core.sv`](rtl/mhsa_core.sv) | Multi-Head Self-Attention wrapper that dispatches 4 heads through `attention_core`, followed by $W_O$ output projection. |
 | **`attention_core`** | [`rtl/attention_core.sv`](rtl/attention_core.sv) | Scaled dot-product attention engine with folded KV-cache BRAMs, causal softmax masking, single-group transpose, and attention-value accumulation. |
 | **`ffn_core`** | [`rtl/ffn_core.sv`](rtl/ffn_core.sv) | Two-layer feed-forward network ($64 \to 256 \to 64$) with signed saturating ReLU activation and $P=16$ SIMD lanes. |
@@ -261,7 +261,7 @@ system_verilog/
 │   └── gpt_params.svh             # Global dimensions, special tokens, fixed shifts/mults
 ├── rtl/
 │   ├── gpt_decoder_top.sv         # Top-level autoregressive wrapper & generation FSM
-│   ├── decoder_block.sv           # Layer-folded decoder block (MHSA + Residuals + FFN)
+│   ├── transformer_block.sv       # Layer-folded block shared with BERT (CAUSAL=1 here)
 │   ├── mhsa_core.sv               # Multi-head attention orchestrator & W_O projection
 │   ├── attention_core.sv          # Attention core with KV-cache BRAMs, causal softmax, & transpose
 │   ├── ffn_core.sv                # Feed-forward network (W1 -> ReLU -> W2)

@@ -19,13 +19,13 @@
 `timescale 1ns / 1ps
 
 module attention_core #(
-    parameter int SEQ_LEN         = 16,  // sequence length T
-    parameter int D_MODEL         = 16,  // input embedding dim
+    parameter int SEQ_LEN         = 32,  // sequence length T
+    parameter int D_MODEL         = 64,  // input embedding dim
     parameter int D_K             = 16,  // query/key projection dim
     parameter int D_V             = 16,  // value projection dim
     parameter int P               = 16,  // parallelism (power of 2)
-    parameter int NUM_LAYERS      = 1,   // number of logical encoder layers sharing ROM
-    parameter int NUM_HEADS       = 1,   // total attention heads per layer
+    parameter int NUM_LAYERS      = 2,   // number of logical layers sharing ROM
+    parameter int NUM_HEADS       = 4,   // total attention heads per layer
     parameter int HEAD_IDX        = 0,   // index of this head [0 .. NUM_HEADS-1]
     // Requantisation for Q, K, V projections (int32 -> int8)
     parameter logic signed [16:0] PROJ_MULT  = 17'sd1,
@@ -444,6 +444,13 @@ assign out_data_q   = pp_out_q;
 assign busy         = (state != IDLE);
 
 // ─── Main Sequencing FSM ──────────────────────────────────────────────────────
+// Matmul states (PROJ_Q/K/V, SCORES, ATTN_V) start the shared matmul once on
+// entry and latch its done; each state then only decides when to move on.
+logic mm_phase, mm_phase_done;
+assign mm_phase      = (state == PROJ_Q) || (state == PROJ_K) || (state == PROJ_V)
+                    || (state == SCORES) || (state == ATTN_V);
+assign mm_phase_done = mm_finished && !pp_busy;   // engine done and post_proc drained
+
 always_ff @(posedge clk) begin
     if (reset) begin
         state          <= IDLE;
@@ -471,6 +478,12 @@ always_ff @(posedge clk) begin
         done          <= 1'b0;
         a_we          <= 1'b0;
 
+        if (mm_phase && !mm_started) begin
+            mm_start   <= 1'b1;
+            mm_started <= 1'b1;
+        end
+        if (mm_phase && mm_done) mm_finished <= 1'b1;
+
         case (state)
 
             // ── IDLE ──────────────────────────────────────────────────────
@@ -485,49 +498,28 @@ always_ff @(posedge clk) begin
             end
 
             // ── PROJ_Q : Q = X · W_Q ──────────────────────────────────────
-            PROJ_Q: begin
-                if (!mm_started) begin
-                    mm_start   <= 1'b1;
-                    mm_started <= 1'b1;
-                end
-                if (mm_done) mm_finished <= 1'b1;
-                if (mm_finished && !pp_busy) begin
-                    state       <= PROJ_K;
-                    mm_started  <= 1'b0;
-                    mm_finished <= 1'b0;
-                end
+            PROJ_Q: if (mm_phase_done) begin
+                state       <= PROJ_K;
+                mm_started  <= 1'b0;
+                mm_finished <= 1'b0;
             end
 
             // ── PROJ_K : K = X · W_K ──────────────────────────────────────
-            PROJ_K: begin
-                if (!mm_started) begin
-                    mm_start   <= 1'b1;
-                    mm_started <= 1'b1;
-                end
-                if (mm_done) mm_finished <= 1'b1;
-                if (mm_finished && !pp_busy) begin
-                    state       <= PROJ_V;
-                    mm_started  <= 1'b0;
-                    mm_finished <= 1'b0;
-                end
+            PROJ_K: if (mm_phase_done) begin
+                state       <= PROJ_V;
+                mm_started  <= 1'b0;
+                mm_finished <= 1'b0;
             end
 
             // ── PROJ_V : V = X · W_V ──────────────────────────────────────
-            PROJ_V: begin
-                if (!mm_started) begin
-                    mm_start   <= 1'b1;
-                    mm_started <= 1'b1;
-                end
-                if (mm_done) mm_finished <= 1'b1;
-                if (mm_finished && !pp_busy) begin
-                    state       <= TRANSP_K;
-                    mm_started  <= 1'b0;
-                    mm_finished <= 1'b0;
-                    tk_g        <= kv_cache_en ? 16'(cur_pos >> LP) : 16'd0;
-                    tk_k_cnt    <= '0;
-                    tk_p_cnt    <= '0;
-                    tk_gather   <= '0;
-                end
+            PROJ_V: if (mm_phase_done) begin
+                state       <= TRANSP_K;
+                mm_started  <= 1'b0;
+                mm_finished <= 1'b0;
+                tk_g        <= kv_cache_en ? 16'(cur_pos >> LP) : 16'd0;
+                tk_k_cnt    <= '0;
+                tk_p_cnt    <= '0;
+                tk_gather   <= '0;
             end
 
             // ── TRANSP_K : K (row-packed) → KT (col-packed) ───────────────
@@ -555,18 +547,14 @@ always_ff @(posedge clk) begin
             end
 
             // ── SCORES : S = Q · Kᵀ ───────────────────────────────────────
-            SCORES: begin
-                if (!mm_started) begin
-                    mm_start   <= 1'b1;
-                    mm_started <= 1'b1;
-                end
-                if (mm_done) begin
-                    mm_started  <= 1'b0;
-                    state       <= SOFTMAX_STAGE;
-                    sm_row      <= '0;
-                    sm_grp      <= '0;
-                    sm_substate <= 3'd0;
-                end
+            // scores go straight to the score RAM (no post_proc), so leave on done
+            SCORES: if (mm_done) begin
+                mm_started  <= 1'b0;
+                mm_finished <= 1'b0;
+                state       <= SOFTMAX_STAGE;
+                sm_row      <= '0;
+                sm_grp      <= '0;
+                sm_substate <= 3'd0;
             end
 
             // ── SOFTMAX_STAGE : A = softmax(S >> SCALE_SHIFT) ─────────────
@@ -645,17 +633,10 @@ always_ff @(posedge clk) begin
             end
 
             // ── ATTN_V : O = A · V ────────────────────────────────────────
-            ATTN_V: begin
-                if (!mm_started) begin
-                    mm_start   <= 1'b1;
-                    mm_started <= 1'b1;
-                end
-                if (mm_done) mm_finished <= 1'b1;
-                if (mm_finished && !pp_busy) begin
-                    state       <= FINISH;
-                    mm_started  <= 1'b0;
-                    mm_finished <= 1'b0;
-                end
+            ATTN_V: if (mm_phase_done) begin
+                state       <= FINISH;
+                mm_started  <= 1'b0;
+                mm_finished <= 1'b0;
             end
 
             // ── FINISH ────────────────────────────────────────────────────

@@ -1,7 +1,8 @@
 // ============================================================================
 // tb_encoder_block.sv
 //
-// Self-checking testbench for complete Transformer Encoder Block (encoder_block.sv).
+// Self-checking testbench for the transformer block (transformer_block.sv) in
+// encoder mode (CAUSAL=0, one logical layer).
 // Loads inputs, weights, and biases from hex files, executes the RTL, and
 // rigorously compares all elements of output Y against the bit-exact golden reference.
 // ============================================================================
@@ -64,7 +65,9 @@ module tb_encoder_block #(
     logic                      busy;
     logic                      done;
 
-    encoder_block #(
+    transformer_block #(
+        .CAUSAL(1'b0),
+        .NUM_LAYERS(1),
         .SEQ_LEN(SEQ_LEN),
         .D_MODEL(D_MODEL),
         .NUM_HEADS(NUM_HEADS),

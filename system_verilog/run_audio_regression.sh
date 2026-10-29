@@ -36,7 +36,7 @@ iverilog -g2012 -Wall -Wno-timescale -I system_verilog/include -s tb_audio_cnn -
   -P tb_audio_cnn.C1_K_PAR="$C1_K_PAR" -P tb_audio_cnn.C2_K_PAR="$C2_K_PAR" \
   system_verilog/rtl/bram.sv system_verilog/rtl/reluElement.sv system_verilog/rtl/maxPoolElement.sv \
   system_verilog/rtl/packed_row_ram.sv system_verilog/rtl/packed_row_rom.sv \
-  system_verilog/rtl/mac_array.sv system_verilog/rtl/mac_tree_array.sv system_verilog/rtl/matmul_v1.sv system_verilog/rtl/matmul_v2.sv system_verilog/rtl/matmul.sv \
+  system_verilog/rtl/mac_array.sv system_verilog/rtl/mac_tree_array.sv system_verilog/rtl/matmul_v2.sv system_verilog/rtl/matmul.sv \
   system_verilog/rtl/addBias.sv system_verilog/rtl/post_proc.sv system_verilog/rtl/packedRelu.sv \
   system_verilog/rtl/packedMaxPool.sv system_verilog/rtl/poolWrapper.sv system_verilog/rtl/pool_stream.sv \
   system_verilog/rtl/packed_row_ram_rw.sv system_verilog/rtl/conv_line_buffer.sv system_verilog/rtl/convLayer.sv \

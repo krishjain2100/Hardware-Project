@@ -23,10 +23,9 @@ Resource usage depends on hardware that exists simultaneously. A block invoked r
 Important examples in this repository:
 
 - `unified_accelerator_top` physically contains one each of `mlp_net`, `lenet`, `audioCNN`, `bert_encoder_top`, and `gpt_decoder_top`.
-- BERT has multiple **logical** encoder layers folded onto one physical `encoder_block`; count that block once.
-- GPT has two **logical** decoder layers folded onto one physical `decoder_block`; count that block once.
-- A `decoder_block` contains one `mhsa_core`, two `layernorm` instances, one `ffn_core`, residual buffers, and control logic.
-- An `encoder_block` has the analogous physical structure.
+- BERT has multiple **logical** encoder layers folded onto one physical `transformer_block` (`CAUSAL=0`); count that block once.
+- GPT has two **logical** decoder layers folded onto one physical `transformer_block` (`CAUSAL=1`); count that block once.
+- A `transformer_block` contains one `mhsa_core`, two `ln_row_stage` instances (each wrapping one `layernorm`), one `ffn_core`, two `sat_add_i8` residual adders, residual buffers, and control logic.
 
 Confirm the current hierarchy in RTL before using these counts. Do not infer instance counts only from model dimensions such as `NUM_LAYERS`.
 
@@ -46,7 +45,7 @@ The preferred first cut for the unified accelerator is the five model tops:
 
 If a model top is still too large, replace only that row with a disjoint decomposition. For example, replace `gpt_decoder_top` with its embedding, one physical decoder block, LM head, and a separately estimated allowance for top-level buffers/control. Never add both a parent result and its child results.
 
-Prefer synthesizing a complete physical block such as `decoder_block` over summing every primitive. Vivado can share, trim, pack, or change memory inference across boundaries, so finer cuts usually increase estimation error.
+Prefer synthesizing a complete physical block such as `transformer_block` over summing every primitive. Vivado can share, trim, pack, or change memory inference across boundaries, so finer cuts usually increase estimation error.
 
 ## 4. Synthesize each selected block
 
@@ -73,7 +72,7 @@ Before accepting a result, verify:
 
 ### Parameter warning
 
-`benchmark_module_synth.tcl` currently overrides only `P`. This is exact only when the selected top's other defaults match its full-design instantiation. For example, standalone `ffn_core` defaults match the small BERT dimensions, not GPT's `D_MODEL=64` and `D_FF=256` configuration. For a non-default configuration, create a small synthesis-only wrapper that instantiates the module with the exact production parameters and synthesize that wrapper. Do not scale a default-sized result merely by parameter ratios unless it is explicitly presented as a rough estimate and validated.
+`benchmark_module_synth.tcl` overrides only `P` (and, for the model tops, the ROM files). This is exact only when the selected top's other defaults match its full-design instantiation. The transformer submodules (`attention_core`, `mhsa_core`, `ffn_core`, `layernorm`, `transformer_block`) now default to the shipped model shape (`SEQ_LEN=32`, `D_MODEL=64`, 4 heads, `D_FF=256`, 2 layers), but their weight-file parameters still default to empty, so a standalone run synthesizes empty ROMs. For a non-default configuration, or to include weights, create a small synthesis-only wrapper that instantiates the module with the exact production parameters and synthesize that wrapper. Do not scale a default-sized result merely by parameter ratios unless it is explicitly presented as a rough estimate and validated.
 
 ## 5. Extrapolate resources
 

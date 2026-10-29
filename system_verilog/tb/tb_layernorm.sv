@@ -41,6 +41,7 @@ module tb_layernorm;
     layernorm #(
         .D(D),
         .P(P),
+        .NUM_LAYERS(1),
         .EPSILON(EPSILON),
         .ROM_DEPTH(ROM_DEPTH),
         .MULT(MULT),

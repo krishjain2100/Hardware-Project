@@ -144,10 +144,13 @@ module tb_bert_encoder_top #(
                         $display("  DEBUG: cls_vec[0..7] = %0d, %0d, %0d, %0d, %0d, %0d, %0d, %0d",
                                  dut.cls_vec[0], dut.cls_vec[1], dut.cls_vec[2], dut.cls_vec[3],
                                  dut.cls_vec[4], dut.cls_vec[5], dut.cls_vec[6], dut.cls_vec[7]);
+`ifdef BERT_DEBUG
+                        // Debug only (compile with -DBERT_DEBUG): classifier internals
                         $display("  DEBUG: w_neg[0..3] = %0d, %0d, %0d, %0d",
                                  dut.u_cls_head.w_neg[0], dut.u_cls_head.w_neg[1], dut.u_cls_head.w_neg[2], dut.u_cls_head.w_neg[3]);
                         $display("  DEBUG: b_neg = %0d, b_pos = %0d",
                                  dut.u_cls_head.b_neg, dut.u_cls_head.b_pos);
+`endif
                         cls_start_cyc = total_cycles;
                     end
                     3'd7: begin

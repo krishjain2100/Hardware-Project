@@ -58,6 +58,7 @@ and 210 DSP of that, so the **two transformers use roughly 90% of the LUTs and
 | **T9** | Serialize the classifier dot product | `classifier_head.sv` | Yes | about +8, once | Removes up to 128 multipliers used once per inference | ☑ measured (BERT) |
 | **T10** | Register the LayerNorm / softmax reductions (adder trees) | `layernorm.sv`, `softmax.sv` | Yes | +1–2 per call | Fmax: removes 64-input and 32-input single-cycle reductions | ☑ measured |
 | **T11** | Share one X input RAM across the 4 heads | `mhsa_core.sv`, `attention_core.sv` | Yes | 0 | Small BRAM saving (3 × 2 KB per model) | ☐ |
+| **T12** | Multi-cycle softmax divider (3 cycles, 8 quotient bits per cycle) | `softmax.sv` | Yes | +2 per softmax call | Measured: both models meet 100 MHz post-synthesis (102.3 MHz), LUT −12% | ☑ measured |
 
 "Bit-exact" means the RTL must still produce the same BERT logits and GPT tokens
 as the integer golden, and the LayerNorm/Softmax unit tests must still pass 80/80.

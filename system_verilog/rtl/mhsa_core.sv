@@ -21,13 +21,13 @@
 `timescale 1ns / 1ps
 
 module mhsa_core #(
-    parameter int SEQ_LEN         = 16,  // Sequence length T
-    parameter int D_MODEL         = 16,  // Embedding hidden dimension
-    parameter int NUM_HEADS       = 2,   // Number of attention heads
+    parameter int SEQ_LEN         = 32,  // Sequence length T
+    parameter int D_MODEL         = 64,  // Embedding hidden dimension
+    parameter int NUM_HEADS       = 4,   // Number of attention heads
     parameter int D_K             = D_MODEL / NUM_HEADS, // Per-head key/query dim
     parameter int D_V             = D_MODEL / NUM_HEADS, // Per-head value dim
     parameter int P               = 16,  // Output channel parallelism (must be power of 2)
-    parameter int NUM_LAYERS      = 1,   // Number of logical encoder layers sharing ROM
+    parameter int NUM_LAYERS      = 2,   // Number of logical layers sharing ROM
     // Projection & attention scaling parameters
     parameter logic signed [16:0] PROJ_MULT  = 17'sd1,
     parameter logic        [5:0]  PROJ_SHIFT = 6'd0,

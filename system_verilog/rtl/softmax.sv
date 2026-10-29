@@ -11,9 +11,11 @@
 //     Maps negative integer indices to pre-scaled integers using an exponential
 //     ROM lookup table (exp_rom) where 1.0 is represented as 127.
 //   Step 3 (Summation & Division):
-//     Sums the exponents with an adder tree, performs fixed-point scaled
-//     division, and passes the resulting probability values into
-//     post_proc.sv for INT8 requantization and saturation.
+//     Sums the exponents with an adder tree, then divides (e_j << 15) by the
+//     sum with an iterative restoring divider (DIV_CYCLES cycles, an equal
+//     share of the quotient bits per cycle; exactly floor division), and
+//     passes the quotients into post_proc.sv for INT8 requantization and
+//     saturation.
 //
 // Widths:
 //   - Inputs: SCORE_WIDTH-bit signed scores; outputs: signed INT8.
@@ -30,6 +32,7 @@ module softmax #(
     parameter int EXP_ROM_DEPTH   = 256,    // Depth of exponential lookup table
     parameter real EXP_STEP_SIZE  = 0.125,  // Score LSB represented by one ROM address
     parameter int DIV_SCALE_BITS  = 15,     // Fixed-point division scale (1.0 = 2^15 = 32768)
+    parameter int DIV_CYCLES      = 3,      // Cycles per division (quotient bits split evenly)
     // post_proc requantization parameters:
     // MULT=127 and SHIFT=15 scale (quotient * 127) >>> 15 to INT8 [0, 127]
     parameter logic signed [16:0] MULT  = 17'sd127,
@@ -60,6 +63,13 @@ module softmax #(
     localparam int SUM_W = $clog2(P * 255 + 1);
     localparam int NUM_W = 8 + DIV_SCALE_BITS;
     localparam int QUO_W = DIV_SCALE_BITS + 1;
+    // Iterative divider: DIV_STEPS long-division steps per cycle. The
+    // numerator is padded to NUM_PW bits; leading zeros do not change the
+    // quotient, which always fits QUO_W bits.
+    localparam int DIV_STEPS = (NUM_W + DIV_CYCLES - 1) / DIV_CYCLES;
+    localparam int NUM_PW    = DIV_STEPS * DIV_CYCLES;
+    localparam int REM_W     = SUM_W + 1;
+    localparam int DCNT_W    = (DIV_CYCLES > 1) ? $clog2(DIV_CYCLES) : 1;
 
     // ─── Parallel Exponential ROM Lookup Tables ─────────────────────────────
     logic [P-1:0][EXP_AW-1:0] exp_rom_addr;
@@ -129,38 +139,62 @@ module softmax #(
 
     logic signed [P-1:0][SCORE_WIDTH-1:0] s_reg;
     logic [P-1:0]                         mask_reg;
-    logic [P-1:0][7:0]                    exp_vals;
     logic [SUM_W-1:0]                     exp_sum;
+
+    // ─── Iterative restoring divider state, one lane per score ──────────────
+    logic [P-1:0][NUM_PW-1:0] div_num;   // numerator bits not yet brought down (MSB first)
+    logic [P-1:0][REM_W-1:0]  div_rem;
+    logic [P-1:0][QUO_W-1:0]  div_q;
+    logic [DCNT_W-1:0]        div_cnt;
+    logic [P-1:0][NUM_PW-1:0] nx_num;
+    logic [P-1:0][REM_W-1:0]  nx_rem;
+    logic [P-1:0][QUO_W-1:0]  nx_q;
+
+    // DIV_STEPS steps of long division: bring down a bit, subtract if it fits.
+    // The remainder stays below exp_sum, so it fits SUM_W bits before each shift.
+    always_comb begin
+        for (int j = 0; j < P; j++) begin
+            logic [NUM_PW-1:0] nm;
+            logic [REM_W-1:0]  r;
+            logic [QUO_W-1:0]  q;
+            nm = div_num[j];
+            r  = div_rem[j];
+            q  = div_q[j];
+            for (int t = 0; t < DIV_STEPS; t++) begin
+                r  = {r[REM_W-2:0], nm[NUM_PW-1]};
+                nm = nm << 1;
+                if (r >= REM_W'(exp_sum)) begin
+                    r = r - REM_W'(exp_sum);
+                    q = {q[QUO_W-2:0], 1'b1};
+                end else begin
+                    q = {q[QUO_W-2:0], 1'b0};
+                end
+            end
+            nx_num[j] = nm;
+            nx_rem[j] = r;
+            nx_q[j]   = q;
+        end
+    end
     logic signed [SCORE_WIDTH-1:0]        max_reg;
 
     // Reductions are pairwise trees (log2(P) levels) rather than P-long chains.
-    // Max: masked lanes never win; the value is the same as a serial scan.
+    // Max over the active lanes; masked lanes never win.
+    logic signed [SCORE_WIDTH-1:0] max_val;
+    logic                          max_ok;
     logic signed [SCORE_WIDTH-1:0] tree_max;
-    always_comb begin
-        logic signed [SCORE_WIDTH-1:0] v [P];
-        logic                          ok [P];
-        for (int j = 0; j < P; j++) begin
-            v[j]  = s_reg[j];
-            ok[j] = mask_reg[j];
-        end
-        for (int st = 1; st < P; st = st * 2)
-            for (int i = 0; i + st < P; i = i + 2 * st)
-                if (ok[i + st] && (!ok[i] || (v[i + st] > v[i]))) begin
-                    v[i]  = v[i + st];
-                    ok[i] = 1'b1;
-                end
-        tree_max = ok[0] ? v[0] : '0;
-    end
+    tree_argmax #(.N(P), .W(SCORE_WIDTH)) u_max (
+        .val(s_reg), .ok(mask_reg), .max_val(max_val), .max_idx(), .max_ok(max_ok)
+    );
+    assign tree_max = max_ok ? max_val : '0;
 
-    logic [SUM_W-1:0] tree_sum;
-    always_comb begin
-        logic [SUM_W-1:0] t [P];
-        for (int j = 0; j < P; j++) t[j] = mask_reg[j] ? SUM_W'(exp_rom_out[j]) : '0;
-        for (int st = 1; st < P; st = st * 2)
-            for (int i = 0; i + st < P; i = i + 2 * st)
-                t[i] = t[i] + t[i + st];
-        tree_sum = t[0];
-    end
+    // Sum of the active lanes' exponents
+    logic [P-1:0][7:0] exp_masked;
+    logic [SUM_W-1:0]  tree_sum_out;
+    always_comb
+        for (int j = 0; j < P; j++) exp_masked[j] = mask_reg[j] ? exp_rom_out[j] : 8'd0;
+    tree_sum #(.N(P), .IN_W(8), .OUT_W(SUM_W), .SIGNED(1'b0)) u_sum (
+        .in(exp_masked), .sum(tree_sum_out)
+    );
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -175,8 +209,8 @@ module softmax #(
             exp_rom_addr  <= '0;
             s_reg         <= '0;
             mask_reg      <= '0;
-            exp_vals      <= '0;
             exp_sum       <= '0;
+            div_cnt       <= '0;
             out_mask      <= '0;
             out_data      <= '0;
             out_raw       <= '0;
@@ -227,30 +261,32 @@ module softmax #(
                 end
 
                 STEP3_SUM: begin
-                    // Step 3 (Summation): register the exponents and their tree sum
+                    // Step 3 (Summation): register the tree sum and load the
+                    // divider with the numerators e_j << DIV_SCALE_BITS
                     for (int j = 0; j < P; j++)
-                        exp_vals[j] <= mask_reg[j] ? exp_rom_out[j] : 8'd0;
-                    exp_sum <= tree_sum;
+                        div_num[j] <= NUM_PW'(exp_masked[j]) << DIV_SCALE_BITS;
+                    div_rem <= '0;
+                    div_q   <= '0;
+                    div_cnt <= '0;
+                    exp_sum <= tree_sum_out;
                     state   <= STEP3_DIVIDE;
                 end
 
                 STEP3_DIVIDE: begin
-                    // Step 3 (Division): Fixed-point scaled division: (E_j << DIV_SCALE_BITS) / sum
-                    // Pass quotients to post_proc for INT8 requantization and saturation
-                    pp_in_valid <= 1'b1;
-                    pp_in_base  <= 16'd0;
-                    pp_in_mask  <= mask_reg;
-                    for (int j = 0; j < P; j++) begin
-                        if (mask_reg[j] && (exp_sum > 0)) begin
-                            logic [NUM_W-1:0] scaled_num;
-                            scaled_num = NUM_W'(exp_vals[j]) << DIV_SCALE_BITS;
-                            pp_in_data[j] <= 32'(QUO_W'(scaled_num / exp_sum));
-                        end else begin
-                            pp_in_data[j] <= 32'sd0;
-                        end
+                    // Step 3 (Division): DIV_STEPS quotient bits per cycle; after
+                    // DIV_CYCLES cycles pass the quotients to post_proc
+                    div_num <= nx_num;
+                    div_rem <= nx_rem;
+                    div_q   <= nx_q;
+                    div_cnt <= div_cnt + 1'b1;
+                    if (div_cnt == DCNT_W'(DIV_CYCLES - 1)) begin
+                        pp_in_valid <= 1'b1;
+                        pp_in_base  <= 16'd0;
+                        pp_in_mask  <= mask_reg;
+                        for (int j = 0; j < P; j++)
+                            pp_in_data[j] <= (mask_reg[j] && (exp_sum > 0)) ? 32'(nx_q[j]) : 32'sd0;
+                        state <= DRAIN_PP;
                     end
-
-                    state <= DRAIN_PP;
                 end
 
                 DRAIN_PP: begin

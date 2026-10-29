@@ -15,9 +15,9 @@
 `timescale 1ns / 1ps
 
 module layernorm #(
-    parameter int D          = 16,     // Hidden dimension d
-    parameter int P          = 16,     // Parallel lanes (must equal D or <= D)
-    parameter int NUM_LAYERS = 1,      // Number of logical layers sharing gamma/beta ROM
+    parameter int D          = 64,     // Hidden dimension d
+    parameter int P          = D,      // Parallel lanes (the transformer uses P = D)
+    parameter int NUM_LAYERS = 2,      // Number of logical layers sharing gamma/beta ROM
     parameter int EPSILON    = 1,      // Epsilon added to variance
     parameter int ROM_DEPTH  = 1024,   // Reciprocal square root ROM depth
     // Requantization parameters for post_proc:
@@ -170,32 +170,30 @@ module layernorm #(
     // chains; integer addition is associative, so the sums are unchanged.
     localparam int MSUM_W = 8 + ((D > 1) ? $clog2(D) : 1) + 1;
 
+    // Sum of the active inputs (for the mean)
+    logic [P-1:0][7:0]        x_masked;
     logic signed [MSUM_W-1:0] tree_xsum;
-    always_comb begin
-        logic signed [MSUM_W-1:0] t [P];
-        for (int i = 0; i < P; i++)
-            t[i] = (i < D && mask_reg[i]) ? MSUM_W'($signed(x_reg[i])) : '0;
-        for (int st = 1; st < P; st = st * 2)
-            for (int i = 0; i + st < P; i = i + 2 * st)
-                t[i] = t[i] + t[i + st];
-        tree_xsum = t[0];
-    end
+    always_comb
+        for (int i = 0; i < P; i++) x_masked[i] = (i < D && mask_reg[i]) ? x_reg[i] : 8'd0;
+    tree_sum #(.N(P), .IN_W(8), .OUT_W(MSUM_W), .SIGNED(1'b1)) u_xsum (
+        .in(x_masked), .sum(tree_xsum)
+    );
 
-    logic signed [P-1:0][DIFF_W-1:0] lane_d;
-    logic [VSUM_W-1:0]               tree_vsum;
+    // Centered differences and the sum of their squares (for the variance)
+    logic signed [P-1:0][DIFF_W-1:0]  lane_d;
+    logic        [P-1:0][2*DIFF_W-1:0] lane_sq;
+    logic [VSUM_W-1:0]                tree_vsum;
     always_comb begin
-        logic [VSUM_W-1:0] t [P];
         for (int i = 0; i < P; i++) begin
             logic signed [2*DIFF_W-1:0] sq;
-            lane_d[i] = (i < D && mask_reg[i]) ? DIFF_W'($signed(x_reg[i]) - mean_val) : '0;
-            sq = $signed(lane_d[i]) * $signed(lane_d[i]);
-            t[i] = VSUM_W'(unsigned'(sq));
+            lane_d[i]  = (i < D && mask_reg[i]) ? DIFF_W'($signed(x_reg[i]) - mean_val) : '0;
+            sq         = $signed(lane_d[i]) * $signed(lane_d[i]);
+            lane_sq[i] = unsigned'(sq);
         end
-        for (int st = 1; st < P; st = st * 2)
-            for (int i = 0; i + st < P; i = i + 2 * st)
-                t[i] = t[i] + t[i + st];
-        tree_vsum = t[0];
     end
+    tree_sum #(.N(P), .IN_W(2*DIFF_W), .OUT_W(VSUM_W), .SIGNED(1'b0)) u_vsum (
+        .in(lane_sq), .sum(tree_vsum)
+    );
 
     logic [VSUM_W-1:0] vsum_reg;
 

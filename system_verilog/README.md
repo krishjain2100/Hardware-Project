@@ -38,8 +38,8 @@ See [`GPT_README.md`](GPT_README.md) for full architectural specifications, caus
 
 ```text
 Prompt Token IDs -> embedding_layer (single_token_en / full seq) -> BUF_A
- -> decoder_block (Layer 0, layer-folded + KV-cache append) -> BUF_B
- -> decoder_block (Layer 1, layer-folded + KV-cache append) -> BUF_A
+ -> transformer_block, CAUSAL=1 (Layer 0, layer-folded + KV-cache append) -> BUF_B
+ -> transformer_block, CAUSAL=1 (Layer 1, layer-folded + KV-cache append) -> BUF_A
  -> lm_head (1x64 . 64x512 projection + streaming argmax) -> next_token_id
  -> append to token_id_mem[cur_pos + 1], loop until MAX_GEN_LEN or EOS
 ```
@@ -59,8 +59,8 @@ See [`BERT_README.md`](BERT_README.md) for full architectural specifications, ma
 
 ```text
 32 Token IDs -> embedding_layer (Token+Pos ROM + LayerNorm) -> BUF_A
- -> encoder_block (Layer 0, full 32 tokens) -> BUF_B
- -> encoder_block (Layer 1, [CLS] row 0 optimization: 91.4% cycle reduction) -> BUF_A[0]
+ -> transformer_block, CAUSAL=0 (Layer 0, full 32 tokens) -> BUF_B
+ -> transformer_block, CAUSAL=0 (Layer 1, [CLS] row 0 optimization: 91.4% cycle reduction) -> BUF_A[0]
  -> classifier_head (dual INT32 dot products) -> {logit_neg, logit_pos, prediction}
 ```
 
@@ -191,10 +191,9 @@ use a synchronous `clk`/`reset` and a `start`/`busy`/`done` transaction.
 
 | File | Role |
 |---|---|
-| `rtl/matmul_v2.sv`, `rtl/matmul.sv`, `rtl/matmul_v1.sv` | Matrix-multiply implementations used by MLP experiments and layer internals. `matmul_v2` is the packed/batched implementation. |
+| `rtl/matmul_v2.sv`, `rtl/matmul.sv` | Matrix-multiply engine. `matmul_v2` is the packed/batched implementation; `matmul` is its compile-time wrapper. |
 | `rtl/mac_array.sv` | Multiply-accumulate array building block. |
 | `rtl/reluElement.sv` | Scalar ReLU helper; the active LeNet path uses `packedRelu.sv`. |
-| `rtl/mlp_v1.sv`, `rtl/mlp_v2.sv` | Earlier multi-layer MLP experiments; `mlp_core.sv` is the reusable single-layer interface used by LeNet. |
 | `rtl/addBias.sv` | Bias-only helper kept separate so post-processing remains conversion/scaling only. |
 
 ### Python, scripts and verification

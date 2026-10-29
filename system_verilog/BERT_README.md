@@ -41,7 +41,7 @@ All model and hardware dimensions are power-of-two values chosen so that every l
 | **Number of Heads** | $H$ | `4` | Parallel multi-head attention processing. |
 | **Head Dimension** | $d_k, d_v$ | `16` | $\sqrt{d_k} = \sqrt{16} = 4 \implies$ exact `>>> 2` arithmetic right shift. |
 | **FFN Expansion** | $d_{ff}$ | `256` | $4 \times d$ expansion with saturating ReLU activation. |
-| **Encoder Layers** | $L$ | `2` | 2 logical layers folded onto **1 physical `encoder_block`**. |
+| **Encoder Layers** | $L$ | `2` | 2 logical layers folded onto **1 physical `transformer_block`** (`CAUSAL=0`). |
 | **Number of Classes**| $C$ | `2` | Binary sentiment: 0 = Negative, 1 = Positive. |
 | **SIMD Parallelism** | $P$ | `16` | Hardware execution lanes (16 parallel MACs / byte-lanes). |
 
@@ -55,7 +55,7 @@ All model and hardware dimensions are power-of-two values chosen so that every l
 
 ## 3. Top-Level Datapath & Ping-Pong Memory Architecture
 
-The top-level wrapper ([`bert_encoder_top.sv`](rtl/bert_encoder_top.sv)) folds 2 logical encoder layers onto a single physical [`encoder_block.sv`](rtl/encoder_block.sv) using ping-pong activation buffers:
+The top-level wrapper ([`bert_encoder_top.sv`](rtl/bert_encoder_top.sv)) folds 2 logical encoder layers onto a single physical [`transformer_block.sv`](rtl/transformer_block.sv) using ping-pong activation buffers:
 
 ```
 [Token IDs] -> embedding_layer -> BUF_A (32x64)
@@ -63,12 +63,12 @@ The top-level wrapper ([`bert_encoder_top.sv`](rtl/bert_encoder_top.sv)) folds 2
             +-----------------------+
             |
             v
-     encoder_block (Layer 0, full 32 tokens) -> BUF_B (32x64)
+     transformer_block (Layer 0, full 32 tokens) -> BUF_B (32x64)
                                                  |
             +------------------------------------+
             |
             v
-     encoder_block (Layer 1, [CLS] row 0 only) -> BUF_A[0] (1x64)
+     transformer_block (Layer 1, [CLS] row 0 only) -> BUF_A[0] (1x64)
                                                   |
             +-------------------------------------+
             |
@@ -79,8 +79,8 @@ The top-level wrapper ([`bert_encoder_top.sv`](rtl/bert_encoder_top.sv)) folds 2
 ### FSM State Machine:
 1. **`S_IDLE`**: Awaits `ap_start`.
 2. **`S_EMBED`**: Runs [`embedding_layer.sv`](rtl/embedding_layer.sv), writing initial $32 \times 64$ activations into `BUF_A`.
-3. **`S_ENC_L0_LD` $\to$ `S_ENC_L0`**: Streams `BUF_A` into `encoder_block` with `layer_id = 0` and `is_last_layer = 0`. Computes all 32 tokens and writes results into `BUF_B`.
-4. **`S_ENC_L1_LD` $\to$ `S_ENC_L1`**: Streams `BUF_B` into `encoder_block` with `layer_id = 1` and `is_last_layer = 1`. Computes keys/values for all 32 tokens, but only computes Queries, Softmax, FFN, and LayerNorms for **Row 0 (`[CLS]`)**.
+3. **`S_ENC_L0_LD` $\to$ `S_ENC_L0`**: Streams `BUF_A` into `transformer_block` with `layer_id = 0` and `is_last_layer = 0`. Computes all 32 tokens and writes results into `BUF_B`.
+4. **`S_ENC_L1_LD` $\to$ `S_ENC_L1`**: Streams `BUF_B` into `transformer_block` with `layer_id = 1` and `is_last_layer = 1`. Computes keys/values for all 32 tokens, but only computes Queries, Softmax, FFN, and LayerNorms for **Row 0 (`[CLS]`)**.
 5. **`S_CLASSIFY`**: Passes Row 0 from `BUF_A` (`cls_vec`) into [`classifier_head.sv`](rtl/classifier_head.sv).
 6. **`S_DONE`**: Asserts `ap_done`, holding `prediction`, `logit_pos`, and `logit_neg`.
 
@@ -94,7 +94,7 @@ The top-level wrapper ([`bert_encoder_top.sv`](rtl/bert_encoder_top.sv)) folds 2
   * `POS_EMBED_ROM`: $32 \times 64$ INT8 table initialized with `$readmemh("pos_embed.mem", ...)`.
 * **Processing:** For each position $i \in [0, 31]$, reads `token_vec` and `pos_vec`, performs saturating signed addition (`token_vec[j] + pos_vec[j]`), and processes the row through an instantiated [`layernorm.sv`](rtl/layernorm.sv) ($D=64$) to output the normalized initial matrix $X$.
 
-### 4.2 Reusable Physical Encoder Block ([`encoder_block.sv`](rtl/encoder_block.sv))
+### 4.2 Reusable Physical Transformer Block ([`transformer_block.sv`](rtl/transformer_block.sv), `CAUSAL=0`)
 Contains the full BERT-style encoder datapath:
 * **Multi-Head Self-Attention ([`mhsa_core.sv`](rtl/mhsa_core.sv)):** 4 parallel [`attention_core.sv`](rtl/attention_core.sv) heads computing $Q, K, V$, scaled dot-product attention scores ($S = Q K^T \ggg 2$), LUT-based [`softmax.sv`](rtl/softmax.sv), and value projection ($O = A V$), followed by output projection $W_O$.
 * **Residual Connection 1 & LayerNorm 1 ([`layernorm.sv`](rtl/layernorm.sv)):** Element-wise addition $X + \text{Attn}(X)$ saturated to INT8 and normalized.

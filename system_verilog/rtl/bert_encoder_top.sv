@@ -11,13 +11,13 @@
 //       D_MODEL (d) = 64   (Hidden embedding dimension)
 //       NUM_HEADS   = 4    (Head dimension d_k = 16, sqrt(d_k) = 4, shift = 2)
 //       D_FF        = 256  (FFN intermediate dimension = 4 * d)
-//       NUM_LAYERS  = 2    (Folded onto 1 physical encoder_block)
+//       NUM_LAYERS  = 2    (Folded onto 1 physical transformer_block)
 //       NUM_CLASSES = 2    (0 = Negative, 1 = Positive)
 //
 // Hardware Architecture:
 //   - On-Chip Embedding Layer (embedding_layer.sv) with TOKEN_EMBED_ROM & POS_EMBED_ROM
 //   - Ping-Pong Activation Buffers (BUF_A and BUF_B, each SEQ_LEN × D_MODEL INT8)
-//   - Single Reused Physical Encoder Block (encoder_block.sv) with per-head & per-layer offsets
+//   - Single Reused Physical Block (transformer_block.sv, CAUSAL=0) with per-head & per-layer offsets
 //   - [CLS] Last-Layer Optimization (is_last_layer flag skips rows 1..N-1 in Layer 1)
 //   - Terminal Classification Head (classifier_head.sv) mapping [CLS] vector to logits
 //
@@ -188,7 +188,8 @@ module bert_encoder_top #(
     logic signed [P-1:0][31:0] enc_out_data;
     logic signed [P-1:0][7:0]  enc_out_data_q;
 
-    encoder_block #(
+    transformer_block #(
+        .CAUSAL(1'b0),
         .SEQ_LEN(SEQ_LEN),
         .D_MODEL(D_MODEL),
         .NUM_HEADS(NUM_HEADS),

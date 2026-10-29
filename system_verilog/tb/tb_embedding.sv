@@ -1,7 +1,7 @@
 // ============================================================================
 // tb_embedding.sv
 //
-// Self-checking testbench for embedding.sv.
+// Self-checking testbench for embedding_layer.sv (the embedding the tops use).
 // Feeds an array of token IDs, runs on-chip token & positional ROM lookups,
 // element-wise vector addition, and LayerNorm.
 // Compares the output matrix X bit-exact against golden reference.
@@ -37,12 +37,12 @@ module tb_embedding #(
     logic [15:0] out_row;
     logic [15:0] out_base_col;
     logic [P-1:0] out_mask;
-    logic signed [P-1:0][31:0] out_data;
-    logic signed [P-1:0][7:0]  out_data_q;
+    logic signed [P-1:0][7:0]  out_data;
     logic busy;
     logic done;
+    logic [VOCAB_AW-1:0] token_ids [0:SEQ_LEN-1];
 
-    embedding #(
+    embedding_layer #(
         .VOCAB_SIZE(VOCAB_SIZE),
         .SEQ_LEN(SEQ_LEN),
         .D_MODEL(D_MODEL),
@@ -50,27 +50,25 @@ module tb_embedding #(
         .VOCAB_AW(VOCAB_AW),
         .LN_MULT(LN_MULT),
         .LN_SHIFT(LN_SHIFT),
-        .TOKEN_ROM_FILE(TOKEN_ROM_FILE),
-        .POS_ROM_FILE(POS_ROM_FILE),
+        .TOKEN_EMBED_FILE(TOKEN_ROM_FILE),
+        .POS_EMBED_FILE(POS_ROM_FILE),
         .LN_GAMMA_FILE(LN_GAMMA_FILE),
         .LN_BETA_FILE(LN_BETA_FILE)
     ) dut (
         .clk(clk),
         .reset(reset),
         .start(start),
+        .token_ids(token_ids),
         .token_we(token_we),
         .token_waddr(token_waddr),
         .token_wdata(token_wdata),
-        .token_parallel_valid(1'b0),
-        .token_parallel(),
         .out_valid(out_valid),
         .out_row(out_row),
         .out_base_col(out_base_col),
         .out_mask(out_mask),
         .out_data(out_data),
-        .out_data_q(out_data_q),
         .busy(busy),
-        .done(done)
+        .embed_done(done)
     );
 
     localparam int TOTAL_ELEMENTS = SEQ_LEN * D_MODEL;
@@ -87,7 +85,7 @@ module tb_embedding #(
             valid_groups++;
             for (int lane = 0; lane < P; lane++) begin
                 if (out_mask[lane] && (out_base_col + lane < D_MODEL)) begin
-                    x_out[out_row][out_base_col + lane] <= out_data_q[lane];
+                    x_out[out_row][out_base_col + lane] <= out_data[lane];
                 end
             end
         end
@@ -116,20 +114,14 @@ module tb_embedding #(
         repeat (2) @(posedge clk);
 
         $display("=================================================");
-        $display("   TESTBENCH: On-Chip Embedding (embedding.sv)");
+        $display("   TESTBENCH: On-Chip Embedding (embedding_layer.sv)");
         $display("   VOCAB_SIZE=%0d, SEQ_LEN=%0d, D_MODEL=%0d, P=%0d",
                  VOCAB_SIZE, SEQ_LEN, D_MODEL, P);
         $display("=================================================");
 
-        // Write token IDs into embedding module
-        for (int i = 0; i < SEQ_LEN; i++) begin
-            @(negedge clk);
-            token_we    = 1'b1;
-            token_waddr = 16'(i);
-            token_wdata = (VOCAB_AW)'(token_ids_mem[i]);
-        end
-        @(negedge clk);
-        token_we = 1'b0;
+        // embedding_layer latches the token_ids array on start
+        for (int i = 0; i < SEQ_LEN; i++)
+            token_ids[i] = (VOCAB_AW)'(token_ids_mem[i]);
 
         // Launch Embedding processing
         @(negedge clk);

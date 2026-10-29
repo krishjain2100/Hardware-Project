@@ -17,11 +17,11 @@
 `timescale 1ns / 1ps
 
 module ffn_core #(
-    parameter int SEQ_LEN         = 16,     // Sequence length N
-    parameter int D_MODEL         = 16,     // Hidden dimension d
-    parameter int D_FF            = 64,     // Intermediate FFN dimension (4 * d)
+    parameter int SEQ_LEN         = 32,     // Sequence length N
+    parameter int D_MODEL         = 64,     // Hidden dimension d
+    parameter int D_FF            = 256,    // Intermediate FFN dimension (4 * d)
     parameter int P               = 16,     // Output lane parallelism
-    parameter int NUM_LAYERS      = 1,      // Number of logical encoder layers sharing ROM
+    parameter int NUM_LAYERS      = 2,      // Number of logical layers sharing ROM
     // Requantization parameters
     parameter logic signed [16:0] FC1_MULT  = 17'sd1,
     parameter logic        [5:0]  FC1_SHIFT = 6'd3,

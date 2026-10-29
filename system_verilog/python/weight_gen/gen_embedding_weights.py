@@ -2,7 +2,7 @@
 """
 gen_embedding_weights.py
 
-Bit-exact golden model and vector generator for embedding.sv / embedding_layer.sv.
+Bit-exact golden model and vector generator for embedding_layer.sv.
 """
 
 import os

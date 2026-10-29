@@ -114,45 +114,31 @@ module classifier_head #(
     localparam int NGRP   = (D_MODEL + GRP - 1) / GRP;
     localparam int PART_W = 16 + $clog2(GRP) + 1;
 
-    logic signed [PART_W-1:0] part_neg [NGRP];
-    logic signed [PART_W-1:0] part_pos [NGRP];
-
+    logic signed [NGRP-1:0][PART_W-1:0] part_neg, part_pos;   // registered group sums
     logic signed [NGRP-1:0][PART_W-1:0] grp_neg, grp_pos;
-    logic signed [31:0]                 tot_neg, tot_pos;
+    logic signed [31:0]                 tot_neg, tot_pos, sum_neg, sum_pos;
 
-    always_comb begin
-        for (int g = 0; g < NGRP; g++) begin
-            logic signed [PART_W-1:0] tn [GRP];
-            logic signed [PART_W-1:0] tp [GRP];
-            for (int i = 0; i < GRP; i++) begin
-                tn[i] = (g * GRP + i < D_MODEL) ? PART_W'($signed(prod_neg[g * GRP + i])) : '0;
-                tp[i] = (g * GRP + i < D_MODEL) ? PART_W'($signed(prod_pos[g * GRP + i])) : '0;
+    // products grouped GRP at a time, zero-padded past D_MODEL
+    logic [NGRP-1:0][GRP-1:0][15:0] pneg_grp, ppos_grp;
+
+    for (genvar gi = 0; gi < NGRP; gi++) begin : g_grp
+        for (genvar ii = 0; ii < GRP; ii++) begin : g_lane
+            if (gi * GRP + ii < D_MODEL) begin : g_in
+                assign pneg_grp[gi][ii] = prod_neg[gi * GRP + ii];
+                assign ppos_grp[gi][ii] = prod_pos[gi * GRP + ii];
+            end else begin : g_pad
+                assign pneg_grp[gi][ii] = 16'd0;
+                assign ppos_grp[gi][ii] = 16'd0;
             end
-            for (int st = 1; st < GRP; st = st * 2)
-                for (int i = 0; i + st < GRP; i = i + 2 * st) begin
-                    tn[i] = tn[i] + tn[i + st];
-                    tp[i] = tp[i] + tp[i + st];
-                end
-            grp_neg[g] = tn[0];
-            grp_pos[g] = tp[0];
         end
+        tree_sum #(.N(GRP), .IN_W(16), .OUT_W(PART_W), .SIGNED(1'b1)) u_neg (.in(pneg_grp[gi]), .sum(grp_neg[gi]));
+        tree_sum #(.N(GRP), .IN_W(16), .OUT_W(PART_W), .SIGNED(1'b1)) u_pos (.in(ppos_grp[gi]), .sum(grp_pos[gi]));
     end
 
-    always_comb begin
-        logic signed [31:0] tn [NGRP];
-        logic signed [31:0] tp [NGRP];
-        for (int g = 0; g < NGRP; g++) begin
-            tn[g] = 32'(part_neg[g]);
-            tp[g] = 32'(part_pos[g]);
-        end
-        for (int st = 1; st < NGRP; st = st * 2)
-            for (int g = 0; g + st < NGRP; g = g + 2 * st) begin
-                tn[g] = tn[g] + tn[g + st];
-                tp[g] = tp[g] + tp[g + st];
-            end
-        tot_neg = tn[0] + b_neg;
-        tot_pos = tp[0] + b_pos;
-    end
+    tree_sum #(.N(NGRP), .IN_W(PART_W), .OUT_W(32), .SIGNED(1'b1)) u_tot_neg (.in(part_neg), .sum(sum_neg));
+    tree_sum #(.N(NGRP), .IN_W(PART_W), .OUT_W(32), .SIGNED(1'b1)) u_tot_pos (.in(part_pos), .sum(sum_pos));
+    assign tot_neg = sum_neg + b_neg;
+    assign tot_pos = sum_pos + b_pos;
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -192,10 +178,8 @@ module classifier_head #(
 
                 ACCUM_STAGE: begin
                     // Sum products within each group of GRP lanes
-                    for (int g = 0; g < NGRP; g++) begin
-                        part_neg[g] <= grp_neg[g];
-                        part_pos[g] <= grp_pos[g];
-                    end
+                    part_neg <= grp_neg;
+                    part_pos <= grp_pos;
                     state <= ACCUM2_STAGE;
                 end
 
