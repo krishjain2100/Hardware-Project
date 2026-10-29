@@ -299,7 +299,7 @@ assign pp_wo_in_base  = AW'(wo_c_row * DM_GROUPS + (wo_c_base >> LP));
 assign pp_wo_in_mask  = wo_c_mask;
 assign pp_wo_in_data  = wo_c_data;
 
-post_proc #(.P(P), .NW(AW)) u_post_wo (
+post_proc #(.P(P), .NW(AW), .MULT_IS_ONE(WO_MULT == 17'sd1)) u_post_wo (
     .clk(clk),
     .reset(reset),
     .in_group_valid(pp_wo_in_valid),

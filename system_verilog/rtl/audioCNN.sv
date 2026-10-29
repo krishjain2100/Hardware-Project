@@ -50,7 +50,7 @@ module audioCNN #(
       .in_addr(),.in_data('0),.in_row_addr(c1_row_addr),.in_row_data(input_q),
       .out_group_we(c1_we),.out_group_addr(c1_oa),.out_group_mask(c1_om),
       .out_group_data(c1_acc),.done(c1_done),.busy(c1_busy));
-    post_proc #(.P(PC1),.NW(C1AW)) c1_post (
+    post_proc #(.P(PC1),.NW(C1AW),.MULT_IS_ONE(1'b1)) c1_post (
       .clk,.reset,.in_group_valid(c1_we),.in_group_base(c1_oa),.in_group_mask(c1_om),
       .in_group_data(c1_acc),.mult(17'sd1),.shift(6'd0),
       .out_group_valid(c1_ppv),.out_group_base(c1_ppa),.out_group_mask(c1_ppm),
@@ -85,7 +85,7 @@ module audioCNN #(
       .in_addr(),.in_data('0),.in_row_addr(c2_row_addr),.in_row_data(p1_q),
       .out_group_we(c2_we),.out_group_addr(c2_oa),.out_group_mask(c2_om),
       .out_group_data(c2_acc),.done(c2_done),.busy(c2_busy));
-    post_proc #(.P(PC2),.NW(C2AW)) c2_post (
+    post_proc #(.P(PC2),.NW(C2AW),.MULT_IS_ONE(1'b1)) c2_post (
       .clk,.reset,.in_group_valid(c2_we),.in_group_base(c2_oa),.in_group_mask(c2_om),
       .in_group_data(c2_acc),.mult(17'sd1),.shift(6'd0),
       .out_group_valid(c2_ppv),.out_group_base(c2_ppa),.out_group_mask(c2_ppm),

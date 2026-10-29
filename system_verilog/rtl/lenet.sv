@@ -215,7 +215,7 @@ module lenet #(
       .out_group_we(c1_we),.out_group_addr(c1_out_addr),.out_group_mask(c1_mask),
       .out_group_data(c1_odata),.done(c1_done),.busy(c1_busy));
 
-    post_proc #(.P(PC1), .NW(C1_OUT_AW)) c1_post_proc (
+    post_proc #(.P(PC1), .NW(C1_OUT_AW), .MULT_IS_ONE(1'b1)) c1_post_proc (
         .clk(clk), .reset(reset),
         .in_group_valid(c1_we), .in_group_base(c1_out_addr),
         .in_group_mask(c1_mask), .in_group_data(c1_odata),
@@ -245,7 +245,7 @@ module lenet #(
       .out_group_we(c2_we),.out_group_addr(c2_out_addr),.out_group_mask(c2_mask),
       .out_group_data(c2_odata),.done(c2_done),.busy(c2_busy));
 
-    post_proc #(.P(PC2), .NW(C2_OUT_AW)) c2_post_proc (
+    post_proc #(.P(PC2), .NW(C2_OUT_AW), .MULT_IS_ONE(1'b1)) c2_post_proc (
         .clk(clk), .reset(reset),
         .in_group_valid(c2_we), .in_group_base(c2_out_addr),
         .in_group_mask(c2_mask), .in_group_data(c2_odata),
@@ -275,7 +275,7 @@ module lenet #(
       .out_group_addr(c3_out_addr),.out_group_mask(c3_mask),
       .out_group_data(c3_odata),.done(c3_done),.busy(c3_busy));
 
-    post_proc #(.P(PC3),.NW(C3_OUT_AW)) c3_post_proc (
+    post_proc #(.P(PC3),.NW(C3_OUT_AW),.MULT_IS_ONE(1'b1)) c3_post_proc (
       .clk(clk),.reset(reset),.in_group_valid(c3_we),.in_group_base(c3_out_addr),
       .in_group_mask(c3_mask),.in_group_data(c3_odata),.mult(17'sd1),.shift(6'(C3_SHIFT)),
       .out_group_valid(c3_pp_valid),.out_group_base(c3_pp_addr),

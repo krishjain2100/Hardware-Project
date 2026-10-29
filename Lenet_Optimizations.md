@@ -20,6 +20,31 @@ and better performance per LUT/DSP/BRAM. A numerical change is not considered
 correct merely because one deterministic test vector still passes; it must also
 be evaluated for model accuracy.
 
+## Quick wins (obvious, trivial, bit-exact)
+
+> [!IMPORTANT]
+> Priorities 1–5 and the Conv1/Conv2 pipelining are **already implemented and
+> benchmarked** (see the status line in each section and
+> `system_verilog/LENET_BENCHMARK.md`). The items below are the cheap changes that
+> are still open. Each one is bit-exact, costs 0–2 cycles, and can be measured
+> with one synthesis run. The same issues appear in the transformers. See
+> `Transformer_Optimizations.md` (T2, T4, T8).
+
+Reference point: Priorities 4 + 5, `K_PAR=5`, `LINE_BUF=1`. At `P=8`: 16,611 LUT,
+48.5 BRAM, **60 DSP**, WNS +4.067 ns. At `P=16`: 25,881 LUT, 50 BRAM, **102 DSP**,
+WNS **−1.944 ns** (misses 100 MHz). **BRAM limits replication at every P.**
+
+| ID | Change | Where | Evidence | Expected effect | Cycle cost | Status |
+|---|---|---|---|---|---|---|
+| **Q1** | Move tiny bias memories (and other shallow, wide RAMs) from forced BRAM to LUTRAM | [bram.sv:14](system_verilog/rtl/bram.sv#L14) (`ram_style="block"` on everything); `convLayer.u_biases`, `mlp_core.u_bias` | Priority 3, `P=16` hierarchical report: `conv3.u_biases` = **7.5 BRAM** and `fc1.u_bias` = **6.5 BRAM** for fewer than 200 biases | Roughly −10 to −14 BRAM at `P=16`. BRAM is the replication limit, so more copies fit | 0 | ☐ |
+| **Q2** | Specialize `post_proc` for `mult==1` (and `shift==0`): skip the multiply and do saturation only | [post_proc.sv:50](system_verilog/rtl/post_proc.sv#L50); instances in [lenet.sv:218-289](system_verilog/rtl/lenet.sv#L218-L289) all pass `mult=17'sd1`, `shift=0` | `LENET_BENCHMARK.md`: "DSPs are the `post_proc` requantization multipliers". `c1/c2/c3_post_proc` and `fc1.u_post` use 32 DSPs each at `P=16`, all doing `x*1` | DSP 60 → ~0 at `P=8`, 102 → ~0 at `P=16`, plus fewer LUTs/FFs from the rounding logic | 0 (or −1 if a stage is dropped) | ☐ |
+| **Q3** | Pipeline the class-selection loop (`best_logit`/`best_class`): register the FC2 group, then a 2-level max tree; on ties the lower index wins | [lenet.sv:429-450](system_verilog/rtl/lenet.sv#L429-L450) | Worst path at every `P>=4`. At `P=16`: 46 logic levels, 11.8 ns, the only reason 100 MHz is missed | `P=16` should meet 100 MHz, and `P=8` gains slack | +1–2 cycles | ☐ |
+| **Q4** | Feed Conv3 directly from RAM (no line buffer) via a per-layer `LINE_BUF` | `convLayer` Conv3 instance | Priority 3: the Conv3 window is 3,200 bits of registers with only one output position, so nothing is reused | About −3.5k FF and −1k LUT | ~0 | ☐ |
+
+Do Q2 → Q1 → Q3 → Q4, one commit each. After each one, rerun `tb_lenet` (bit-exact
+logits) and synthesize the same `P` points. Record the results in
+`LENET_BENCHMARK.md` with deltas against the previous row.
+
 ## What the baseline says
 
 At `P=16`, LeNet takes 40,876 cycles. Conv1 and Conv2 dominate:
@@ -82,6 +107,9 @@ value. Deterministic weights or zeros can hide a packing error.
 
 ## Priority 1: replace expensive address arithmetic with counters
 
+**Status:** implemented and benchmarked. See `system_verilog/LENET_BENCHMARK.md`,
+"Priority 1".
+
 ### Current issue
 
 `convLayer.sv` decodes every logical matrix address using several `/` and `%`
@@ -119,6 +147,9 @@ generator. Confirm the effect from the timing report; do not claim it from RTL
 inspection alone.
 
 ## Priority 2: add reduction parallelism (`K_PAR`)
+
+**Status:** implemented (`mac_tree_array.sv`, `K_PAR`, per-layer `C*_K_PAR`) and
+benchmarked. See `system_verilog/LENET_BENCHMARK.md`, "Priority 2".
 
 ### Why
 
@@ -206,6 +237,10 @@ bubble in `matmul_v2` (`STREAM_ROWS`). Measurements and trade-offs are in
 
 ## Priority 4: fuse Conv -> requantize -> ReLU -> pool
 
+**Status:** implemented as `pool_stream.sv` (commit `60612eb`) and benchmarked
+together with Priority 5. See `system_verilog/LENET_BENCHMARK.md`, "Priorities 4 + 5".
+The stage-3 overlap is covered in the PIPELINING section below.
+
 The current controller completes an entire convolution, writes it to ping RAM,
 then performs pooling as a separate pass into pong RAM. Instead, stream valid
 convolution results through post-processing and ReLU into a two-row pooling
@@ -238,6 +273,9 @@ Fused-layer accelerator research supports the data-movement idea, but reported
 VGG results are not a predicted LeNet speedup.
 
 ## Priority 5: stop carrying invalid lanes
+
+**Status:** option A (layer-local widths) is implemented. See
+`system_verilog/LENET_BENCHMARK.md`, "Priorities 4 + 5".
 
 At `P=16`, Conv1 produces only six valid channels, yet activation rows and much
 of the downstream wiring are 16 lanes wide. Masks preserve correctness at the
@@ -298,6 +336,9 @@ INT8" is not a new optimization. The current LeNet path uses identity
 requantization (`MULT=1`, `SHIFT=0`) even though `post_proc` still contains a
 17x32-bit product per lane.
 
+> [!TIP]
+> **Quick win Q2. Not yet done.** All LeNet DSPs are these identity multipliers.
+
 First specialize compile-time identity cases:
 
 - For `MULT=1, SHIFT=0`, bypass the multiplier and perform only saturation.
@@ -354,6 +395,9 @@ separate from LeNet's dense convolution path. The checkpoint, ROMs, and exact co
 in `system_verilog/README.md`.
 
 ## PIPELINING
+
+**Status:** implemented (commit `7e3443e`, "pipelining into 3 stage"). See
+`system_verilog/LENET_BENCHMARK.md`, "Pipeline: overlap Conv1 and Conv2".
 
 ### Why this schedule
 

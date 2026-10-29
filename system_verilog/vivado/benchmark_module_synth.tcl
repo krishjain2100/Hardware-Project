@@ -91,6 +91,32 @@ if {$top eq "lenet"} {
         FC1_B_FILE=[file join $mem_dir audio_fc1_bias.hex] \
         FC2_W_FILE=[file join $mem_dir audio_fc2_weights.hex] \
         FC2_B_FILE=[file join $mem_dir audio_fc2_bias.hex]
+} elseif {$top eq "bert_encoder_top" || $top eq "gpt_decoder_top"} {
+    # The RTL defaults leave layer weights empty (BERT) or use bare filenames
+    # (GPT), which would synthesize zero ROMs; pass every table explicitly.
+    set model [expr {$top eq "bert_encoder_top" ? "bert" : "gpt"}]
+    set mem_dir [file join $repo_root system_verilog mem $model]
+    set tables {
+        TOKEN_EMBED_FILE token_embed POS_EMBED_FILE pos_embed
+        EMBED_LN_GAMMA_FILE top_embed_ln_gamma EMBED_LN_BETA_FILE top_embed_ln_beta
+        WQ_FILE top_wq WK_FILE top_wk WV_FILE top_wv WO_FILE top_wo
+        LN1_GAMMA_FILE top_ln1_gamma LN1_BETA_FILE top_ln1_beta
+        W1_FILE top_w1 B1_FILE top_b1 W2_FILE top_w2 B2_FILE top_b2
+        LN2_GAMMA_FILE top_ln2_gamma LN2_BETA_FILE top_ln2_beta
+    }
+    if {$model eq "bert"} {
+        lappend tables W_CLS_FILE w_cls B_CLS_FILE b_cls
+    } else {
+        lappend tables W_LM_FILE w_lm B_LM_FILE b_lm
+    }
+    foreach {generic name} $tables {
+        set rom_path [file join $mem_dir $name.mem]
+        if {![file exists $rom_path] || [file size $rom_path] == 0} {
+            puts stderr "missing or empty $model ROM: $rom_path"
+            exit 2
+        }
+        lappend generics $generic=$rom_path
+    }
 }
 synth_design -top $top -part $part -generic $generics
 create_clock -name clk -period $clock_ns [get_ports clk]

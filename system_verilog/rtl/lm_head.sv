@@ -117,23 +117,64 @@ module lm_head #(
         .done(mm_done)
     );
 
-    // ─── Intra-group Argmax Combinational Logic ─────────────────────────────
+    // ─── Bias Add (registered) ───────────────────────────────────────────────
+    // Groups always start at a multiple of P, so lane l reads entry
+    // grp*P + l: each lane's bias is a small function of the group index
+    // instead of a full VOCAB_SIZE-way mux on mm_c_base + l.
+    localparam int LP = (P > 1) ? $clog2(P) : 1;
+
+    logic                      s1_valid;
+    logic [15:0]               s1_base;
+    logic [P-1:0]              s1_ok;
+    logic signed [P-1:0][31:0] s1_logit;
+
+    always_ff @(posedge clk) begin
+        if (reset) s1_valid <= 1'b0;
+        else       s1_valid <= mm_c_valid;
+        s1_base <= mm_c_base;
+        for (int l = 0; l < P; l++) begin
+            s1_ok[l]    <= (int'(mm_c_base) + l < VOCAB_SIZE);
+            s1_logit[l] <= mm_c_data[l] + b_mem[(int'(mm_c_base >> LP) * P + l) % VOCAB_SIZE];
+        end
+    end
+
+    // ─── Intra-group Argmax Tree (registered) ───────────────────────────────
+    // Pairwise tree; the higher-index side wins only when strictly greater,
+    // so ties resolve to the lowest index exactly as the serial scan did.
     logic signed [31:0] grp_best_logit;
     logic [15:0]        grp_best_idx;
 
     always_comb begin
-        grp_best_logit = -32'sd2147483647;
-        grp_best_idx   = mm_c_base;
+        logic signed [31:0] val [P];
+        logic [15:0]        idx [P];
+        logic               ok  [P];
         for (int l = 0; l < P; l++) begin
-            if (mm_c_base + l < VOCAB_SIZE) begin
-                logic signed [31:0] cur_logit;
-                cur_logit = mm_c_data[l] + b_mem[mm_c_base + l];
-                if ((l == 0) || (cur_logit > grp_best_logit)) begin
-                    grp_best_logit = cur_logit;
-                    grp_best_idx   = mm_c_base + l;
+            val[l] = s1_logit[l];
+            idx[l] = s1_base + 16'(l);
+            ok[l]  = s1_ok[l];
+        end
+        for (int st = 1; st < P; st = st * 2) begin
+            for (int i = 0; i + st < P; i = i + 2 * st) begin
+                if (ok[i + st] && (!ok[i] || (val[i + st] > val[i]))) begin
+                    val[i] = val[i + st];
+                    idx[i] = idx[i + st];
+                    ok[i]  = 1'b1;
                 end
             end
         end
+        grp_best_logit = val[0];
+        grp_best_idx   = idx[0];
+    end
+
+    logic               s2_valid;
+    logic signed [31:0] s2_best_logit;
+    logic [15:0]        s2_best_idx;
+
+    always_ff @(posedge clk) begin
+        if (reset) s2_valid <= 1'b0;
+        else       s2_valid <= s1_valid;
+        s2_best_logit <= grp_best_logit;
+        s2_best_idx   <= grp_best_idx;
     end
 
     // ─── Streaming Argmax Registers & Control FSM ───────────────────────────
@@ -145,6 +186,7 @@ module lm_head #(
 
     state_t state;
     logic first_group;
+    logic mm_finished;
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -156,6 +198,7 @@ module lm_head #(
             next_token_id <= '0;
             best_logit    <= -32'sd2147483647;
             first_group   <= 1'b1;
+            mm_finished   <= 1'b0;
         end else begin
             mm_start  <= 1'b0;
             done      <= 1'b0;
@@ -168,6 +211,7 @@ module lm_head #(
                         mm_start    <= 1'b1;
                         busy        <= 1'b1;
                         first_group <= 1'b1;
+                        mm_finished <= 1'b0;
                         best_logit  <= -32'sd2147483647;
                     end else begin
                         busy <= 1'b0;
@@ -175,14 +219,16 @@ module lm_head #(
                 end
 
                 COMPUTE: begin
-                    if (mm_c_valid) begin
-                        if (first_group || (grp_best_logit > best_logit)) begin
-                            best_logit    <= grp_best_logit;
-                            next_token_id <= grp_best_idx;
+                    if (s2_valid) begin
+                        if (first_group || (s2_best_logit > best_logit)) begin
+                            best_logit    <= s2_best_logit;
+                            next_token_id <= s2_best_idx;
                             first_group   <= 1'b0;
                         end
                     end
-                    if (mm_done) begin
+                    // finish once the last group has left the bias/tree stages
+                    if (mm_done) mm_finished <= 1'b1;
+                    if ((mm_done || mm_finished) && !mm_c_valid && !s1_valid && !s2_valid) begin
                         state <= DONE_STATE;
                     end
                 end

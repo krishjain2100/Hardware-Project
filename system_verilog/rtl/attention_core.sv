@@ -238,7 +238,8 @@ end
 assign pp_in_mask  = mm_c_mask;
 assign pp_in_data  = mm_c_data;
 
-post_proc #(.P(P), .NW(AW)) u_post (
+post_proc #(.P(P), .NW(AW),
+           .MULT_IS_ONE(PROJ_MULT == 17'sd1 && ATTN_MULT == 17'sd1)) u_post (
     .clk, .reset,
     .in_group_valid(pp_in_valid), .in_group_base(pp_in_base),
     .in_group_mask(pp_in_mask),   .in_group_data(pp_in_data),

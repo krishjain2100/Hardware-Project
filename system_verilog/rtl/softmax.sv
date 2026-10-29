@@ -53,6 +53,11 @@ module softmax #(
 );
 
     localparam int EXP_AW = (EXP_ROM_DEPTH > 1) ? $clog2(EXP_ROM_DEPTH) : 1;
+    // Exact divider widths: the sum of P 8-bit exponents, the exponent shifted
+    // by DIV_SCALE_BITS, and a quotient <= 2^DIV_SCALE_BITS (sum >= each term)
+    localparam int SUM_W = $clog2(P * 255 + 1);
+    localparam int NUM_W = 8 + DIV_SCALE_BITS;
+    localparam int QUO_W = DIV_SCALE_BITS + 1;
 
     // ─── Parallel Exponential ROM Lookup Tables ─────────────────────────────
     logic [P-1:0][EXP_AW-1:0] exp_rom_addr;
@@ -88,7 +93,8 @@ module softmax #(
 
     post_proc #(
         .P(P),
-        .NW(16)
+        .NW(16),
+        .MULT_IS_ONE(MULT == 17'sd1)
     ) u_post_proc (
         .clk(clk),
         .reset(reset),
@@ -121,7 +127,7 @@ module softmax #(
     logic signed [P-1:0][SCORE_WIDTH-1:0] s_reg;
     logic [P-1:0]                         mask_reg;
     logic [P-1:0][7:0]                    exp_vals;
-    logic signed [31:0]                   exp_sum;
+    logic [SUM_W-1:0]                     exp_sum;
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -206,7 +212,7 @@ module softmax #(
                             exp_vals[j] <= 8'd0;
                         end
                     end
-                    exp_sum <= signed'(32'(acc));
+                    exp_sum <= SUM_W'(acc);
                     state   <= STEP3_DIVIDE;
                 end
 
@@ -218,9 +224,9 @@ module softmax #(
                     pp_in_mask  <= mask_reg;
                     for (int j = 0; j < P; j++) begin
                         if (mask_reg[j] && (exp_sum > 0)) begin
-                            logic [47:0] scaled_num;
-                            scaled_num = (48'(exp_vals[j])) << DIV_SCALE_BITS;
-                            pp_in_data[j] <= signed'(32'(scaled_num / exp_sum));
+                            logic [NUM_W-1:0] scaled_num;
+                            scaled_num = NUM_W'(exp_vals[j]) << DIV_SCALE_BITS;
+                            pp_in_data[j] <= 32'(QUO_W'(scaled_num / exp_sum));
                         end else begin
                             pp_in_data[j] <= 32'sd0;
                         end

@@ -54,6 +54,16 @@ module layernorm #(
 );
 
     localparam int ROM_AW = (ROM_DEPTH > 1) ? $clog2(ROM_DEPTH) : 1;
+    // Exact datapath widths for INT8 inputs: the mean is within [-128, 127],
+    // so x - mean fits 9 bits and a sum of D squares (<= 255^2 each) fits
+    // VSUM_W bits. rsqrt_rom holds 256/sqrt(i + EPSILON) <= 256 for
+    // EPSILON >= 1, so 9 bits of rsqrt_val are exact.
+    localparam int DIFF_W = 9;
+    localparam int VSUM_W = 16 + ((D > 1) ? $clog2(D) : 1);
+    localparam int RSQ_W  = 9;
+    localparam int NORM_W = DIFF_W + RSQ_W + 1;
+
+    initial if (EPSILON < 1) $fatal(1, "layernorm: EPSILON must be >= 1");
 
     // ─── Learnable parameters ROM / Registers (supports NUM_LAYERS slices) ───
     logic signed [7:0]  gamma_mem [0:NUM_LAYERS*P-1];
@@ -115,7 +125,8 @@ module layernorm #(
 
     post_proc #(
         .P(P),
-        .NW(16)
+        .NW(16),
+        .MULT_IS_ONE(MULT == 17'sd1)
     ) u_post_proc (
         .clk(clk),
         .reset(reset),
@@ -151,7 +162,7 @@ module layernorm #(
     logic signed [P-1:0][31:0] beta_reg;
 
     logic signed [31:0] mean_val;
-    logic signed [P-1:0][31:0] diff_reg;
+    logic signed [P-1:0][DIFF_W-1:0] diff_reg;
     logic [1:0] rsqrt_shift;
 
     always_ff @(posedge clk) begin
@@ -203,20 +214,22 @@ module layernorm #(
 
                 CALC_VAR: begin
                     // Compute centered differences and variance (INT32)
-                    integer v_sum;
+                    logic [VSUM_W-1:0] v_sum;
                     logic signed [31:0] cur_mean;
                     logic signed [31:0] var_val;
-                    v_sum = 0;
+                    v_sum = '0;
                     cur_mean = mean_val;
                     for (int i = 0; i < D; i++) begin
-                        logic signed [31:0] d;
-                        d = mask_reg[i] ? ($signed(x_reg[i]) - cur_mean) : 32'sd0;
+                        logic signed [DIFF_W-1:0] d;
+                        logic signed [2*DIFF_W-1:0] sq;
+                        d = mask_reg[i] ? DIFF_W'($signed(x_reg[i]) - cur_mean) : '0;
+                        sq = d * d;
                         diff_reg[i] <= d;
-                        v_sum = v_sum + (d * d);
+                        v_sum = v_sum + VSUM_W'(unsigned'(sq));
                     end
                     // Range-shifted address into rsqrt ROM:
                     // 1 / sqrt(4^k * v) = (1 / 2^k) * (1 / sqrt(v))
-                    var_val = signed'(32'(v_sum)) / $signed(D);
+                    var_val = signed'(32'(v_sum / D));
                     if (var_val < ROM_DEPTH) begin
                         rsqrt_addr  <= (ROM_AW)'(var_val);
                         rsqrt_shift <= 2'd0;
@@ -248,11 +261,11 @@ module layernorm #(
 
                     for (int i = 0; i < P; i++) begin
                         if (mask_reg[i]) begin
-                            logic signed [47:0] norm_step;
-                            logic signed [47:0] scaled_step;
-                            norm_step   = ($signed(diff_reg[i]) * $signed({1'b0, rsqrt_val})) >>> rsqrt_shift;
-                            scaled_step = (norm_step * $signed(gamma_reg[i])) + $signed(beta_reg[i]);
-                            pp_in_data[i] <= signed'(scaled_step[31:0]);
+                            // Only bits [31:0] are kept, so the scale and bias
+                            // can wrap at 32 bits without changing the result.
+                            logic signed [NORM_W-1:0] norm_step;
+                            norm_step   = ($signed(diff_reg[i]) * $signed({1'b0, rsqrt_val[RSQ_W-1:0]})) >>> rsqrt_shift;
+                            pp_in_data[i] <= 32'(norm_step) * 32'($signed(gamma_reg[i])) + $signed(beta_reg[i]);
                         end else begin
                             pp_in_data[i] <= 32'sd0;
                         end

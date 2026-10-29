@@ -126,7 +126,7 @@ module mlp_core #(
         .out_group_mask(bias_group_mask), .out_group_data(biased_data)
     );
 
-    post_proc #(.P(P), .NW(OUT_GAW)) u_post (
+    post_proc #(.P(P), .NW(OUT_GAW), .MULT_IS_ONE(MULT == 17'sd1)) u_post (
         .clk, .reset, .in_group_valid(bias_valid), .in_group_base(bias_group_addr),
         .in_group_mask(bias_group_mask), .in_group_data(biased_data),
         .mult(MULT), .shift(SHIFT),

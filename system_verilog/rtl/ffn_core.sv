@@ -275,7 +275,8 @@ module ffn_core #(
     logic signed [P-1:0][31:0] pp_out_raw;
     logic signed [P-1:0][7:0]  pp_out_q;
 
-    post_proc #(.P(P), .NW(AW)) u_post (
+    post_proc #(.P(P), .NW(AW),
+               .MULT_IS_ONE(FC1_MULT == 17'sd1 && FC2_MULT == 17'sd1)) u_post (
         .clk, .reset,
         .in_group_valid(bias_valid),
         .in_group_base (bias_addr),

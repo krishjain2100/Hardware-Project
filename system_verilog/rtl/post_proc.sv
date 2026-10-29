@@ -1,7 +1,10 @@
 // P-lane fixed-point requantization pipeline (int32 to saturated int8).
 module post_proc #(
     parameter int P = 16,
-    parameter int NW = 16
+    parameter int NW = 16,
+    // Set when every mult the caller can select is 1: the product is then a
+    // sign extension and no multiplier is built (Vivado does not fold it).
+    parameter bit MULT_IS_ONE = 1'b0
 )(
     input logic clk,
     input logic reset,
@@ -60,14 +63,23 @@ module post_proc #(
         for (int lane = 0; lane < P; lane++) begin
             logic signed [47:0] rounded;
             logic signed [47:0] scaled;
-            rounded = (shift == 0) ? $signed(s2_prod[lane])
-                                   : $signed(s2_prod[lane]) + (48'sd1 <<< (shift - 1'b1));
+            logic signed [47:0] prod;
+            // with MULT_IS_ONE the product is s2_data itself, so s2_prod is
+            // left unloaded and trimmed instead of costing 48 FFs per lane
+            prod = MULT_IS_ONE ? 48'($signed(s2_data[lane])) : $signed(s2_prod[lane]);
+            rounded = (shift == 0) ? prod : prod + (48'sd1 <<< (shift - 1'b1));
             scaled = (shift == 0) ? rounded : (rounded >>> shift);
             if ($signed(scaled) < -128) q_sat[lane] = -8'sd128;
             else if ($signed(scaled) > 127) q_sat[lane] = 8'sd127;
             else q_sat[lane] = scaled[7:0];
         end
     end
+
+    // synthesis translate_off
+    always @(posedge clk)
+        if (MULT_IS_ONE && s1_valid && mult != 17'sd1)
+            $error("post_proc: MULT_IS_ONE set but mult=%0d", mult);
+    // synthesis translate_on
 
     assign busy = s1_valid | s2_valid | out_group_valid;
 endmodule
