@@ -74,10 +74,6 @@ module gpt_decoder_top #(
     // ── Input: Initial Prompt Tokens ────────────────────────────────────────
     input  logic [VOCAB_AW-1:0]       prompt_token_ids [0:SEQ_LEN-1],
 
-    // Serial write interface for prompt tokens
-    input  logic                      prompt_token_we,
-    input  logic [15:0]               prompt_token_waddr,
-    input  logic [VOCAB_AW-1:0]       prompt_token_wdata,
 
     // ── Output: Autoregressively Generated Tokens ───────────────────────────
     output logic [VOCAB_AW-1:0]       gen_token_ids [0:SEQ_LEN-1],
@@ -175,9 +171,6 @@ module gpt_decoder_top #(
         .single_token_en(embed_single_token),
         .cur_pos(cur_pos),
         .token_ids(gen_token_ids),
-        .token_we(prompt_token_we),
-        .token_waddr(prompt_token_waddr),
-        .token_wdata(prompt_token_wdata),
         .out_valid(embed_out_valid),
         .out_row(embed_out_row),
         .out_base_col(embed_out_base_col),
@@ -197,7 +190,6 @@ module gpt_decoder_top #(
     logic                      dec_out_valid;
     logic [15:0]               dec_out_row, dec_out_base_col;
     logic [P-1:0]              dec_out_mask;
-    logic signed [P-1:0][31:0] dec_out_data;
     logic signed [P-1:0][7:0]  dec_out_data_q;
 
     transformer_block #(
@@ -250,7 +242,6 @@ module gpt_decoder_top #(
         .out_row(dec_out_row),
         .out_base_col(dec_out_base_col),
         .out_mask(dec_out_mask),
-        .out_data(dec_out_data),
         .out_data_q(dec_out_data_q),
         .busy(dec_busy),
         .done(dec_done)
@@ -388,7 +379,7 @@ module gpt_decoder_top #(
                     end
                 end
 
-                S_INIT_POS: begin
+                S_INIT_POS, S_ADVANCE_POS: begin
                     embed_single_token <= kv_cache_en;
                     embed_start        <= 1'b1;
                     state              <= S_EMBED;
@@ -402,13 +393,15 @@ module gpt_decoder_top #(
                     end
                 end
 
-                S_DEC_L0_LD: begin
+                S_DEC_L0_LD, S_DEC_L1_LD: begin
+                    // Layer 0 reads BUF_A, layer 1 reads BUF_B
                     if (!ld_row_ready) begin
                         ld_row_ready <= 1'b1;
                     end else begin
                         dec_x_we    <= 1'b1;
                         dec_x_waddr <= ld_cnt;
-                        dec_x_wdata <= buf_a_row_out[ld_cnt % P];
+                        dec_x_wdata <= (state == S_DEC_L1_LD) ? buf_b_row_out[ld_cnt % P]
+                                                              : buf_a_row_out[ld_cnt % P];
 
                         if (ld_cnt + 1 < active_elements) begin
                             ld_cnt <= ld_cnt + 1'b1;
@@ -417,9 +410,10 @@ module gpt_decoder_top #(
                         end else begin
                             ld_cnt       <= '0;
                             ld_row_ready <= 1'b0;
-                            dec_layer_id <= 1'b0; // Layer 0
+                            dec_layer_id <= (state == S_DEC_L1_LD);
                             dec_start    <= 1'b1;
-                            state        <= S_DEC_L0;
+                            if (state == S_DEC_L1_LD) state <= S_DEC_L1;
+                            else                      state <= S_DEC_L0;
                         end
                     end
                 end
@@ -429,28 +423,6 @@ module gpt_decoder_top #(
                         ld_cnt <= '0;
                         ld_row_ready <= 1'b0;
                         state  <= S_DEC_L1_LD;
-                    end
-                end
-
-                S_DEC_L1_LD: begin
-                    if (!ld_row_ready) begin
-                        ld_row_ready <= 1'b1;
-                    end else begin
-                        dec_x_we    <= 1'b1;
-                        dec_x_waddr <= ld_cnt;
-                        dec_x_wdata <= buf_b_row_out[ld_cnt % P];
-
-                        if (ld_cnt + 1 < active_elements) begin
-                            ld_cnt <= ld_cnt + 1'b1;
-                            if (((ld_cnt + 1) % P) == 0)
-                                ld_row_ready <= 1'b0;
-                        end else begin
-                            ld_cnt       <= '0;
-                            ld_row_ready <= 1'b0;
-                            dec_layer_id <= 1'b1; // Layer 1
-                            dec_start    <= 1'b1;
-                            state        <= S_DEC_L1;
-                        end
                     end
                 end
 
@@ -511,12 +483,6 @@ module gpt_decoder_top #(
                     end else begin
                         state <= S_DONE;
                     end
-                end
-
-                S_ADVANCE_POS: begin
-                    embed_single_token <= kv_cache_en;
-                    embed_start        <= 1'b1;
-                    state              <= S_EMBED;
                 end
 
                 S_DONE: begin

@@ -31,7 +31,6 @@ module tb_softmax;
     logic                                 out_valid;
     logic [P-1:0]                         out_mask;
     logic signed [P-1:0][7:0]             out_data;
-    logic signed [P-1:0][31:0]            out_raw;
     logic                                 busy;
     logic                                 done;
 
@@ -52,7 +51,6 @@ module tb_softmax;
         .out_valid(out_valid),
         .out_mask(out_mask),
         .out_data(out_data),
-        .out_raw(out_raw),
         .busy(busy),
         .done(done)
     );

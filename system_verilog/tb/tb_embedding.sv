@@ -29,9 +29,6 @@ module tb_embedding #(
 
     logic reset;
     logic start;
-    logic token_we;
-    logic [15:0] token_waddr;
-    logic [VOCAB_AW-1:0] token_wdata;
 
     logic out_valid;
     logic [15:0] out_row;
@@ -59,9 +56,6 @@ module tb_embedding #(
         .reset(reset),
         .start(start),
         .token_ids(token_ids),
-        .token_we(token_we),
-        .token_waddr(token_waddr),
-        .token_wdata(token_wdata),
         .out_valid(out_valid),
         .out_row(out_row),
         .out_base_col(out_base_col),
@@ -97,9 +91,6 @@ module tb_embedding #(
         total_checked = 0;
         reset         = 1'b1;
         start         = 1'b0;
-        token_we      = 1'b0;
-        token_waddr   = '0;
-        token_wdata   = '0;
 
         if (TOKEN_IDS_FILE != "") begin
             $readmemh(TOKEN_IDS_FILE, token_ids_mem);

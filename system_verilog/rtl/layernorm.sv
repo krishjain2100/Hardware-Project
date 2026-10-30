@@ -36,18 +36,10 @@ module layernorm #(
 
     // Token input vector: D signed INT8 elements
     input  logic signed [P-1:0][7:0]  in_data,
-    input  logic [P-1:0]              in_mask,
-
-    // Optional dynamic gamma (gain) and beta (bias) overrides
-    input  logic                      weights_override,
-    input  logic signed [P-1:0][7:0]  gamma_in,
-    input  logic signed [P-1:0][31:0] beta_in,
 
     // Normalized INT8 output vector
     output logic                      out_valid,
-    output logic [P-1:0]              out_mask,
     output logic signed [P-1:0][7:0]  out_data,
-    output logic signed [P-1:0][31:0] out_raw,
 
     output logic                      busy,
     output logic                      done
@@ -66,8 +58,10 @@ module layernorm #(
     initial if (EPSILON < 1) $fatal(1, "layernorm: EPSILON must be >= 1");
 
     // ─── Learnable parameters ROM / Registers (supports NUM_LAYERS slices) ───
-    logic signed [7:0]  gamma_mem [0:NUM_LAYERS*P-1];
-    logic signed [31:0] beta_mem  [0:NUM_LAYERS*P-1];
+    // Distributed: each lane reads only NUM_LAYERS entries, and a registered read
+    // would otherwise be inferred as one block ROM per lane.
+    (* rom_style = "distributed" *) logic signed [7:0]  gamma_mem [0:NUM_LAYERS*P-1];
+    (* rom_style = "distributed" *) logic signed [31:0] beta_mem  [0:NUM_LAYERS*P-1];
 
     initial begin
         for (int l = 0; l < NUM_LAYERS; l++) begin
@@ -88,12 +82,8 @@ module layernorm #(
     logic signed [P-1:0][31:0] beta_active;
     always_comb begin
         for (int i = 0; i < P; i++) begin
-            gamma_active[i] = weights_override
-                            ? gamma_in[i]
-                            : gamma_mem[(active_layer * P) + i];
-            beta_active[i]  = weights_override
-                            ? beta_in[i]
-                            : beta_mem[(active_layer * P) + i];
+            gamma_active[i] = gamma_mem[(active_layer * P) + i];
+            beta_active[i]  = beta_mem[(active_layer * P) + i];
         end
     end
 
@@ -114,12 +104,9 @@ module layernorm #(
     // ─── post_proc Requantization Pipeline ───────────────────────────────────
     logic                      pp_in_valid;
     logic [15:0]               pp_in_base;
-    logic [P-1:0]              pp_in_mask;
     logic signed [P-1:0][31:0] pp_in_data;
     logic                      pp_out_valid;
     logic [15:0]               pp_out_base;
-    logic [P-1:0]              pp_out_mask;
-    logic signed [P-1:0][31:0] pp_out_raw;
     logic signed [P-1:0][7:0]  pp_out_q;
     logic                      pp_busy;
 
@@ -132,14 +119,14 @@ module layernorm #(
         .reset(reset),
         .in_group_valid(pp_in_valid),
         .in_group_base(pp_in_base),
-        .in_group_mask(pp_in_mask),
+        .in_group_mask('1),
         .in_group_data(pp_in_data),
         .mult(MULT),
         .shift(SHIFT),
         .out_group_valid(pp_out_valid),
         .out_group_base(pp_out_base),
-        .out_group_mask(pp_out_mask),
-        .out_group_raw(pp_out_raw),
+        .out_group_mask(),
+        .out_group_raw(),
         .out_group_q(pp_out_q),
         .busy(pp_busy)
     );
@@ -158,7 +145,6 @@ module layernorm #(
     state_t state;
 
     logic signed [P-1:0][7:0]  x_reg;
-    logic [P-1:0]              mask_reg;
     logic signed [P-1:0][7:0]  gamma_reg;
     logic signed [P-1:0][31:0] beta_reg;
 
@@ -174,7 +160,7 @@ module layernorm #(
     logic [P-1:0][7:0]        x_masked;
     logic signed [MSUM_W-1:0] tree_xsum;
     always_comb
-        for (int i = 0; i < P; i++) x_masked[i] = (i < D && mask_reg[i]) ? x_reg[i] : 8'd0;
+        for (int i = 0; i < P; i++) x_masked[i] = (i < D) ? x_reg[i] : 8'd0;
     tree_sum #(.N(P), .IN_W(8), .OUT_W(MSUM_W), .SIGNED(1'b1)) u_xsum (
         .in(x_masked), .sum(tree_xsum)
     );
@@ -186,7 +172,7 @@ module layernorm #(
     always_comb begin
         for (int i = 0; i < P; i++) begin
             logic signed [2*DIFF_W-1:0] sq;
-            lane_d[i]  = (i < D && mask_reg[i]) ? DIFF_W'($signed(x_reg[i]) - mean_val) : '0;
+            lane_d[i]  = (i < D) ? DIFF_W'($signed(x_reg[i]) - mean_val) : '0;
             sq         = $signed(lane_d[i]) * $signed(lane_d[i]);
             lane_sq[i] = unsigned'(sq);
         end
@@ -205,15 +191,12 @@ module layernorm #(
             busy         <= 1'b0;
             pp_in_valid  <= 1'b0;
             pp_in_base   <= '0;
-            pp_in_mask   <= '0;
             pp_in_data   <= '0;
             rsqrt_addr   <= '0;
             rsqrt_shift  <= '0;
             mean_val     <= '0;
             diff_reg     <= '0;
-            out_mask     <= '0;
             out_data     <= '0;
-            out_raw      <= '0;
         end else begin
             out_valid   <= 1'b0;
             done        <= 1'b0;
@@ -224,7 +207,6 @@ module layernorm #(
                     if (start) begin
                         busy      <= 1'b1;
                         x_reg     <= in_data;
-                        mask_reg  <= in_mask;
                         gamma_reg <= gamma_active;
                         beta_reg  <= beta_active;
                         state     <= CALC_MEAN;
@@ -278,18 +260,13 @@ module layernorm #(
                     // then applies Q3.4 gamma and Q20.12 beta
                     pp_in_valid <= 1'b1;
                     pp_in_base  <= 16'd0;
-                    pp_in_mask  <= mask_reg;
 
                     for (int i = 0; i < P; i++) begin
-                        if (mask_reg[i]) begin
-                            // Only bits [31:0] are kept, so the scale and bias
-                            // can wrap at 32 bits without changing the result.
-                            logic signed [NORM_W-1:0] norm_step;
-                            norm_step   = ($signed(diff_reg[i]) * $signed({1'b0, rsqrt_val[RSQ_W-1:0]})) >>> rsqrt_shift;
-                            pp_in_data[i] <= 32'(norm_step) * 32'($signed(gamma_reg[i])) + $signed(beta_reg[i]);
-                        end else begin
-                            pp_in_data[i] <= 32'sd0;
-                        end
+                        // Only bits [31:0] are kept, so the scale and bias
+                        // can wrap at 32 bits without changing the result.
+                        logic signed [NORM_W-1:0] norm_step;
+                        norm_step   = ($signed(diff_reg[i]) * $signed({1'b0, rsqrt_val[RSQ_W-1:0]})) >>> rsqrt_shift;
+                        pp_in_data[i] <= 32'(norm_step) * 32'($signed(gamma_reg[i])) + $signed(beta_reg[i]);
                     end
 
                     state <= DRAIN_PP;
@@ -298,9 +275,7 @@ module layernorm #(
                 DRAIN_PP: begin
                     if (pp_out_valid) begin
                         out_valid <= 1'b1;
-                        out_mask  <= pp_out_mask;
                         out_data  <= pp_out_q;
-                        out_raw   <= pp_out_raw;
                         done      <= 1'b1;
                         busy      <= 1'b0;
                         state     <= IDLE;

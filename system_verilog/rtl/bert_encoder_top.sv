@@ -9,7 +9,7 @@
 //       VOCAB_SIZE  = 2048 (11-bit Token IDs)
 //       SEQ_LEN (N) = 32   (Token sequence length; index 0 is [CLS])
 //       D_MODEL (d) = 64   (Hidden embedding dimension)
-//       NUM_HEADS   = 4    (Head dimension d_k = 16, sqrt(d_k) = 4, shift = 2)
+//       NUM_HEADS   = 4    (Head dimension d_k = 16, sqrt(d_k) = 4, score shift = 7)
 //       D_FF        = 256  (FFN intermediate dimension = 4 * d)
 //       NUM_LAYERS  = 2    (Folded onto 1 physical transformer_block)
 //       NUM_CLASSES = 2    (0 = Negative, 1 = Positive)
@@ -78,11 +78,6 @@ module bert_encoder_top #(
 
     // ── Input: Token IDs (array of SEQ_LEN IDs) ─────────────────────────────
     input  logic [VOCAB_AW-1:0]       token_ids [0:SEQ_LEN-1],
-
-    // Optional serial write interface for token IDs
-    input  logic                      token_we,
-    input  logic [15:0]               token_waddr,
-    input  logic [VOCAB_AW-1:0]       token_wdata,
 
     // ── Output: Handshake & Classification Result ───────────────────────────
     output logic                      ap_done,
@@ -162,9 +157,6 @@ module bert_encoder_top #(
     ) u_embed (
         .clk, .reset, .start(embed_start),
         .token_ids(token_ids),
-        .token_we(token_we),
-        .token_waddr(token_waddr),
-        .token_wdata(token_wdata),
         .out_valid(embed_out_valid),
         .out_row(embed_out_row),
         .out_base_col(embed_out_base_col),
@@ -185,7 +177,6 @@ module bert_encoder_top #(
     logic                      enc_out_valid;
     logic [15:0]               enc_out_row, enc_out_base_col;
     logic [P-1:0]              enc_out_mask;
-    logic signed [P-1:0][31:0] enc_out_data;
     logic signed [P-1:0][7:0]  enc_out_data_q;
 
     transformer_block #(
@@ -234,7 +225,6 @@ module bert_encoder_top #(
         .out_row(enc_out_row),
         .out_base_col(enc_out_base_col),
         .out_mask(enc_out_mask),
-        .out_data(enc_out_data),
         .out_data_q(enc_out_data_q),
         .busy(enc_busy),
         .done(enc_done)
@@ -248,24 +238,17 @@ module bert_encoder_top #(
 
     classifier_head #(
         .D_MODEL(D_MODEL),
-        .P(D_MODEL),
         .W_FILE(W_CLS_FILE),
         .B_FILE(B_CLS_FILE)
     ) u_cls_head (
         .clk, .reset, .start(cls_start),
-        .in_valid(cls_start),
         .in_data(cls_vec),
-        .cls_vec(cls_vec),
-        .x_we(1'b0),
-        .x_waddr('0),
-        .x_wdata('0),
         .logit_neg(cls_logit_neg),
         .logit_pos(cls_logit_pos),
         .prediction(cls_pred),
         .out_valid(),
         .busy(cls_busy),
-        .done(),
-        .cls_done(cls_done)
+        .done(cls_done)
     );
 
     // ─── Loading Counters & Datapath Control ────────────────────────────────
@@ -287,10 +270,6 @@ module bert_encoder_top #(
             buf_a_we     = 1'b1;
             buf_a_addr   = BUF_AW'((embed_out_row * DM_GROUPS) + (embed_out_base_col / P));
             buf_a_row_in = embed_out_data;
-        end else if ((state == S_ENC_L1) && enc_out_valid && (enc_out_row == 0)) begin
-            buf_a_we     = 1'b1;
-            buf_a_addr   = BUF_AW'(enc_out_base_col / P);
-            buf_a_row_in = enc_out_data_q;
         end
 
         if ((state == S_ENC_L0) && enc_out_valid) begin
@@ -351,13 +330,16 @@ module bert_encoder_top #(
                     end
                 end
 
-                S_ENC_L0_LD: begin
+                S_ENC_L0_LD, S_ENC_L1_LD: begin
+                    // Layer 0 reads BUF_A; layer 1 reads BUF_B and only computes
+                    // row 0 ([CLS] optimization).
                     if (!ld_row_ready) begin
                         ld_row_ready <= 1'b1;
                     end else begin
                         enc_x_we    <= 1'b1;
                         enc_x_waddr <= ld_cnt;
-                        enc_x_wdata <= buf_a_row_out[ld_cnt % P];
+                        enc_x_wdata <= (state == S_ENC_L1_LD) ? buf_b_row_out[ld_cnt % P]
+                                                              : buf_a_row_out[ld_cnt % P];
 
                         if (ld_cnt + 1 < TOTAL_ELEMENTS) begin
                             ld_cnt <= ld_cnt + 1;
@@ -365,10 +347,11 @@ module bert_encoder_top #(
                                 ld_row_ready <= 1'b0;
                         end else begin
                             ld_row_ready      <= 1'b0;
-                            enc_layer_id      <= 1'b0; // Layer 0
-                            enc_is_last_layer <= 1'b0; // Compute full 32 rows
+                            enc_layer_id      <= (state == S_ENC_L1_LD);
+                            enc_is_last_layer <= (state == S_ENC_L1_LD);
                             enc_start         <= 1'b1;
-                            state             <= S_ENC_L0;
+                            if (state == S_ENC_L1_LD) state <= S_ENC_L1;
+                            else                      state <= S_ENC_L0;
                         end
                     end
                 end
@@ -378,28 +361,6 @@ module bert_encoder_top #(
                         ld_cnt <= '0;
                         ld_row_ready <= 1'b0;
                         state  <= S_ENC_L1_LD;
-                    end
-                end
-
-                S_ENC_L1_LD: begin
-                    if (!ld_row_ready) begin
-                        ld_row_ready <= 1'b1;
-                    end else begin
-                        enc_x_we    <= 1'b1;
-                        enc_x_waddr <= ld_cnt;
-                        enc_x_wdata <= buf_b_row_out[ld_cnt % P];
-
-                        if (ld_cnt + 1 < TOTAL_ELEMENTS) begin
-                            ld_cnt <= ld_cnt + 1;
-                            if (((ld_cnt + 1) % P) == 0)
-                                ld_row_ready <= 1'b0;
-                        end else begin
-                            ld_row_ready      <= 1'b0;
-                            enc_layer_id      <= 1'b1; // Layer 1
-                            enc_is_last_layer <= 1'b1; // [CLS] Optimization: only compute Row 0!
-                            enc_start         <= 1'b1;
-                            state             <= S_ENC_L1;
-                        end
                     end
                 end
 

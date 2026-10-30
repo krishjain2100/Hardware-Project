@@ -57,10 +57,8 @@ module mhsa_core #(
 
     // ── Output: final projected encoder representation Y (SEQ_LEN × D_MODEL) ──
     output logic                      out_valid,
-    output logic [15:0]               out_row,
-    output logic [15:0]               out_base_col,
+    output logic [15:0]               out_addr,    // row * DM_GROUPS + group
     output logic [P-1:0]              out_mask,
-    output logic signed [P-1:0][31:0] out_data,
     output logic signed [P-1:0][7:0]  out_data_q,
 
     output logic busy,
@@ -95,7 +93,6 @@ logic [NUM_HEADS-1:0] head_out_valid;
 logic [15:0]          head_out_row      [NUM_HEADS-1:0];
 logic [15:0]          head_out_base_col [NUM_HEADS-1:0];
 logic [P-1:0]         head_out_mask     [NUM_HEADS-1:0];
-logic signed [P-1:0][31:0] head_out_data [NUM_HEADS-1:0];
 logic signed [P-1:0][7:0]  head_out_data_q [NUM_HEADS-1:0];
 logic [NUM_HEADS-1:0] head_busy;
 logic [NUM_HEADS-1:0] head_done;
@@ -136,7 +133,6 @@ generate
             .out_row(head_out_row[h]),
             .out_base_col(head_out_base_col[h]),
             .out_mask(head_out_mask[h]),
-            .out_data(head_out_data[h]),
             .out_data_q(head_out_data_q[h]),
             .busy(head_busy[h]),
             .done(head_done[h])
@@ -148,25 +144,24 @@ endgenerate
 logic [AW-1:0] concat_raddr;
 logic signed [P-1:0][7:0] concat_rdata;
 logic [15:0] concat_col_idx;
-logic [AW-1:0] mm_wo_a_addr;
-logic [15:0]   mm_wo_a_row;
+logic [15:0]   mm_wo_a_row, mm_wo_a_col;
 
-assign concat_col_idx = mm_wo_a_addr - mm_wo_a_row * D_MODEL;
+assign concat_col_idx = mm_wo_a_col;
 assign concat_raddr   = (state == PROJ_WO) ? AW'(mm_wo_a_row * DM_GROUPS + (concat_col_idx >> LP)) : '0;
 
 logic [LP-1:0] concat_lane_r;
 always_ff @(posedge clk) concat_lane_r <= concat_col_idx[LP-1:0];
 
 logic [AW-1:0] concat_waddr;
-logic [P-1:0]  concat_we;
+logic          concat_we;
 logic signed [P-1:0][7:0] concat_wdata;
 
 packed_row_ram #(
     .ELEMENT_WIDTH(8), .P(P), .NUM_ROWS(CONCAT_DEPTH), .ADDR_WIDTH(AW)
 ) u_concat_ram (
     .clk(clk),
-    .we(|concat_we),
-    .row_addr((|concat_we) ? concat_waddr : concat_raddr),
+    .we(concat_we),
+    .row_addr(concat_we ? concat_waddr : concat_raddr),
     .row_in(concat_wdata),
     .row_out(concat_rdata)
 );
@@ -195,17 +190,17 @@ always_comb begin
 end
 
 always_comb begin
-    concat_we    = '0;
+    concat_we    = 1'b0;
     concat_waddr = '0;
     concat_wdata = '0;
     if (head0_valid) begin
-        concat_we    = '1;
+        concat_we    = 1'b1;
         concat_waddr = AW'(head0_row * DM_GROUPS);
         for (int l = 0; l < P; l++) begin
             if (l < D_MODEL) concat_wdata[l] = full_concat_comb[l];
         end
     end else if (concat_draining) begin
-        concat_we    = '1;
+        concat_we    = 1'b1;
         concat_waddr = AW'(concat_row_reg * DM_GROUPS + concat_grp_cnt);
         for (int l = 0; l < P; l++) begin
             if (concat_grp_cnt * P + l < D_MODEL)
@@ -266,10 +261,11 @@ matmul_v2 #(.P(P), .ZERO_SKIP(1'b0), .AW(AW), .BW(AW), .KW(1)) u_matmul_wo (
     .m_dim((is_last_layer || kv_cache_en) ? 16'd1 : 16'(SEQ_LEN)),
     .k_dim(16'(D_MODEL)),
     .n_dim(16'(D_MODEL)),
-    .a_addr(mm_wo_a_addr),
+    .a_addr(),
     .a_data(concat_rdata[concat_lane_r]),
     .a_idx('0),
     .a_row(mm_wo_a_row),
+    .a_col(mm_wo_a_col),
     .a_nnz('0), .a_ready(1'b1),
     .b_base(wo_b_base),
     .b_addr(wo_b_addr),
@@ -291,7 +287,6 @@ logic signed [P-1:0][31:0] pp_wo_in_data;
 logic pp_wo_out_valid, pp_wo_busy;
 logic [AW-1:0] pp_wo_out_base;
 logic [P-1:0] pp_wo_out_mask;
-logic signed [P-1:0][31:0] pp_wo_out_raw;
 logic signed [P-1:0][7:0]  pp_wo_out_q;
 
 assign pp_wo_in_valid = wo_c_valid && (state == PROJ_WO);
@@ -311,17 +306,15 @@ post_proc #(.P(P), .NW(AW), .MULT_IS_ONE(WO_MULT == 17'sd1)) u_post_wo (
     .out_group_valid(pp_wo_out_valid),
     .out_group_base(pp_wo_out_base),
     .out_group_mask(pp_wo_out_mask),
-    .out_group_raw(pp_wo_out_raw),
+    .out_group_raw(),
     .out_group_q(pp_wo_out_q),
     .busy(pp_wo_busy)
 );
 
 // ─── Final Output Wiring ──────────────────────────────────────────────────────
 assign out_valid    = pp_wo_out_valid;
-assign out_row      = (DM_GROUPS > 1) ? 16'(pp_wo_out_base / DM_GROUPS) : pp_wo_out_base;
-assign out_base_col = (DM_GROUPS > 1) ? 16'((pp_wo_out_base % DM_GROUPS) * P) : 16'd0;
+assign out_addr     = pp_wo_out_base;
 assign out_mask     = pp_wo_out_mask;
-assign out_data     = pp_wo_out_raw;
 assign out_data_q   = pp_wo_out_q;
 assign busy         = (state != IDLE);
 

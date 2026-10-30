@@ -51,7 +51,6 @@ module softmax #(
     output logic                                out_valid,
     output logic [P-1:0]                        out_mask,
     output logic signed [P-1:0][7:0]            out_data,
-    output logic signed [P-1:0][31:0]           out_raw,
 
     output logic                                busy,
     output logic                                done
@@ -99,7 +98,6 @@ module softmax #(
     logic                      pp_out_valid;
     logic [15:0]               pp_out_base;
     logic [P-1:0]              pp_out_mask;
-    logic signed [P-1:0][31:0] pp_out_raw;
     logic signed [P-1:0][7:0]  pp_out_q;
     logic                      pp_busy;
 
@@ -119,7 +117,7 @@ module softmax #(
         .out_group_valid(pp_out_valid),
         .out_group_base(pp_out_base),
         .out_group_mask(pp_out_mask),
-        .out_group_raw(pp_out_raw),
+        .out_group_raw(),
         .out_group_q(pp_out_q),
         .busy(pp_busy)
     );
@@ -213,7 +211,6 @@ module softmax #(
             div_cnt       <= '0;
             out_mask      <= '0;
             out_data      <= '0;
-            out_raw       <= '0;
         end else begin
             out_valid   <= 1'b0;
             done        <= 1'b0;
@@ -238,18 +235,16 @@ module softmax #(
                 end
 
                 STEP1_MAX_SUB: begin
-                    // Address into exp_rom: non-negative magnitude u = s_max - s_j >= 0
+                    // Address into exp_rom: non-negative magnitude u = s_max - s_j >= 0.
+                    // A masked lane's exponent is ignored (exp_masked), so its address
+                    // does not matter.
                     for (int j = 0; j < P; j++) begin
-                        if (mask_reg[j]) begin
-                            logic signed [SCORE_WIDTH:0] diff;
-                            diff = $signed(max_reg) - $signed(s_reg[j]);
-                            if (diff < EXP_ROM_DEPTH)
-                                exp_rom_addr[j] <= (EXP_AW)'(diff);
-                            else
-                                exp_rom_addr[j] <= (EXP_AW)'(EXP_ROM_DEPTH - 1);
-                        end else begin
+                        logic signed [SCORE_WIDTH:0] diff;
+                        diff = $signed(max_reg) - $signed(s_reg[j]);
+                        if (diff < EXP_ROM_DEPTH)
+                            exp_rom_addr[j] <= (EXP_AW)'(diff);
+                        else
                             exp_rom_addr[j] <= (EXP_AW)'(EXP_ROM_DEPTH - 1);
-                        end
                     end
 
                     state <= STEP2_EXP_WAIT;
@@ -294,7 +289,6 @@ module softmax #(
                         out_valid <= 1'b1;
                         out_mask  <= pp_out_mask;
                         out_data  <= pp_out_q;
-                        out_raw   <= pp_out_raw;
                         done      <= 1'b1;
                         busy      <= 1'b0;
                         state     <= IDLE;

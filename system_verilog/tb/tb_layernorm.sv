@@ -26,15 +26,9 @@ module tb_layernorm;
     logic reset;
     logic start;
     logic signed [P-1:0][7:0] in_data;
-    logic [P-1:0]             in_mask;
-    logic                     weights_override;
-    logic signed [P-1:0][7:0] gamma_in;
-    logic signed [P-1:0][31:0] beta_in;
 
     logic                     out_valid;
-    logic [P-1:0]             out_mask;
     logic signed [P-1:0][7:0] out_data;
-    logic signed [P-1:0][31:0] out_raw;
     logic                     busy;
     logic                     done;
 
@@ -51,14 +45,8 @@ module tb_layernorm;
         .reset(reset),
         .start(start),
         .in_data(in_data),
-        .in_mask(in_mask),
-        .weights_override(weights_override),
-        .gamma_in(gamma_in),
-        .beta_in(beta_in),
         .out_valid(out_valid),
-        .out_mask(out_mask),
         .out_data(out_data),
-        .out_raw(out_raw),
         .busy(busy),
         .done(done)
     );
@@ -140,10 +128,11 @@ module tb_layernorm;
         // Apply inputs to DUT
         @(negedge clk);
         in_data          <= vec_in;
-        in_mask          <= '1;
-        weights_override <= use_override;
-        gamma_in         <= g_in;
-        beta_in          <= b_in;
+        // Test-only: load this test's gamma and beta straight into the tables
+        for (int i = 0; i < P; i++) begin
+            dut.gamma_mem[i] = use_override ? g_in[i] : 8'sd16;
+            dut.beta_mem[i]  = use_override ? b_in[i] : 32'sd0;
+        end
         start            <= 1'b1;
 
         @(negedge clk);
@@ -184,11 +173,7 @@ module tb_layernorm;
 
         reset = 1'b1;
         start = 1'b0;
-        weights_override = 1'b0;
-        in_mask = '1;
         in_data = '0;
-        gamma_in = '0;
-        beta_in = '0;
 
         repeat (4) @(posedge clk);
         reset = 1'b0;

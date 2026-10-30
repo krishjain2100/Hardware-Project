@@ -35,12 +35,8 @@ module embedding_layer #(
     input  logic [15:0]               cur_pos = 16'd0,
 
     // ── Input: Token IDs (array of SEQ_LEN IDs) ─────────────────────────────
+    // Must stay stable until embed_done.
     input  logic [VOCAB_AW-1:0]       token_ids [0:SEQ_LEN-1],
-
-    // Optional serial write interface
-    input  logic                      token_we,
-    input  logic [15:0]               token_waddr,
-    input  logic [VOCAB_AW-1:0]       token_wdata,
 
     // ── Output: Embedded & Normalized Matrix X (SEQ_LEN × D_MODEL, INT8) ────
     output logic                      out_valid,
@@ -56,19 +52,6 @@ module embedding_layer #(
     localparam int AW        = 16;
     localparam int LP        = (P > 1) ? $clog2(P) : 1;
     localparam int DM_GROUPS = (D_MODEL + P - 1) / P;
-
-    // ─── Token IDs Storage ──────────────────────────────────────────────────
-    logic [VOCAB_AW-1:0] token_id_mem [0:SEQ_LEN-1];
-
-    always_ff @(posedge clk) begin
-        if (token_we && (token_waddr < SEQ_LEN)) begin
-            token_id_mem[token_waddr] <= token_wdata;
-        end else if (start) begin
-            for (int i = 0; i < SEQ_LEN; i++) begin
-                token_id_mem[i] <= token_ids[i];
-            end
-        end
-    end
 
     // ─── Token Embedding ROM & Positional Embedding ROM ─────────────────────
     logic [AW-1:0]     token_rom_addr;
@@ -96,14 +79,13 @@ module embedding_layer #(
     logic signed [P-1:0][7:0] tok_pos_sum;
     sat_add_i8 #(.P(P)) u_tok_pos_add (.a(token_vec), .b(pos_vec), .y(tok_pos_sum));
 
+    // Gathers one full D_MODEL row for the LayerNorm
+    logic signed [D_MODEL-1:0][7:0] row_accum;
+
     // ─── LayerNorm Instance ─────────────────────────────────────────────────
     logic                            ln_start, ln_busy, ln_done;
-    logic [D_MODEL-1:0]              ln_in_mask;
-    logic signed [D_MODEL-1:0][7:0]  ln_in_data;
     logic                            ln_out_valid;
-    logic [D_MODEL-1:0]              ln_out_mask;
     logic signed [D_MODEL-1:0][7:0]  ln_out_data;
-    logic signed [D_MODEL-1:0][31:0] ln_out_raw;
 
     layernorm #(
         .D(D_MODEL),
@@ -115,15 +97,9 @@ module embedding_layer #(
         .BETA_FILE(LN_BETA_FILE)
     ) u_ln (
         .clk, .reset, .start(ln_start),
-        .in_data(ln_in_data),
-        .in_mask(ln_in_mask),
-        .weights_override(1'b0),
-        .gamma_in('0),
-        .beta_in('0),
+        .in_data(row_accum),
         .out_valid(ln_out_valid),
-        .out_mask(ln_out_mask),
         .out_data(ln_out_data),
-        .out_raw(ln_out_raw),
         .busy(ln_busy),
         .done(ln_done)
     );
@@ -145,16 +121,13 @@ module embedding_layer #(
     logic [15:0] grp_cnt;
     logic [15:0] grp_out_cnt;
 
-    // Buffer to gather full D_MODEL row when DM_GROUPS > 1
-    logic signed [D_MODEL-1:0][7:0] row_accum;
-    logic signed [D_MODEL-1:0][7:0] ln_out_buf;
 
     logic                      out_valid_reg;
     logic [15:0]               out_base_col_reg;
     logic [P-1:0]              out_mask_reg;
     logic signed [P-1:0][7:0]  out_data_reg;
 
-    assign token_rom_addr = AW'(token_id_mem[row_cnt] * DM_GROUPS + grp_cnt);
+    assign token_rom_addr = AW'(token_ids[row_cnt] * DM_GROUPS + grp_cnt);
     assign pos_rom_addr   = AW'(row_cnt * DM_GROUPS + grp_cnt);
 
     always_ff @(posedge clk) begin
@@ -166,10 +139,7 @@ module embedding_layer #(
             grp_cnt          <= '0;
             grp_out_cnt      <= '0;
             ln_start         <= 1'b0;
-            ln_in_data       <= '0;
-            ln_in_mask       <= '0;
             row_accum        <= '0;
-            ln_out_buf       <= '0;
             out_valid_reg    <= 1'b0;
             out_base_col_reg <= '0;
             out_mask_reg     <= '0;
@@ -216,16 +186,12 @@ module embedding_layer #(
                 end
 
                 LN_RUN: begin
-                    // Drive LayerNorm inputs
-                    ln_in_data <= row_accum;
-                    ln_in_mask <= {D_MODEL{1'b1}};
-                    ln_start   <= 1'b1;
-                    state      <= WAIT_LN;
+                    ln_start <= 1'b1;
+                    state    <= WAIT_LN;
                 end
 
                 WAIT_LN: begin
                     if (ln_out_valid) begin
-                        ln_out_buf  <= ln_out_data;
                         grp_out_cnt <= '0;
                         state       <= STREAM_OUT;
                     end
@@ -263,7 +229,7 @@ module embedding_layer #(
 
     always_comb begin
         for (int l = 0; l < P; l++) begin
-            out_data[l] = ln_out_buf[grp_out_cnt * P + l];
+            out_data[l] = ln_out_data[grp_out_cnt * P + l];
         end
     end
 

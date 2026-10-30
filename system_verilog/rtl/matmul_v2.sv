@@ -25,6 +25,8 @@ module matmul_v2 #(
     input logic [KW-1:0] a_idx,
     //which a row currently being processed
     output logic [15:0] a_row,
+    //which A column a_addr points to in that row
+    output logic [15:0] a_col,
     // Address-generator strobes for dense clients. Both describe the request
     // presented to the A memory on this cycle.
     output logic a_issue,
@@ -84,6 +86,7 @@ module matmul_v2 #(
 
     assign busy = (state != IDLE);
     assign a_addr = a_rbase + j;
+    assign a_col = j;
     assign a_issue = (state == ISSUE) && a_ready;
     assign a_advance_row = a_issue && is_last &&
                            (cb + P >= n_r) && (a_row != m_r - 1'b1);

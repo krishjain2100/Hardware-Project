@@ -17,11 +17,7 @@ module tb_classifier_head;
 
     logic reset;
     logic start;
-    logic in_valid;
     logic signed [P-1:0][7:0] in_data;
-    logic x_we;
-    logic [15:0] x_waddr;
-    logic signed [7:0] x_wdata;
 
     logic signed [31:0] logit_neg;
     logic signed [31:0] logit_pos;
@@ -32,18 +28,13 @@ module tb_classifier_head;
 
     classifier_head #(
         .D_MODEL(D_MODEL),
-        .P(P),
         .W_FILE("mem/blocks/classifier/cls_w.hex"),
         .B_FILE("mem/blocks/classifier/cls_b.hex")
     ) dut (
         .clk(clk),
         .reset(reset),
         .start(start),
-        .in_valid(in_valid),
         .in_data(in_data),
-        .x_we(x_we),
-        .x_waddr(x_waddr),
-        .x_wdata(x_wdata),
         .logit_neg(logit_neg),
         .logit_pos(logit_pos),
         .prediction(prediction),
@@ -64,10 +55,8 @@ module tb_classifier_head;
     );
         @(negedge clk);
         in_data  = test_cls;
-        in_valid = 1'b1;
         start    = 1'b1;
         @(negedge clk);
-        in_valid = 1'b0;
         start    = 1'b0;
 
         @(posedge done);
@@ -112,11 +101,7 @@ module tb_classifier_head;
 
         reset    = 1'b1;
         start    = 1'b0;
-        in_valid = 1'b0;
         in_data  = '0;
-        x_we     = 1'b0;
-        x_waddr  = '0;
-        x_wdata  = '0;
 
         repeat (4) @(posedge clk);
         reset = 1'b0;
@@ -153,14 +138,8 @@ module tb_classifier_head;
         // Equal logits: logit_pos > logit_neg is FALSE -> 0 (NEGATIVE)
         begin
             @(negedge clk);
-            for (int i = 0; i < P; i++) begin
-                @(negedge clk);
-                x_we    = 1'b1;
-                x_waddr = 16'(i);
-                x_wdata = (i == 0) ? 8'sd5 : 8'sd0;
-            end
-            @(negedge clk);
-            x_we  = 1'b0;
+            in_data    = '0;
+            in_data[0] = 8'sd5;
             start = 1'b1;
             @(negedge clk);
             start = 1'b0;
@@ -168,7 +147,7 @@ module tb_classifier_head;
             @(posedge done);
             @(posedge clk);
             $display("-------------------------------------------------");
-            $display("TEST: Byte-load X_CLS with Equal Logits (Tie-break)");
+            $display("TEST: X_CLS with Equal Logits (Tie-break)");
             $display("  Logit Neg: %0d, Logit Pos: %0d, Pred: %0d", logit_neg, logit_pos, prediction);
             if (logit_neg !== 32'sd15 || logit_pos !== 32'sd15 || prediction !== 1'b0) begin
                 $display("[FAIL] Equal logits tie-break mismatch!");

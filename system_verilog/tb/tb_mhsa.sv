@@ -37,10 +37,13 @@ module tb_mhsa #(
     logic signed [7:0] x_wdata;
 
     logic                      out_valid;
+    logic [15:0]               out_addr;
     logic [15:0]               out_row;
     logic [15:0]               out_base_col;
+    localparam int DM_GROUPS_TB = (D_MODEL + P - 1) / P;
+    assign out_row      = out_addr / DM_GROUPS_TB;
+    assign out_base_col = (out_addr % DM_GROUPS_TB) * P;
     logic [P-1:0]              out_mask;
-    logic signed [P-1:0][31:0] out_data;
     logic signed [P-1:0][7:0]  out_data_q;
     logic                      busy;
     logic                      done;
@@ -70,10 +73,8 @@ module tb_mhsa #(
         .x_waddr(x_waddr),
         .x_wdata(x_wdata),
         .out_valid(out_valid),
-        .out_row(out_row),
-        .out_base_col(out_base_col),
+        .out_addr(out_addr),
         .out_mask(out_mask),
-        .out_data(out_data),
         .out_data_q(out_data_q),
         .busy(busy),
         .done(done)

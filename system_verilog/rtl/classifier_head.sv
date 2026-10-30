@@ -22,7 +22,6 @@
 
 module classifier_head #(
     parameter int D_MODEL     = 64,     // Dimension of [CLS] token vector
-    parameter int P           = 64,     // Parallel lanes (must equal D_MODEL)
     parameter W_FILE          = "w_cls.mem", // Weights file (2*D INT8 hex values)
     parameter B_FILE          = "b_cls.mem"  // Biases file (2 INT32 hex values: B_neg, B_pos)
 )(
@@ -31,14 +30,7 @@ module classifier_head #(
     input  logic                      start,
 
     // ── Input: [CLS] token vector ───────────────────────────────────────────
-    input  logic                      in_valid,
-    input  logic signed [D_MODEL-1:0][7:0] in_data,
-    input  logic signed [D_MODEL-1:0][7:0] cls_vec,
-
-    // Optional standalone byte-write interface for loading X_CLS
-    input  logic                      x_we,
-    input  logic [15:0]               x_waddr,
-    input  logic signed [7:0]         x_wdata,
+    input  logic signed [D_MODEL-1:0][7:0] in_data,   // sampled on start
 
     // ── Output: Logits & Prediction ─────────────────────────────────────────
     output logic signed [31:0]        logit_neg,
@@ -46,8 +38,7 @@ module classifier_head #(
     output logic                      prediction, // 1 = Positive, 0 = Negative
     output logic                      out_valid,
     output logic                      busy,
-    output logic                      done,
-    output logic                      cls_done
+    output logic                      done
 );
 
     // ─── Weights and Biases Storage ─────────────────────────────────────────
@@ -79,16 +70,8 @@ module classifier_head #(
     logic signed [D_MODEL-1:0][7:0] x_cls_reg;
 
     always_ff @(posedge clk) begin
-        if (x_we && (x_waddr < D_MODEL)) begin
-            x_cls_reg[x_waddr] <= x_wdata;
-        end else if (in_valid) begin
-            x_cls_reg <= in_data;
-        end else if (start && (^cls_vec !== 1'bx)) begin
-            x_cls_reg <= cls_vec;
-        end
+        if (start) x_cls_reg <= in_data;
     end
-
-    assign cls_done = done;
 
     // ─── FSM & Pipelined Multiply-Accumulate ─────────────────────────────────
     typedef enum logic [2:0] {
@@ -159,7 +142,7 @@ module classifier_head #(
 
             case (state)
                 IDLE: begin
-                    if (start || in_valid) begin
+                    if (start) begin
                         busy  <= 1'b1;
                         state <= MULT_STAGE;
                     end else begin

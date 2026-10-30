@@ -59,7 +59,6 @@ module attention_core #(
     output logic [15:0]               out_row,
     output logic [15:0]               out_base_col,
     output logic [P-1:0]              out_mask,
-    output logic signed [P-1:0][31:0] out_data,
     output logic signed [P-1:0][7:0]  out_data_q,
 
     output logic busy,
@@ -144,13 +143,13 @@ logic         mm_c_valid;
 logic [15:0]  mm_c_row, mm_c_base;
 logic [P-1:0] mm_c_mask;
 logic signed [P-1:0][31:0] mm_c_data;
-logic [15:0]  mm_a_row;
+logic [15:0]  mm_a_row, mm_a_col;
 
 matmul_v2 #(.P(P), .ZERO_SKIP(1'b0), .AW(AW), .BW(AW), .KW(1)) u_matmul (
     .clk, .reset, .start(mm_start),
     .m_dim(mm_m), .k_dim(mm_k_dim), .n_dim(mm_n),
     .a_addr(mm_a_addr), .a_data(mm_a_data),
-    .a_idx('0), .a_row(mm_a_row), .a_nnz('0), .a_ready(1'b1),
+    .a_idx('0), .a_row(mm_a_row), .a_col(mm_a_col), .a_nnz('0), .a_ready(1'b1),
     .b_base(mm_b_base), .b_addr(mm_b_addr), .b_data(mm_b_data),
     .c_group_valid(mm_c_valid), .c_group_row(mm_c_row),
     .c_group_base_col(mm_c_base), .c_group_mask(mm_c_mask),
@@ -158,16 +157,20 @@ matmul_v2 #(.P(P), .ZERO_SKIP(1'b0), .AW(AW), .BW(AW), .KW(1)) u_matmul (
     .busy(mm_busy), .done(mm_done)
 );
 
+// BERT's last layer and GPT's KV cache only compute one row
+logic single_row;
+assign single_row = is_last_layer || kv_cache_en;
+
 // Dimension mux
 always_comb begin
     case (state)
         SCORES: begin
-            mm_m     = (is_last_layer || kv_cache_en) ? 16'd1 : 16'(SEQ_LEN);
+            mm_m     = single_row ? 16'd1 : 16'(SEQ_LEN);
             mm_k_dim = 16'(D_K);
             mm_n     = 16'(SEQ_LEN);
         end
         ATTN_V: begin
-            mm_m     = (is_last_layer || kv_cache_en) ? 16'd1 : 16'(SEQ_LEN);
+            mm_m     = single_row ? 16'd1 : 16'(SEQ_LEN);
             mm_k_dim = 16'(SEQ_LEN);
             mm_n     = 16'(D_V);
         end
@@ -216,7 +219,6 @@ logic signed [P-1:0][31:0] pp_in_data;
 logic pp_out_valid, pp_busy;
 logic [AW-1:0] pp_out_base;
 logic [P-1:0] pp_out_mask;
-logic signed [P-1:0][31:0] pp_out_raw;
 logic signed [P-1:0][7:0]  pp_out_q;
 
 logic signed [16:0] pp_mult;
@@ -249,7 +251,7 @@ post_proc #(.P(P), .NW(AW),
     .in_group_mask(pp_in_mask),   .in_group_data(pp_in_data),
     .mult(pp_mult), .shift(pp_shift),
     .out_group_valid(pp_out_valid), .out_group_base(pp_out_base),
-    .out_group_mask(pp_out_mask),   .out_group_raw(pp_out_raw),
+    .out_group_mask(pp_out_mask),   .out_group_raw(),
     .out_group_q(pp_out_q),         .busy(pp_busy)
 );
 
@@ -257,7 +259,7 @@ post_proc #(.P(P), .NW(AW),
 logic [P-1:0][7:0] q_pack_rdata;
 logic [AW-1:0] q_pack_raddr;
 logic [15:0]   q_col_idx;
-assign q_col_idx    = mm_a_addr - mm_a_row * D_K;
+assign q_col_idx    = mm_a_col;
 assign q_pack_raddr = (state == SCORES) ? AW'(mm_a_row * DK_GROUPS + (q_col_idx >> LP)) : '0;
 
 packed_row_ram #(
@@ -346,7 +348,7 @@ logic              a_we;
 logic [AW-1:0]     a_waddr;
 logic signed [P-1:0][7:0] a_wdata;
 
-assign a_col_idx    = mm_a_addr - mm_a_row * SEQ_LEN;
+assign a_col_idx    = mm_a_col;
 assign a_pack_raddr = (state == ATTN_V) ? AW'(mm_a_row * SEQ_GROUPS + (a_col_idx >> LP)) : '0;
 
 packed_row_ram #(
@@ -368,7 +370,6 @@ logic signed [SM_LANES-1:0][SCORE_W-1:0] sm_in_scores;
 logic [SM_LANES-1:0]              sm_in_mask;
 logic [SM_LANES-1:0]              sm_out_mask;
 logic signed [SM_LANES-1:0][7:0]  sm_out_data;
-logic signed [SM_LANES-1:0][31:0] sm_out_raw;
 
 softmax #(
     .P(SM_LANES),
@@ -386,7 +387,6 @@ softmax #(
     .out_valid(sm_out_valid),
     .out_mask (sm_out_mask),
     .out_data (sm_out_data),
-    .out_raw  (sm_out_raw),
     .busy    (sm_busy),
     .done    (sm_done)
 );
@@ -430,8 +430,14 @@ end
 // ─── Softmax sequencing registers ─────────────────────────────────────────────
 logic [15:0] sm_row;
 logic [15:0] sm_grp;
-logic [2:0]  sm_substate;
-logic signed [SM_LANES-1:0][7:0] sm_out_buf;
+typedef enum logic [2:0] {
+    SM_RD_ADDR,   // ask the score RAM for one group of this row
+    SM_RD_WAIT,   // synchronous RAM latency
+    SM_LATCH,     // shift and keep the group; start the softmax after the last
+    SM_RUN,       // wait for the softmax, write group 0 on its done
+    SM_WRITE      // write the remaining groups to the A RAM
+} sm_sub_t;
+sm_sub_t sm_substate;
 
 // ─── Output assignment ────────────────────────────────────────────────────────
 // Directly emits the context vector O = A · V
@@ -439,7 +445,6 @@ assign out_valid    = pp_out_valid && (state == ATTN_V);
 assign out_row      = (DV_GROUPS > 1) ? 16'(pp_out_base / DV_GROUPS) : pp_out_base;
 assign out_base_col = (DV_GROUPS > 1) ? 16'((pp_out_base % DV_GROUPS) * P) : 16'd0;
 assign out_mask     = pp_out_mask;
-assign out_data     = pp_out_raw;
 assign out_data_q   = pp_out_q;
 assign busy         = (state != IDLE);
 
@@ -466,10 +471,9 @@ always_ff @(posedge clk) begin
         sm_start       <= 1'b0;
         sm_row         <= '0;
         sm_grp         <= '0;
-        sm_substate    <= '0;
+        sm_substate    <= SM_RD_ADDR;
         sm_in_scores   <= '0;
         sm_in_mask     <= '0;
-        sm_out_buf     <= '0;
         a_we           <= 1'b0;
         a_waddr        <= '0;
         a_wdata        <= '0;
@@ -554,81 +558,59 @@ always_ff @(posedge clk) begin
                 state       <= SOFTMAX_STAGE;
                 sm_row      <= '0;
                 sm_grp      <= '0;
-                sm_substate <= 3'd0;
+                sm_substate <= SM_RD_ADDR;
             end
 
             // ── SOFTMAX_STAGE : A = softmax(S >> SCALE_SHIFT) ─────────────
             SOFTMAX_STAGE: begin
                 case (sm_substate)
-                    3'd0: begin
-                        // Request group sm_grp of row sm_row from score RAM
+                    SM_RD_ADDR: begin
                         score_raddr <= AW'(sm_row * SEQ_GROUPS + sm_grp);
-                        sm_substate <= 3'd1;
+                        sm_substate <= SM_RD_WAIT;
                     end
-                    3'd1: begin
-                        // 1-cycle wait for synchronous BRAM read latency
-                        sm_substate <= 3'd2;
-                    end
-                    3'd2: begin
+                    SM_RD_WAIT: sm_substate <= SM_LATCH;
+                    SM_LATCH: begin
                         // Latch group sm_grp and apply sqrt(d_k) arithmetic right shift
                         for (int lane = 0; lane < P; lane++) begin
                             sm_in_scores[sm_grp * P + lane] <= SCORE_W'($signed(score_rdata[lane]) >>> SCALE_SHIFT);
                         end
                         if (sm_grp + 1 < SEQ_GROUPS) begin
                             sm_grp      <= sm_grp + 1'b1;
-                            sm_substate <= 3'd0;
+                            sm_substate <= SM_RD_ADDR;
                         end else begin
                             for (int i = 0; i < SM_LANES; i++) begin
-                                sm_in_mask[i] <= (i < SEQ_LEN) && (!is_causal || (i <= ((is_last_layer || kv_cache_en) ? cur_pos : sm_row)));
+                                sm_in_mask[i] <= (i < SEQ_LEN) && (!is_causal || (i <= (single_row ? cur_pos : sm_row)));
                             end
                             sm_start    <= 1'b1;
-                            sm_substate <= 3'd3;
+                            sm_substate <= SM_RUN;
                         end
                     end
-                    3'd3: begin
+                    SM_RUN, SM_WRITE: begin
                         sm_start <= 1'b0;
-                        if (sm_done) begin
-                            // Write group 0 immediately and buffer remaining groups if SEQ_GROUPS > 1
+                        if (sm_substate == SM_WRITE || sm_done) begin
+                            // softmax holds out_data until its next run
+                            logic [15:0] wr_grp;
+                            wr_grp  = (sm_substate == SM_WRITE) ? sm_grp : 16'd0;
                             a_we    <= 1'b1;
-                            a_waddr <= AW'(sm_row * SEQ_GROUPS);
+                            a_waddr <= AW'(sm_row * SEQ_GROUPS + wr_grp);
                             for (int lane = 0; lane < P; lane++) begin
-                                a_wdata[lane] <= sm_out_data[lane];
+                                a_wdata[lane] <= sm_out_data[wr_grp * P + lane];
                             end
-                            sm_out_buf <= sm_out_data;
-                            if (SEQ_GROUPS > 1) begin
-                                sm_grp      <= 16'd1;
-                                sm_substate <= 3'd4;
-                            end else if (sm_row == ((is_last_layer || kv_cache_en) ? 16'd0 : 16'(SEQ_LEN - 1))) begin
+                            if (wr_grp + 1 < SEQ_GROUPS) begin
+                                sm_grp      <= wr_grp + 1'b1;
+                                sm_substate <= SM_WRITE;
+                            end else if (sm_row == (single_row ? 16'd0 : 16'(SEQ_LEN - 1))) begin
                                 state       <= ATTN_V;
                                 mm_started  <= 1'b0;
                                 mm_finished <= 1'b0;
                             end else begin
                                 sm_row      <= sm_row + 1'b1;
                                 sm_grp      <= '0;
-                                sm_substate <= 3'd0;
+                                sm_substate <= SM_RD_ADDR;
                             end
                         end
                     end
-                    3'd4: begin
-                        // Write remaining groups (1 .. SEQ_GROUPS-1) to A RAM
-                        a_we    <= 1'b1;
-                        a_waddr <= AW'(sm_row * SEQ_GROUPS + sm_grp);
-                        for (int lane = 0; lane < P; lane++) begin
-                            a_wdata[lane] <= sm_out_buf[sm_grp * P + lane];
-                        end
-                        if (sm_grp + 1 < SEQ_GROUPS) begin
-                            sm_grp <= sm_grp + 1'b1;
-                        end else if (sm_row == ((is_last_layer || kv_cache_en) ? 16'd0 : 16'(SEQ_LEN - 1))) begin
-                            state       <= ATTN_V;
-                            mm_started  <= 1'b0;
-                            mm_finished <= 1'b0;
-                        end else begin
-                            sm_row      <= sm_row + 1'b1;
-                            sm_grp      <= '0;
-                            sm_substate <= 3'd0;
-                        end
-                    end
-                    default: sm_substate <= 3'd0;
+                    default: sm_substate <= SM_RD_ADDR;
                 endcase
             end
 

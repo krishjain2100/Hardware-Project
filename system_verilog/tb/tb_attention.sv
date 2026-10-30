@@ -60,7 +60,6 @@ logic start, busy, done;
 logic                      out_valid;
 logic [15:0]               out_row, out_base_col;
 logic [P-1:0]              out_mask;
-logic signed [P-1:0][31:0] out_data;
 logic signed [P-1:0][7:0]  out_data_q;
 
 attention_core #(
@@ -71,7 +70,7 @@ attention_core #(
 ) dut (
     .clk, .reset, .start,
     .x_we, .x_waddr, .x_wdata,
-    .out_valid, .out_row, .out_base_col, .out_mask, .out_data, .out_data_q,
+    .out_valid, .out_row, .out_base_col, .out_mask, .out_data_q,
     .busy, .done
 );
 

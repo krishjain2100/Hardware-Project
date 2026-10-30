@@ -59,12 +59,10 @@ module ln_row_stage #(
 
     sub_t sub;
     logic [15:0] row_cnt, grp_cnt, wr_cnt;
-    logic signed [D_MODEL-1:0][7:0] row_buf, out_buf;
+    logic signed [D_MODEL-1:0][7:0] row_buf;
 
     // ─── LayerNorm over one full row ─────────────────────────────────────────
     logic                            ln_start;
-    logic [D_MODEL-1:0]              ln_in_mask;
-    logic signed [D_MODEL-1:0][7:0]  ln_in_data;
     logic                            ln_out_valid;
     logic signed [D_MODEL-1:0][7:0]  ln_out_data;
 
@@ -79,15 +77,9 @@ module ln_row_stage #(
     ) u_ln (
         .clk, .reset, .start(ln_start),
         .layer_id(layer_id),
-        .in_data(ln_in_data),
-        .in_mask(ln_in_mask),
-        .weights_override(1'b0),
-        .gamma_in('0),
-        .beta_in('0),
+        .in_data(row_buf),
         .out_valid(ln_out_valid),
-        .out_mask(),
         .out_data(ln_out_data),
-        .out_raw(),
         .busy(),
         .done()
     );
@@ -104,7 +96,6 @@ module ln_row_stage #(
             wr_cnt   <= '0;
             wr_en    <= 1'b0;
             row_buf  <= '0;
-            out_buf  <= '0;
             rd_addr  <= '0;
             ln_start <= 1'b0;
         end else begin
@@ -132,14 +123,11 @@ module ln_row_stage #(
                         end
                     end
                     LN_START: begin
-                        ln_in_data <= row_buf;
-                        ln_in_mask <= {D_MODEL{1'b1}};
-                        ln_start   <= 1'b1;
-                        sub        <= LN_WAIT;
+                        ln_start <= 1'b1;
+                        sub      <= LN_WAIT;
                     end
                     LN_WAIT: begin
                         if (ln_out_valid) begin
-                            out_buf <= ln_out_data;
                             wr_cnt  <= '0;
                             wr_en   <= 1'b1;
                             sub     <= SCATTER;
@@ -171,5 +159,5 @@ module ln_row_stage #(
     assign wr_row = row_cnt;
     assign wr_grp = wr_cnt;
     always_comb
-        for (int l = 0; l < P; l++) wr_data[l] = out_buf[wr_cnt * P + l];
+        for (int l = 0; l < P; l++) wr_data[l] = ln_out_data[wr_cnt * P + l];
 endmodule

@@ -180,7 +180,7 @@ module lm_head #(
             done          <= 1'b0;
             out_valid     <= 1'b0;
             next_token_id <= '0;
-            best_logit    <= -32'sd2147483647;
+            best_logit    <= '0;
             first_group   <= 1'b1;
             mm_finished   <= 1'b0;
         end else begin
@@ -196,7 +196,6 @@ module lm_head #(
                         busy        <= 1'b1;
                         first_group <= 1'b1;
                         mm_finished <= 1'b0;
-                        best_logit  <= -32'sd2147483647;
                     end else begin
                         busy <= 1'b0;
                     end

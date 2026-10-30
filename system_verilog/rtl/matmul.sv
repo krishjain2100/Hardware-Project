@@ -34,7 +34,7 @@ module matmul #(
 );
     if (MATMUL_IMPL == 2) begin : g_v2
         matmul_v2 #(.P(P), .ZERO_SKIP(ZERO_SKIP), .AW(AW), .BW(BW), .KW(KW), .K_PAR(K_PAR),
-                   .STREAM_ROWS(STREAM_ROWS)) matmulModule (.*);
+                   .STREAM_ROWS(STREAM_ROWS)) matmulModule (.a_col(), .*);
     end else begin : g_bad_impl
         initial $fatal(1, "The packed interface requires MATMUL_IMPL=2 (got %0d)", MATMUL_IMPL);
     end

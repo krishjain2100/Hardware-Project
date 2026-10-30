@@ -60,7 +60,6 @@ module tb_encoder_block #(
     logic [15:0]               out_row;
     logic [15:0]               out_base_col;
     logic [P-1:0]              out_mask;
-    logic signed [P-1:0][31:0] out_data;
     logic signed [P-1:0][7:0]  out_data_q;
     logic                      busy;
     logic                      done;
@@ -111,7 +110,6 @@ module tb_encoder_block #(
         .out_row(out_row),
         .out_base_col(out_base_col),
         .out_mask(out_mask),
-        .out_data(out_data),
         .out_data_q(out_data_q),
         .busy(busy),
         .done(done)

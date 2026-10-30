@@ -78,7 +78,6 @@ module transformer_block #(
     output logic [15:0]               out_row,
     output logic [15:0]               out_base_col,
     output logic [P-1:0]              out_mask,
-    output logic signed [P-1:0][31:0] out_data,
     output logic signed [P-1:0][7:0]  out_data_q,
 
     output logic                      busy,
@@ -139,9 +138,8 @@ module transformer_block #(
     // ─── Multi-Head Self-Attention (MHSA) ───────────────────────────────────
     logic                      mhsa_start, mhsa_busy, mhsa_done;
     logic                      mhsa_out_valid;
-    logic [15:0]               mhsa_out_row, mhsa_out_base_col;
+    logic [AW-1:0]             mhsa_out_addr;
     logic [P-1:0]              mhsa_out_mask;
-    logic signed [P-1:0][31:0] mhsa_out_data;
     logic signed [P-1:0][7:0]  mhsa_out_data_q;
 
     mhsa_core #(
@@ -172,50 +170,26 @@ module transformer_block #(
         .x_waddr(x_waddr),
         .x_wdata(x_wdata),
         .out_valid(mhsa_out_valid),
-        .out_row(mhsa_out_row),
-        .out_base_col(mhsa_out_base_col),
+        .out_addr(mhsa_out_addr),
         .out_mask(mhsa_out_mask),
-        .out_data(mhsa_out_data),
         .out_data_q(mhsa_out_data_q),
         .busy(mhsa_busy),
         .done(mhsa_done)
     );
 
     // ─── First Residual Addition (X + Att(X)) ───────────────────────────────
-    logic [AW-1:0]     res1_sum_raddr, res1_sum_waddr;
-    logic              res1_sum_we;
-    logic [P-1:0][7:0] res1_sum_wdata, res1_sum_rdata;
+    logic [AW-1:0]     res1_sum_raddr;
+    logic [P-1:0][7:0] res1_sum_rdata;
+    logic              res1_busy;
 
-    packed_row_ram #(
-        .ELEMENT_WIDTH(8), .P(P), .NUM_ROWS(SEQ_LEN * DM_GROUPS), .ADDR_WIDTH(AW)
-    ) u_res1_sum_ram (
-        .clk,
-        .we      (res1_sum_we),
-        .row_addr(res1_sum_we ? res1_sum_waddr : res1_sum_raddr),
-        .row_in  (res1_sum_wdata),
-        .row_out (res1_sum_rdata)
-    );
+    assign res1_x_raddr = (state == MHSA_STAGE) ? mhsa_out_addr : '0;
 
-    assign res1_x_raddr = (state == MHSA_STAGE) ? AW'(mhsa_out_row * DM_GROUPS + (mhsa_out_base_col >> LP)) : '0;
-
-    // one-cycle delay aligns the MHSA output with the X read it is added to
-    logic                      res1_add_pipe_valid;
-    logic [15:0]               res1_add_pipe_row, res1_add_pipe_base;
-    logic signed [P-1:0][7:0]  res1_add_pipe_mhsa;
-
-    always_ff @(posedge clk) begin
-        if (reset) res1_add_pipe_valid <= 1'b0;
-        else       res1_add_pipe_valid <= mhsa_out_valid;
-        res1_add_pipe_row  <= mhsa_out_row;
-        res1_add_pipe_base <= mhsa_out_base_col;
-        res1_add_pipe_mhsa <= mhsa_out_data_q;
-    end
-
-    assign res1_sum_we    = res1_add_pipe_valid;
-    assign res1_sum_waddr = AW'(res1_add_pipe_row * DM_GROUPS + (res1_add_pipe_base >> LP));
-
-    sat_add_i8 #(.P(P)) u_res1_add (
-        .a(res1_add_pipe_mhsa), .b(res1_x_rdata), .y(res1_sum_wdata)
+    residual_add #(.P(P), .NUM_ROWS(SEQ_LEN * DM_GROUPS), .AW(AW)) u_res1 (
+        .clk, .reset,
+        .in_valid(mhsa_out_valid), .in_addr(mhsa_out_addr), .in_data(mhsa_out_data_q),
+        .x_rdata(res1_x_rdata),
+        .rd_addr(res1_sum_raddr), .rd_data(res1_sum_rdata),
+        .busy(res1_busy)
     );
 
     // ─── LayerNorm 1 (LN1): Res1 → X_mid (to the FFN and the Res2 buffer) ───
@@ -223,7 +197,7 @@ module transformer_block #(
     logic [15:0]       ln1_wr_row, ln1_wr_grp;
     logic [P-1:0][7:0] ln1_wr_data;
 
-    assign ln1_clear = (state == MHSA_STAGE) && mhsa_done && !mhsa_busy && !res1_add_pipe_valid;
+    assign ln1_clear = (state == MHSA_STAGE) && mhsa_done && !mhsa_busy && !res1_busy;
 
     ln_row_stage #(
         .D_MODEL(D_MODEL), .P(P), .NUM_LAYERS(NUM_LAYERS), .AW(AW),
@@ -238,32 +212,13 @@ module transformer_block #(
         .finish(ln1_finish)
     );
 
-    // ─── Buffer 2: X_mid Buffer (for Residual 2 Addition) ───────────────────
-    logic [AW-1:0]     res2_x_raddr, res2_x_waddr;
-    logic              res2_x_we;
-    logic [P-1:0][7:0] res2_x_wdata, res2_x_rdata;
-
-    assign res2_x_we    = ln1_wr_en;
-    assign res2_x_waddr = AW'(ln1_wr_row * DM_GROUPS + ln1_wr_grp);
-    assign res2_x_wdata = ln1_wr_data;
-
-    packed_row_ram #(
-        .ELEMENT_WIDTH(8), .P(P), .NUM_ROWS(SEQ_LEN * DM_GROUPS), .ADDR_WIDTH(AW)
-    ) u_res2_x_buf (
-        .clk,
-        .we      (res2_x_we),
-        .row_addr(res2_x_we ? res2_x_waddr : res2_x_raddr),
-        .row_in  (res2_x_wdata),
-        .row_out (res2_x_rdata)
-    );
-
     // ─── Feed-Forward Network (FFN) ─────────────────────────────────────────
     logic                      ffn_start, ffn_busy, ffn_done;
     logic                      ffn_out_valid;
-    logic [15:0]               ffn_out_row, ffn_out_base_col;
+    logic [AW-1:0]             ffn_out_addr;
     logic [P-1:0]              ffn_out_mask;
-    logic signed [P-1:0][31:0] ffn_out_data;
     logic signed [P-1:0][7:0]  ffn_out_data_q;
+    logic [P-1:0][7:0]         ffn_x_rdata;
 
     ffn_core #(
         .SEQ_LEN(SEQ_LEN),
@@ -282,56 +237,31 @@ module transformer_block #(
     ) u_ffn (
         .clk, .reset, .start(ffn_start),
         .layer_id(layer_id),
-        .is_last_layer(is_last_layer),
-        .kv_cache_en(kv_cache_en),
+        .num_rows(num_rows),
         .in_row_we(ln1_wr_en),
         .in_row_addr(AW'(ln1_wr_row * DM_GROUPS + ln1_wr_grp)),
         .in_row_data(ln1_wr_data),
         .out_valid(ffn_out_valid),
-        .out_row(ffn_out_row),
-        .out_base_col(ffn_out_base_col),
+        .out_addr(ffn_out_addr),
         .out_mask(ffn_out_mask),
-        .out_data(ffn_out_data),
         .out_data_q(ffn_out_data_q),
+        .out_x_rdata(ffn_x_rdata),
         .busy(ffn_busy),
         .done(ffn_done)
     );
 
     // ─── Second Residual Addition (X_mid + FFN(X_mid)) ──────────────────────
-    logic [AW-1:0]     res2_sum_raddr, res2_sum_waddr;
-    logic              res2_sum_we;
-    logic [P-1:0][7:0] res2_sum_wdata, res2_sum_rdata;
+    // X_mid is the FFN's own input buffer: FC1 reads it, then FC2 outputs read it here.
+    logic [AW-1:0]     res2_sum_raddr;
+    logic [P-1:0][7:0] res2_sum_rdata;
+    logic              res2_busy;
 
-    packed_row_ram #(
-        .ELEMENT_WIDTH(8), .P(P), .NUM_ROWS(SEQ_LEN * DM_GROUPS), .ADDR_WIDTH(AW)
-    ) u_res2_sum_ram (
-        .clk,
-        .we      (res2_sum_we),
-        .row_addr(res2_sum_we ? res2_sum_waddr : res2_sum_raddr),
-        .row_in  (res2_sum_wdata),
-        .row_out (res2_sum_rdata)
-    );
-
-    assign res2_x_raddr = (state == FFN_STAGE) ? AW'(ffn_out_row * DM_GROUPS + (ffn_out_base_col >> LP)) : '0;
-
-    // one-cycle delay aligns the FFN output with the X_mid read it is added to
-    logic                      res2_add_pipe_valid;
-    logic [15:0]               res2_add_pipe_row, res2_add_pipe_base;
-    logic signed [P-1:0][7:0]  res2_add_pipe_ffn;
-
-    always_ff @(posedge clk) begin
-        if (reset) res2_add_pipe_valid <= 1'b0;
-        else       res2_add_pipe_valid <= ffn_out_valid;
-        res2_add_pipe_row  <= ffn_out_row;
-        res2_add_pipe_base <= ffn_out_base_col;
-        res2_add_pipe_ffn  <= ffn_out_data_q;
-    end
-
-    assign res2_sum_we    = res2_add_pipe_valid;
-    assign res2_sum_waddr = AW'(res2_add_pipe_row * DM_GROUPS + (res2_add_pipe_base >> LP));
-
-    sat_add_i8 #(.P(P)) u_res2_add (
-        .a(res2_add_pipe_ffn), .b(res2_x_rdata), .y(res2_sum_wdata)
+    residual_add #(.P(P), .NUM_ROWS(SEQ_LEN * DM_GROUPS), .AW(AW)) u_res2 (
+        .clk, .reset,
+        .in_valid(ffn_out_valid), .in_addr(ffn_out_addr), .in_data(ffn_out_data_q),
+        .x_rdata(ffn_x_rdata),
+        .rd_addr(res2_sum_raddr), .rd_data(res2_sum_rdata),
+        .busy(res2_busy)
     );
 
     // ─── LayerNorm 2 (LN2): Res2 → block output Y ───────────────────────────
@@ -339,7 +269,7 @@ module transformer_block #(
     logic [15:0]       ln2_wr_row, ln2_wr_grp;
     logic [P-1:0][7:0] ln2_wr_data;
 
-    assign ln2_clear = (state == FFN_STAGE) && ffn_done && !ffn_busy && !res2_add_pipe_valid;
+    assign ln2_clear = (state == FFN_STAGE) && ffn_done && !ffn_busy && !res2_busy;
 
     ln_row_stage #(
         .D_MODEL(D_MODEL), .P(P), .NUM_LAYERS(NUM_LAYERS), .AW(AW),
@@ -358,7 +288,6 @@ module transformer_block #(
     assign out_row      = ln2_wr_row;
     assign out_base_col = 16'(ln2_wr_grp * P);
     assign out_mask     = {P{1'b1}};
-    assign out_data     = '0;
     assign out_data_q   = ln2_wr_data;
 
     // ─── Stage sequencer ────────────────────────────────────────────────────
