@@ -7,6 +7,7 @@
 // and the predicted class.
 module tb_demo_lenet;
     parameter int NUM_IMG = 4;
+    parameter int IMAGE_SLOTS = 2;
     parameter ROM = "mem/lenet/trained/p8_k5_8_3";
     localparam int P = 8, IG = `CNN_IN_DEPTH / P, IAW = $clog2(IG);
     localparam int P1R = 14*14, P2R = 5*5*2, C3G = 15, F1G = 11, F2G = 2;
@@ -23,7 +24,7 @@ module tb_demo_lenet;
     logic signed [P-1:0][31:0] out_group_data;
     logic [P-1:0] out_group_mask, pred_group_lane;
 
-    lenet #(.P(P), .K_PAR(5), .C1_K_PAR(5), .C2_K_PAR(8), .C3_K_PAR(3),
+    lenet #(.P(P), .IMAGE_SLOTS(IMAGE_SLOTS), .K_PAR(5), .C1_K_PAR(5), .C2_K_PAR(8), .C3_K_PAR(3),
         .C1_SHIFT(0), .C2_SHIFT(2), .C3_SHIFT(4), .FC1_SHIFT(3), .OUTPUT_BACKPRESSURE(1),
         .C1_W_FILE({ROM, "/tb_c1_weights.hex"}), .C1_B_FILE({ROM, "/tb_c1_bias.hex"}),
         .C2_W_FILE({ROM, "/tb_c2_weights.hex"}), .C2_B_FILE({ROM, "/tb_c2_bias.hex"}),
@@ -49,17 +50,19 @@ module tb_demo_lenet;
     wire [31:0] c2_img = dut.image_ids[dut.c2_bank];
     wire c1_busy = dut.c1_busy, c2_busy = dut.c2_busy, c3_busy = dut.c3_busy;
     wire fc1_busy = dut.fc1_busy, fc2_busy = dut.fc2_busy;
-    wire [1:0] allocated = dut.allocated;
+    wire [IMAGE_SLOTS-1:0] allocated = dut.allocated;
+    wire c1_c2_overlap = c1_busy && c2_busy;
+    wire cross_image_overlap = c1_c2_overlap && (c1_img != c2_img);
     // conv1: output position, kernel row, the 5 window terms and 6 lanes
     wire [4:0] c1_out_x = dut.conv1.out_x, c1_out_y = dut.conv1.out_y;
     wire [2:0] c1_kernel_row = dut.conv1.kernel_y;
-    wire c1_mac_en = dut.conv1.u_matmul.g_v2.u_impl.s1_v;
-    wire c1_mac_first = dut.conv1.u_matmul.g_v2.u_impl.s1_first;
+    wire c1_mac_en = dut.conv1.u_matmul.g_v2.matmulModule.s1_v;
+    wire c1_mac_first = dut.conv1.u_matmul.g_v2.matmulModule.s1_first;
     for (genvar t = 0; t < 5; t++) begin : c1_term
         wire [7:0] x = dut.conv1.mm_a_data[t];
     end
     for (genvar l = 0; l < 6; l++) begin : c1_lane
-        wire signed [31:0] acc = dut.conv1.u_matmul.g_v2.u_impl.acc_flat[l*32 +: 32];
+        wire signed [31:0] acc = dut.conv1.u_matmul.g_v2.matmulModule.acc_flat[l*32 +: 32];
         wire signed [31:0] conv = dut.c1_odata[l];
         wire signed [7:0] relu = dut.c1_relu_data[l];
         wire signed [7:0] pool = dut.p1_in[l];
@@ -70,6 +73,8 @@ module tb_demo_lenet;
     // conv2 reads Pool1 rows only after Conv1 has committed them
     wire [8:0] p1_committed = dut.c2_committed;
     wire [7:0] c2_read_row = dut.conv2.g_line_buf.u_line_buf.row_addr;
+    wire c2_read_issue = dut.conv2.g_line_buf.u_line_buf.rd_issue;
+    wire c2_mac_issue = dut.conv2.mm_a_issue;
     wire [3:0] c2_out_x = dut.conv2.out_x, c2_out_y = dut.conv2.out_y;
     wire p2_we = dut.p2_we;
     wire [5:0] p2_addr = dut.pool2_addr;
@@ -117,6 +122,8 @@ module tb_demo_lenet;
 
     string vcd;
     int cycles = 0, n_correct = 0, first_start = 0;
+    int first_latency_cycles = 0, result_gap_cycles = 0, result_cycle = 0;
+    int last_result_cycle = 0;
     always @(posedge clk) if (!reset) cycles <= cycles + 1;
     always @(posedge clk) if (cycles > 100000*(NUM_IMG+1)) $fatal(1, "timeout");
 
@@ -158,6 +165,10 @@ module tb_demo_lenet;
             for (int n = 0; n < NUM_IMG; n++) begin
                 logic signed [31:0] got [0:9];
                 while (!result_valid) @(negedge clk);
+                result_cycle = cycles;
+                if (n == 0) first_latency_cycles = cycles - first_start;
+                else result_gap_cycles = cycles - last_result_cycle;
+                last_result_cycle = cycles;
                 for (int g = 0; g < 2; g++) begin
                     out_group_addr = g;
                     #1;
@@ -181,7 +192,8 @@ module tb_demo_lenet;
                          n, cycles, $time, pred, label[n], correct ? "correct" : "WRONG");
                 $display("    logits: %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d", got[0], got[1], got[2],
                          got[3], got[4], got[5], got[6], got[7], got[8], got[9]);
-                if (n == 0) $display("    first image latency: %0d cycles", cycles - first_start);
+                if (n == 0) $display("    first image latency: %0d cycles", first_latency_cycles);
+                else $display("    result gap: %0d cycles", result_gap_cycles);
                 @(negedge clk) result_ready = 1;
                 @(negedge clk) result_ready = 0;
             end

@@ -25,6 +25,8 @@ DEMO = SV / "mem" / "demo"
 LENET_ROM = SV / "mem" / "lenet" / "trained" / "p8_k5_8_3"
 LENET_FACTORS = {"c1": 5, "c2": 8, "c3": 3}
 MNIST = SV.parent / "data" / "mnist" / "MNIST" / "raw"
+if not (MNIST / "t10k-images-idx3-ubyte.gz").exists():
+    MNIST = SV / "data" / "mnist"
 NUM_IMG = 4
 
 

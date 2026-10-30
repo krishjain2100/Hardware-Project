@@ -15,6 +15,8 @@ module mlp_net #(
     parameter int OUT_GROUPS = (OUT_DIM + P - 1) / P,
     parameter int IN_GAW = (IN_GROUPS > 1) ? $clog2(IN_GROUPS) : 1,
     parameter int OUT_GAW = (OUT_GROUPS > 1) ? $clog2(OUT_GROUPS) : 1,
+    parameter int L0_MULT = `MLP_M0, L0_SHIFT = `MLP_S0,
+    parameter int L1_MULT = `MLP_M1, L1_SHIFT = `MLP_S1,
     parameter L0_W_FILE = "system_verilog/mem/mlp/l0_weights.hex",
     parameter L0_B_FILE = "system_verilog/mem/mlp/l0_bias.hex",
     parameter L1_W_FILE = "system_verilog/mem/mlp/l1_weights.hex",
@@ -84,7 +86,7 @@ module mlp_net #(
     // Instantiate Layer 0 (784 -> 256, ReLU, M0, S0)
     mlp_core #(
         .IN_DIM(IN_DIM), .OUT_DIM(HIDDEN1), .P(P),
-        .RELU(1'b1), .MULT(17'sd24809), .SHIFT(6'd25),
+        .RELU(1'b1), .MULT(17'(L0_MULT)), .SHIFT(6'(L0_SHIFT)),
         .W_FILE(L0_W_FILE), .B_FILE(L0_B_FILE)
     ) u_layer0 (
         .clk(clk), .reset(reset),
@@ -104,7 +106,7 @@ module mlp_net #(
     // Instantiate Layer 1 (256 -> 128, ReLU, M1, S1)
     mlp_core #(
         .IN_DIM(HIDDEN1), .OUT_DIM(HIDDEN2), .P(P),
-        .RELU(1'b1), .MULT(17'sd26006), .SHIFT(6'd24),
+        .RELU(1'b1), .MULT(17'(L1_MULT)), .SHIFT(6'(L1_SHIFT)),
         .W_FILE(L1_W_FILE), .B_FILE(L1_B_FILE)
     ) u_layer1 (
         .clk(clk), .reset(reset),

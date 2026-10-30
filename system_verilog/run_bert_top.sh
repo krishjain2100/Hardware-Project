@@ -38,7 +38,7 @@ if [ -n "${INPUT_TEXT:-}" ]; then
 elif [ -n "${INPUT_FILE:-}" ]; then
     python3 preProcess/preprocess_text.py --file "$INPUT_FILE" --seq-len "$SEQ_LEN" --vocab-size "$VOCAB_SIZE" --out-dir "$OUTDIR"
 else
-    python3 preProcess/preprocess_text.py --file "preProcess/samples/positive_review.txt" --seq-len "$SEQ_LEN" --vocab-size "$VOCAB_SIZE" --out-dir "$OUTDIR"
+    python3 preProcess/preprocess_text.py --text "This movie is wonderful and I loved it." --seq-len "$SEQ_LEN" --vocab-size "$VOCAB_SIZE" --out-dir "$OUTDIR"
 fi
 
 echo "================================================================================"
@@ -78,4 +78,9 @@ iverilog -g2012 -I include -s tb_bert_encoder_top \
 echo "================================================================================"
 echo "==> 4. Running BERT Top Simulation"
 echo "================================================================================"
-vvp /tmp/tb_bert_encoder_top.vvp
+if [ "${WAVE:-0}" = 1 ]; then
+    mkdir -p demo/waves
+    vvp /tmp/tb_bert_encoder_top.vvp -fst +wave=demo/waves/bert.fst
+else
+    vvp /tmp/tb_bert_encoder_top.vvp
+fi

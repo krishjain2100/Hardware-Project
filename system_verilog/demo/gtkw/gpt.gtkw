@@ -1,0 +1,26 @@
+[*] GPT: cached autoregressive token generation
+[sst_expanded] 0
+[sst_width] 260
+[signals_width] 290
+@200
+-Control
+@28
+tb_gpt_decoder_top.clk
+tb_gpt_decoder_top.start
+tb_gpt_decoder_top.kv_cache_en
+@24
+tb_gpt_decoder_top.fsm_state[3:0]
+tb_gpt_decoder_top.cur_pos_out[15:0]
+tb_gpt_decoder_top.dut.dec_layer_id
+@28
+tb_gpt_decoder_top.dut.dec_busy
+tb_gpt_decoder_top.dut.lm_busy
+tb_gpt_decoder_top.dut.lm_done
+@200
+-Generated token
+@24
+tb_gpt_decoder_top.gen_tokens_count[15:0]
+tb_gpt_decoder_top.last_gen_token[15:0]
+tb_gpt_decoder_top.total_cycles[63:0]
+@28
+tb_gpt_decoder_top.ap_done

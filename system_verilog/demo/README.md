@@ -1,5 +1,8 @@
 # Module demo testbenches (matmul, MLP, LeNet)
 
+For the 20-minute waveform presentation covering MLP, LeNet, audio, BERT, GPT,
+and the LeNet P/K sweep, use [WAVEFORM_DEMO.md](WAVEFORM_DEMO.md).
+
 Each module has its own testbench, run on trained weights:
 
 - matmul and the MLP use the **trained FashionMNIST MLP** (784 → 256 → 128 → 10,

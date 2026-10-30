@@ -37,6 +37,17 @@ module tb_gpt_decoder_top;
     logic [3:0]          fsm_state;
 
     logic ap_idle, ap_ready, ap_done;
+    // Focused GTKWave trace, enabled with +wave=path/to/gpt.fst.
+    initial begin : demo_wave
+        reg [1023:0] wave_file;
+        if ($value$plusargs("wave=%s", wave_file)) begin
+            $dumpfile(wave_file);
+            $dumpvars(0, clk, reset, start, kv_cache_en, fsm_state,
+                      cur_pos_out, gen_tokens_count, last_gen_token,
+                      total_cycles, ap_done, dut.dec_layer_id,
+                      dut.dec_busy, dut.lm_busy, dut.lm_done);
+        end
+    end
 
     // Clock generation (100 MHz, 10ns period)
     initial clk = 1'b0;

@@ -6,7 +6,10 @@ when that checkpoint is missing. Requant constants are printed so they can
 be checked against include/mlp_params.svh.
 """
 import argparse
+import gzip
+import struct
 from pathlib import Path
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -42,9 +45,30 @@ class MLP(nn.Module):
 
 
 def load_fmnist(train):
-    from torchvision import datasets
-    ds = datasets.FashionMNIST(DATA_DIR, train=train, download=True)
-    return ds.data, ds.targets  # uint8 [N,28,28], int64 [N]
+    # Read the official IDX files directly so waveform generation does not
+    # depend on torchvision being installed in the simulator environment.
+    raw = DATA_DIR / "FashionMNIST" / "raw"
+    prefix = "train" if train else "t10k"
+    image_path = raw / f"{prefix}-images-idx3-ubyte.gz"
+    label_path = raw / f"{prefix}-labels-idx1-ubyte.gz"
+    if not image_path.exists() or not label_path.exists():
+        raise FileNotFoundError(
+            f"FashionMNIST IDX files missing in {raw}; download from "
+            "https://github.com/zalandoresearch/fashion-mnist/tree/master/data/fashion"
+        )
+    with gzip.open(image_path, "rb") as f:
+        magic, count, rows, cols = struct.unpack(">IIII", f.read(16))
+        if magic != 2051 or (rows, cols) != (28, 28):
+            raise ValueError(f"invalid FashionMNIST image header: {image_path}")
+        images = np.frombuffer(f.read(), dtype=np.uint8).copy()
+    with gzip.open(label_path, "rb") as f:
+        label_magic, label_count = struct.unpack(">II", f.read(8))
+        if label_magic != 2049 or label_count != count:
+            raise ValueError(f"invalid FashionMNIST label header: {label_path}")
+        labels = np.frombuffer(f.read(), dtype=np.uint8).copy()
+    if images.size != count * rows * cols or labels.size != count:
+        raise ValueError("FashionMNIST IDX payload length mismatch")
+    return torch.from_numpy(images.reshape(count, rows, cols)), torch.from_numpy(labels.astype(np.int64))
 
 
 def quantize_input(img_u8):

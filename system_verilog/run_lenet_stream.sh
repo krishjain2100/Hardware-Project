@@ -21,6 +21,10 @@ iverilog -g2012 -s tb_lenet_stream -I system_verilog/include \
   -Ptb_lenet_stream.PACK_ACTIVATIONS="$pack" -Ptb_lenet_stream.IMAGE_SLOTS="$slots" -Ptb_lenet_stream.IMAGES="$images" \
   -Ptb_lenet_stream.MEMORY_OPT="$memory" -Ptb_lenet_stream.STALLS="$stalls" -Ptb_lenet_stream.RESET_TEST="$reset_test" \
   -o "$out/test.vvp" system_verilog/tb/tb_lenet_stream.sv system_verilog/rtl/*.sv > "$out/compile.log" 2>&1
-vvp -n "$out/test.vvp" > "$out/simulation.log"
+if [[ ${WAVE:-0} == 1 ]]; then
+  vvp -n "$out/test.vvp" -fst "+wave=$out/stream.fst" > "$out/simulation.log"
+else
+  vvp -n "$out/test.vvp" > "$out/simulation.log"
+fi
 rg '^FIRST|^PASS' "$out/simulation.log"
 printf 'Artifacts: %s\n' "$out"

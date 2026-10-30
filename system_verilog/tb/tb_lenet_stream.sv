@@ -33,6 +33,19 @@ module tb_lenet_stream #(
     integer min_gap=2147483647,max_gap=0, max_active=0, cross_overlap=0;
     integer c1_first=0,c1_end=0,c2_first=0,c2_end=0,c3_first=0,c3_end=0,f1_first=0,f1_end=0,f2_first=0;
     bit checking=0;
+    // Focused stream trace for the demo sweep; no activation or ROM arrays.
+    initial begin : demo_wave
+        reg [1023:0] wave_file;
+        if ($value$plusargs("wave=%s", wave_file)) begin
+            $dumpfile(wave_file);
+            $dumpvars(0, clk, reset, start, input_ready, busy,
+                      result_valid, result_ready, result_id, ticks,
+                      accepted, received, out_group_addr, out_group_data,
+                      out_group_mask, pred_group_addr, pred_group_lane,
+                      dut.c1_busy, dut.c2_busy, dut.c3_busy,
+                      dut.fc1_busy, dut.fc2_busy, dut.c1_bank, dut.c2_bank);
+        end
+    end
     lenet #(.P(P),.K_PAR(K_PAR),.C1_K_PAR(C1_K_PAR),.C2_K_PAR(C2_K_PAR),.C3_K_PAR(C3_K_PAR),
         .IMAGE_SLOTS(IMAGE_SLOTS),.PACK_ACTIVATIONS(PACK_ACTIVATIONS),.MEMORY_OPT(MEMORY_OPT),.OUTPUT_BACKPRESSURE(1),
         .C1_W_FILE("system_verilog/mem/lenet/tb_c1_weights.hex"),.C1_B_FILE("system_verilog/mem/lenet/tb_c1_bias.hex"),

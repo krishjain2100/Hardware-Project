@@ -43,6 +43,17 @@ module tb_bert_encoder_top #(
     logic signed [31:0] logit_pos;
     logic signed [31:0] logit_neg;
     logic [2:0] fsm_state;
+    // Focused GTKWave trace, enabled with +wave=path/to/bert.fst.
+    initial begin : demo_wave
+        reg [1023:0] wave_file;
+        if ($value$plusargs("wave=%s", wave_file)) begin
+            $dumpfile(wave_file);
+            $dumpvars(0, clk, reset, ap_start, fsm_state, ap_done,
+                      prediction, logit_neg, logit_pos,
+                      dut.embed_busy, dut.enc_busy, dut.enc_layer_id,
+                      dut.enc_is_last_layer, dut.cls_busy);
+        end
+    end
 
     // Instantiate Top-Level BERT Transformer
     bert_encoder_top #(

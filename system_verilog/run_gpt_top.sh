@@ -47,4 +47,9 @@ iverilog -g2012 -I include -s tb_gpt_decoder_top \
 echo "================================================================================"
 echo "==> 3. Running Autoregressive Decoder Simulation (kv_cache_en=1)"
 echo "================================================================================"
-vvp /tmp/tb_gpt_decoder_top.vvp
+if [ "${WAVE:-0}" = 1 ]; then
+    mkdir -p demo/waves
+    vvp /tmp/tb_gpt_decoder_top.vvp -fst +wave=demo/waves/gpt.fst
+else
+    vvp /tmp/tb_gpt_decoder_top.vvp
+fi

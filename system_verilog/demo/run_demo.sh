@@ -1,5 +1,5 @@
 #!/bin/sh
-# Usage (from system_verilog/): sh demo/run_demo.sh all | matmul [P] | mlp_layer [P] | mlp_net [P] | lenet
+# Usage (from system_verilog/): sh demo/run_demo.sh all | matmul [P] | mlp_layer [P] | mlp_net [P] | lenet | lenet_pipeline
 # Creates the trained vectors in mem/demo/ on the first run (training the
 # models when their weights are missing), then compiles and runs each demo
 # testbench: logs in demo/logs/, waveforms in demo/waves/*.fst.
@@ -51,22 +51,27 @@ matmul() {
 }
 
 mlp_layer() {
-  [ -f mem/demo/net_logits.hex ] || "$PYTHON" python/weight_gen/gen_demo_vectors.py
+  [ -f mem/demo/mlp_quant.env ] || "$PYTHON" python/weight_gen/gen_demo_vectors.py
+  . mem/demo/mlp_quant.env
   P=${1:-16}
   run "mlp_layer_p$P" tb_demo_mlp_layer -P tb_demo_mlp_layer.P="$P" \
+    -P tb_demo_mlp_layer.M1="$M1" -P tb_demo_mlp_layer.S1="$S1" \
     -P "tb_demo_mlp_layer.W_FILE=\"mem/demo/l1_w_p$P.hex\"" \
     -P "tb_demo_mlp_layer.B_FILE=\"mem/demo/l1_b_p$P.hex\""
 }
 
 mlp_net() {
-  [ -f mem/demo/net_logits.hex ] || "$PYTHON" python/weight_gen/gen_demo_vectors.py
+  [ -f mem/demo/mlp_quant.env ] || "$PYTHON" python/weight_gen/gen_demo_vectors.py
+  . mem/demo/mlp_quant.env
   P=${1:-16}
   set --
   for l in 0 1 2; do
     set -- "$@" -P "tb_demo_mlp_net.L${l}_W=\"mem/demo/l${l}_w_p$P.hex\"" \
                 -P "tb_demo_mlp_net.L${l}_B=\"mem/demo/l${l}_b_p$P.hex\""
   done
-  run "mlp_net_p$P" tb_demo_mlp_net -P tb_demo_mlp_net.P="$P" "$@"
+  run "mlp_net_p$P" tb_demo_mlp_net -P tb_demo_mlp_net.P="$P" \
+    -P tb_demo_mlp_net.M0="$M0" -P tb_demo_mlp_net.S0="$S0" \
+    -P tb_demo_mlp_net.M1="$M1" -P tb_demo_mlp_net.S1="$S1" "$@"
 }
 
 # LeNet: fixed P=8, the packing its trained ROMs are exported for
@@ -75,9 +80,14 @@ lenet() {
   run lenet_p8 tb_demo_lenet
 }
 
+lenet_pipeline() {
+  [ -f mem/demo/lenet_logits.hex ] || "$PYTHON" python/weight_gen/gen_cnn_demo_vectors.py
+  run lenet_pipeline_p8 tb_demo_lenet -P tb_demo_lenet.IMAGE_SLOTS=3
+}
+
 case "$WHAT" in
   all) matmul; mlp_layer; mlp_net; lenet ;;
-  matmul|mlp_layer|mlp_net|lenet) shift; "$WHAT" "$@" ;;
-  *) echo "Usage: $0 all | matmul [P] | mlp_layer [P] | mlp_net [P] | lenet" >&2; exit 2 ;;
+  matmul|mlp_layer|mlp_net|lenet|lenet_pipeline) shift; "$WHAT" "$@" ;;
+  *) echo "Usage: $0 all | matmul [P] | mlp_layer [P] | mlp_net [P] | lenet | lenet_pipeline" >&2; exit 2 ;;
 esac
 exit $status

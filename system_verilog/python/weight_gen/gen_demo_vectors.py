@@ -32,6 +32,9 @@ def write_packed(path, rows, bits):
 def main():
     DEMO_DIR.mkdir(parents=True, exist_ok=True)
     Wq, bq, Ms, Ss = quantize(load_model())
+    (DEMO_DIR / "mlp_quant.env").write_text(
+        f"M0={Ms[0]}\nS0={Ss[0]}\nM1={Ms[1]}\nS1={Ss[1]}\n"
+    )
     W = [w.long() for w in Wq]
     b = [x.long() for x in bq]
 

@@ -7,6 +7,7 @@
 module tb_demo_mlp_net;
     parameter int P = 16;
     parameter int NUM_IMG = 4;
+    parameter int M0 = `MLP_M0, S0 = `MLP_S0, M1 = `MLP_M1, S1 = `MLP_S1;
     parameter L0_W = "mem/demo/l0_w_p16.hex", L0_B = "mem/demo/l0_b_p16.hex";
     parameter L1_W = "mem/demo/l1_w_p16.hex", L1_B = "mem/demo/l1_b_p16.hex";
     parameter L2_W = "mem/demo/l2_w_p16.hex", L2_B = "mem/demo/l2_b_p16.hex";
@@ -27,7 +28,7 @@ module tb_demo_mlp_net;
     logic [3:0] pred_class;
 
     mlp_net #(
-        .P(P),
+        .P(P), .L0_MULT(M0), .L0_SHIFT(S0), .L1_MULT(M1), .L1_SHIFT(S1),
         .L0_W_FILE(L0_W), .L0_B_FILE(L0_B),
         .L1_W_FILE(L1_W), .L1_B_FILE(L1_B),
         .L2_W_FILE(L2_W), .L2_B_FILE(L2_B)

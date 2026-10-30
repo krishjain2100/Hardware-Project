@@ -7,6 +7,7 @@
 module tb_demo_mlp_layer;
     parameter int P = 16;
     parameter int NUM_IMG = 4;
+    parameter int M1 = `MLP_M1, S1 = `MLP_S1;
     // trained FC2 weights packed for this P (run_demo.sh sets them)
     parameter W_FILE = "mem/demo/l1_w_p16.hex";
     parameter B_FILE = "mem/demo/l1_b_p16.hex";
@@ -28,7 +29,7 @@ module tb_demo_mlp_layer;
 
     mlp_core #(
         .IN_DIM(IN_DIM), .OUT_DIM(OUT_DIM), .P(P), .RELU(1'b1),
-        .MULT(17'(`MLP_M1)), .SHIFT(6'(`MLP_S1)),
+        .MULT(17'(M1)), .SHIFT(6'(S1)),
         .W_FILE(W_FILE), .B_FILE(B_FILE)
     ) dut (.*);
 

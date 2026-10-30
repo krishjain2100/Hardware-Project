@@ -58,18 +58,18 @@ module tb_demo_matmul;
     );
 
     // readable copies of internal signals for the waveform
-    wire [1:0] fsm_state = dut.g_v2.u_impl.state;  // 0 idle, 1 row, 2 issue, 3 flush
-    wire [15:0] k_step = dut.g_v2.u_impl.j;
-    wire [15:0] col_group = dut.g_v2.u_impl.cb;
+    wire [1:0] fsm_state = dut.g_v2.matmulModule.state;  // 0 idle, 1 row, 2 issue, 3 flush
+    wire [15:0] k_step = dut.g_v2.matmulModule.j;
+    wire [15:0] col_group = dut.g_v2.matmulModule.cb;
     wire [15:0] row_nnz = nnz[a_row];
     wire signed [7:0] a_value = a_q[7:0];
     wire [KW-1:0] a_index = a_q[KW+7:8];
-    wire mac_en = dut.g_v2.u_impl.s1_v;
-    wire mac_first = dut.g_v2.u_impl.s1_first;
-    wire signed [7:0] mac_x = dut.g_v2.u_impl.s1_x;
+    wire mac_en = dut.g_v2.matmulModule.s1_v;
+    wire mac_first = dut.g_v2.matmulModule.s1_first;
+    wire signed [7:0] mac_x = dut.g_v2.matmulModule.s1_x;
     for (genvar l = 0; l < P; l++) begin : lane
         wire signed [7:0] w = b_q[l*8 +: 8];
-        wire signed [31:0] acc = dut.g_v2.u_impl.acc_flat[l*32 +: 32];
+        wire signed [31:0] acc = dut.g_v2.matmulModule.acc_flat[l*32 +: 32];
         wire signed [31:0] c = c_group_data[l];
     end
 

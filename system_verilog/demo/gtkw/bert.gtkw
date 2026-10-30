@@ -1,0 +1,27 @@
+[*] BERT: embedding, two encoder passes, and sentiment result
+[sst_expanded] 0
+[sst_width] 260
+[signals_width] 290
+@200
+-Transaction
+@28
+tb_bert_encoder_top.clk
+tb_bert_encoder_top.ap_start
+@24
+tb_bert_encoder_top.fsm_state[2:0]
+@200
+-Datapath phase
+@28
+tb_bert_encoder_top.dut.embed_busy
+tb_bert_encoder_top.dut.enc_busy
+tb_bert_encoder_top.dut.enc_layer_id
+tb_bert_encoder_top.dut.enc_is_last_layer
+tb_bert_encoder_top.dut.cls_busy
+@200
+-Result (signed decimal logits)
+@28
+tb_bert_encoder_top.ap_done
+tb_bert_encoder_top.prediction
+@424
+tb_bert_encoder_top.logit_neg[31:0]
+tb_bert_encoder_top.logit_pos[31:0]

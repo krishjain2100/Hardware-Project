@@ -22,6 +22,18 @@ module tb_audio_stream #(
     logic [P*8-1:0] expected_gap [0:IMAGES*FG-1];
     integer ticks=0,last_done=0,received=0,overlap_cycles=0;
     integer accepted_tick [0:IMAGES-1];
+    // Focused demo trace: omit large feature and weight memories.
+    initial begin : demo_wave
+        reg [1023:0] wave_file;
+        if ($value$plusargs("wave=%s", wave_file)) begin
+            $dumpfile(wave_file);
+            $dumpvars(0, clk, reset, start, input_ready, busy,
+                      result_valid, result_ready, result_id, pred_class,
+                      out_group_addr, out_group_data, out_group_mask,
+                      ticks, received, overlap_cycles,
+                      dut.stage_done, dut.stage[0], dut.stage[1], dut.stage[2]);
+        end
+    end
     always #5 clk=~clk;
     audioCNN #(.P(P),.K_PAR(K_PAR),.IMAGE_SLOTS(IMAGE_SLOTS),.OUTPUT_BACKPRESSURE(1),
         .S0(S0),.S1(S1),.S2(S2),.S3(S3),.S4(S4),.S5(S5),.S6(S6),.S7(S7),.S8(S8),

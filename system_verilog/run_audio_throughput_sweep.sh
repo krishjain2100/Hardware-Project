@@ -47,7 +47,11 @@ for k in $k_values; do
     -Ptb_audio_stream.ROM_DIR="\"$out/vectors\"" -o "$run/simulation.vvp" \
     system_verilog/rtl/argmax_tree.sv system_verilog/rtl/audioCNN.sv \
     system_verilog/tb/tb_audio_stream.sv > "$run/compile.log" 2>&1
-  vvp "$run/simulation.vvp" > "$run/simulation.log"
+  if [[ ${WAVE:-0} == 1 ]]; then
+    vvp "$run/simulation.vvp" -fst "+wave=$run/stream.fst" > "$run/simulation.log"
+  else
+    vvp "$run/simulation.vvp" > "$run/simulation.log"
+  fi
   "$py" system_verilog/python/validate_audio_cnn.py \
     --result-dir "$run" > "$run/validation.log"
   rg '^(RESULT|PIPELINE|PASS audio stream)' "$run/simulation.log"
