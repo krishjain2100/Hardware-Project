@@ -346,6 +346,25 @@ compile and run using the matching `P` command above.
 
 ## Other tests
 
+The **systolic Conv2 experiment was rejected and its code reverted** because it
+lowered projected whole-chip LeNet throughput. Fresh matched full-top Vivado
+synthesis and 12-image RTL simulation gave:
+
+| Metric | Original vector Conv2 | Rejected 4×16 systolic Conv2 |
+|---|---:|---:|
+| First-image cycles | 9,148 | 12,238 |
+| Sustained cycles/image | 4,176 | 4,655 |
+| Post-synthesis estimated Fmax | 168.55 MHz | 168.55 MHz |
+| Resource-feasible chip copies | 98 | 99 |
+| Projected whole-chip images/s at estimated Fmax | 3,955,408 | 3,584,604 |
+
+The extra copy did not offset the slower interval: **chip throughput fell 9.37%**.
+These are resource-based projections using single-copy synthesis timing, not routed
+multicopy measurements. The original vector implementation is restored. Measurements,
+resource reports, research readings and archived experimental source are retained in
+[SYSTOLIC_RESEARCH.md](SYSTOLIC_RESEARCH.md) and
+[SYSTOLIC_RESULTS.json](SYSTOLIC_RESULTS.json).
+
 ```bash
 cd system_verilog
 ./run_matmul.sh 2 16 0

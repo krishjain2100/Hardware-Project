@@ -53,6 +53,36 @@ The sections below preserve the historical proposals and measurements; “implem
 
 ## Self
 
+### Rejected: systolic arrays for LeNet Conv2 (2026-10-30)
+
+Tested a 4×16 output-stationary mesh with four input banks, staggered operand feeds,
+repacked weights and an eight-lane output collector. Both versions passed the same
+12-image reference checks, including all 19,200 raw Conv2 values, and fresh matched
+full-top Vivado synthesis on XCU250.
+
+| Metric | Before: vector Conv2 | Rejected systolic Conv2 |
+|---|---:|---:|
+| First-image cycles | 9,148 | 12,238 |
+| Sustained cycles/image | 4,176 | 4,655 |
+| LUT / FF / BRAM tiles | 17,518 / 14,301 / 18.5 | 17,336 / 15,094 / 20.5 |
+| Estimated Fmax | 168.55 MHz | 168.55 MHz |
+| Resource-feasible chip copies | 98 | 99 |
+| Projected whole-chip images/s | 3,955,408 | 3,584,604 |
+
+**Rejected and code reverted:** sustained cycles increased 11.47%, and the small LUT
+saving added only one replica, leaving **9.37% lower whole-chip throughput**. Input
+preload, operand reads and output collection outweighed the mesh's resource savings;
+the FC2 critical path kept estimated Fmax unchanged. Rates use each design's
+single-copy post-synthesis Fmax and resource replication bounds, not routed multicopy
+measurements. This rejects the tested mapping, not all systolic architectures.
+
+The original vector RTL is restored. Keep the
+[research readings, detailed results and archived source](system_verilog/SYSTOLIC_RESEARCH.md)
+and [machine-readable measurements](system_verilog/SYSTOLIC_RESULTS.json) as evidence
+for this rejected self idea.
+
+### Earlier self ideas
+
 | Idea | RTL change | Status / constraint |
 |---|---|---|
 | Priority 1: counter based convolution addresses | Track output position, kernel position, and channel with counters instead of division and remainder in the request path. | Implemented and tested. |

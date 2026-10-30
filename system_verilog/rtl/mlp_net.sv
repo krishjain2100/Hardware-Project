@@ -1,9 +1,6 @@
-// ==============================================================================
-// mlp_net.sv
-//
-// 3-Layer Multilayer Perceptron for FashionMNIST Classification
-// Architecture: 784 (Input) -> 256 (FC1+ReLU) -> 128 (FC2+ReLU) -> 10 (Logits)
-// Hardware: 3 cascaded mlp_core instances with P=16 parallel SIMD lanes
+//3-Layer mlp for fashionmnist
+//arch-- 784 (Input) -> 256 (FC1+ReLU) -> 128 (FC2+ReLU)->10 (Logits)
+//3 cascaded mlp_core instances with parallel lanes
 // ==============================================================================
 `timescale 1ns / 1ps
 `include "mlp_params.svh"

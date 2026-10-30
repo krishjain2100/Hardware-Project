@@ -49,6 +49,17 @@ routed replica array; see the detailed matched comparison below.
 
 ## Objective and interpretation
 
+For a recalculation from the trained full-top reports, replica-count break-even
+targets, ingress bandwidth, and LeNet-specific systolic tile checks, see
+[SYSTOLIC_RESEARCH.md](SYSTOLIC_RESEARCH.md). **The tested systolic Conv2 was rejected
+and its implementation reverted.** Fresh matched full-top synthesis and simulation
+showed a sustained interval increase from **4,176 to 4,655 cycles**. At both designs'
+post-synthesis estimated Fmax of **168.55 MHz**, the resource-feasible copy count
+increased from 98 to 99, but projected chip throughput fell from **3,955,408 to
+3,584,604 images/s (−9.37%)**. The active design retains vector Conv2. The report
+preserves the experiment's data, research readings and source archives; these chip
+rates are resource bounds, not routed multicopy measurements.
+
 For each resource, compute the integer replica capacity, then take the minimum:
 
 ```

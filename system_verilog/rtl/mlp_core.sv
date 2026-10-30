@@ -1,4 +1,4 @@
-// One reusable fully-connected layer: IN_P-wide input groups, P output lanes.
+//single Fully connected mlp layer
 module mlp_core #(
     parameter int IN_DIM = 120,
     parameter int OUT_DIM = 84,
@@ -59,6 +59,7 @@ module mlp_core #(
         input_lane <= IN_P_IS_POW2 ? (mm_a_addr & (IN_P-1)) : (mm_a_addr % IN_P);
     assign mm_a_data = input_row_data[input_lane];
 
+    //spawn memories
     packed_row_ram #(
         .ELEMENT_WIDTH(8), .P(IN_P), .NUM_ROWS(IN_GROUPS), .ADDR_WIDTH(IN_GAW), .MEMORY_STYLE(IN_MEMORY_STYLE)
     ) u_input (
@@ -73,6 +74,7 @@ module mlp_core #(
         .clk, .row_addr(mm_b_addr), .row_data(weight_data)
     );
 
+    //spawn matmul
     matmul_v2 #(.P(P), .ZERO_SKIP(1'b0), .AW(AW), .BW(BW), .KW(KW)) u_matmul (
         .clk, .reset, .start,
         .m_dim(16'd1), .k_dim(IN_DIM[15:0]), .n_dim(OUT_DIM[15:0]),
@@ -121,6 +123,7 @@ module mlp_core #(
     logic signed [P-1:0][7:0] quantized_data, relu_data;
     logic pp_busy, mm_finished;
 
+    //add bias to the matmuled matrix
     addBias #(.P(P), .AW(OUT_GAW)) u_bias_add (
         .clk, .reset, .in_group_valid(d_valid),
         .in_group_addr(d_base), .in_group_mask(d_mask),
@@ -129,6 +132,7 @@ module mlp_core #(
         .out_group_mask(bias_group_mask), .out_group_data(biased_data)
     );
 
+    //quanitze and stuff
     post_proc #(.P(P), .NW(OUT_GAW), .MULT_IS_ONE(MULT == 17'sd1)) u_post (
         .clk, .reset, .in_group_valid(bias_valid), .in_group_base(bias_group_addr),
         .in_group_mask(bias_group_mask), .in_group_data(biased_data),
@@ -136,7 +140,8 @@ module mlp_core #(
         .out_group_valid(out_group_we), .out_group_base(out_group_addr),
         .out_group_mask, .out_group_raw, .out_group_q(quantized_data), .busy(pp_busy)
     );
-
+    
+    //relu
     packedRelu #(.ELEMENT_WIDTH(8), .P(P)) u_relu (
         .in_data(quantized_data), .out_data(relu_data)
     );
