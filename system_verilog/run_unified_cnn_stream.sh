@@ -22,6 +22,8 @@ PY
 fi
 "$py" system_verilog/python/weight_gen/gen_audio_cnn_vectors.py --p "$p" \
   --weights "$weights" --outdir "$rom" "${audio_wav[@]}" > "$out/reference.log"
+python3 system_verilog/python/weight_gen/gen_lenet_golden.py --p "$p" \
+  --outdir system_verilog/mem/lenet_unified >> "$out/reference.log"
 mapfile -t shifts < <("$py" - "$rom/vectors.json" <<'PY'
 import json,sys
 print(*json.load(open(sys.argv[1]))['shifts'],sep='\n')

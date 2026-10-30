@@ -149,7 +149,12 @@ module unified_accelerator_top #(
     // -------------------------------------------------------------------------
     // 1. Model 0: 3-Layer MLP for FashionMNIST
     // -------------------------------------------------------------------------
-    mlp_net #(.P(P)) u_mlp (
+    // mlp_net defaults to the P=16 tables; the runner repacks them for this P.
+    mlp_net #(.P(P),
+        .L0_W_FILE("system_verilog/mem/mlp_unified/l0_weights.hex"), .L0_B_FILE("system_verilog/mem/mlp_unified/l0_bias.hex"),
+        .L1_W_FILE("system_verilog/mem/mlp_unified/l1_weights.hex"), .L1_B_FILE("system_verilog/mem/mlp_unified/l1_bias.hex"),
+        .L2_W_FILE("system_verilog/mem/mlp_unified/l2_weights.hex"), .L2_B_FILE("system_verilog/mem/mlp_unified/l2_bias.hex")
+    ) u_mlp (
         .clk(clk), .reset(reset),
         .start(mlp_start),
         .in_group_we(in_we && (cur_target_model == MODEL_MLP)),
@@ -165,13 +170,14 @@ module unified_accelerator_top #(
 
     // -------------------------------------------------------------------------
     // 2. Model 1: LeNet-5 for Images
+    // The runner generates these tables for this P.
     // -------------------------------------------------------------------------
     lenet #(.P(P),.IMAGE_SLOTS(LENET_IMAGE_SLOTS),.OUTPUT_BACKPRESSURE(1'b1),
-        .C1_W_FILE("system_verilog/mem/lenet/tb_c1_weights.hex"), .C1_B_FILE("system_verilog/mem/lenet/tb_c1_bias.hex"),
-        .C2_W_FILE("system_verilog/mem/lenet/tb_c2_weights.hex"), .C2_B_FILE("system_verilog/mem/lenet/tb_c2_bias.hex"),
-        .C3_W_FILE("system_verilog/mem/lenet/tb_c3_weights.hex"), .C3_B_FILE("system_verilog/mem/lenet/tb_c3_bias.hex"),
-        .FC1_W_FILE("system_verilog/mem/lenet/tb_fc1_weights.hex"), .FC1_B_FILE("system_verilog/mem/lenet/tb_fc1_bias.hex"),
-        .FC2_W_FILE("system_verilog/mem/lenet/tb_fc2_weights.hex"), .FC2_B_FILE("system_verilog/mem/lenet/tb_fc2_bias.hex")
+        .C1_W_FILE("system_verilog/mem/lenet_unified/tb_c1_weights.hex"), .C1_B_FILE("system_verilog/mem/lenet_unified/tb_c1_bias.hex"),
+        .C2_W_FILE("system_verilog/mem/lenet_unified/tb_c2_weights.hex"), .C2_B_FILE("system_verilog/mem/lenet_unified/tb_c2_bias.hex"),
+        .C3_W_FILE("system_verilog/mem/lenet_unified/tb_c3_weights.hex"), .C3_B_FILE("system_verilog/mem/lenet_unified/tb_c3_bias.hex"),
+        .FC1_W_FILE("system_verilog/mem/lenet_unified/tb_fc1_weights.hex"), .FC1_B_FILE("system_verilog/mem/lenet_unified/tb_fc1_bias.hex"),
+        .FC2_W_FILE("system_verilog/mem/lenet_unified/tb_fc2_weights.hex"), .FC2_B_FILE("system_verilog/mem/lenet_unified/tb_fc2_bias.hex")
     ) u_lenet (
         .clk(clk), .reset(reset),
         .start(lenet_start),

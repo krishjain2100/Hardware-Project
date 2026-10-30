@@ -79,7 +79,7 @@ Training and export are performed in a temporary directory first. Active `.mem` 
 LeNet and AudioCNN vectors are regenerated independently for each `P` because their packed memory layout depends on lane count:
 
 ```bash
-python3 system_verilog/python/weight_gen/gen_lenet_golden.py --p <P>
+python3 system_verilog/python/weight_gen/gen_lenet_golden.py --p <P> --outdir system_verilog/mem/lenet_unified
 python3 system_verilog/python/weight_gen/gen_audio_cnn_vectors.py --parallelism <P>
 ```
 
@@ -88,7 +88,7 @@ For BERT checkpoint-only re-export, use `train_bert.py --export-only` only when 
 `export_mlp_tables.py` is the functional MLP exporter, but it requires PyTorch, FashionMNIST, and the ignored `verilog/MLP/models/mlp_fp32.pt` checkpoint. Those artifacts were absent locally and remotely. For synthesis only, deterministic nonzero ROMs with identical dimensions and packing were created with:
 
 ```bash
-python3 system_verilog/python/weight_gen/gen_mlp_synth_roms.py --p <P>
+python3 system_verilog/python/weight_gen/gen_mlp_synth_roms.py --p <P> --outdir system_verilog/mem/mlp_unified
 ```
 
 These synthetic MLP contents prevent empty ROMs from being optimized away. They are not trained weights and are never used to claim classification accuracy.

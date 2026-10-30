@@ -15,7 +15,6 @@ module tb_unified_cnn_stream;
     logic [31:0] result_id;
     logic [63:0] total_cycles;
     logic busy,done,input_ready,result_valid;
-    logic [63:0] lenet_input_p8[0:127];
     logic [P*8-1:0] lenet_input[0:LR-1],audio_input[0:AR-1];
     logic [P*32-1:0] lenet_expected[0:(10+P-1)/P-1],audio_expected[0:(12+P-1)/P-1];
     int ticks=0,accepted[0:2],finished[0:2];
@@ -120,11 +119,7 @@ module tb_unified_cnn_stream;
     endtask
 
     initial begin
-        $readmemh("system_verilog/mem/lenet/tb_lenet_input.hex",lenet_input_p8);
-        for(int r=0;r<LR;r++)begin
-            if(P==8)lenet_input[r]=lenet_input_p8[r];
-            else lenet_input[r]={lenet_input_p8[2*r+1],lenet_input_p8[2*r]};
-        end
+        $readmemh("system_verilog/mem/lenet_unified/tb_lenet_input.hex",lenet_input);
         $readmemh("system_verilog/mem/audio/dscnn_s_unified/audio_input.hex",audio_input);
         $readmemh("system_verilog/mem/audio/dscnn_s_unified/audio_expected.hex",audio_expected);
         repeat(4)@(negedge clk);reset=0;

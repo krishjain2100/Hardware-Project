@@ -5,7 +5,6 @@ import argparse
 import random
 
 MEM = Path(__file__).resolve().parents[2] / "mem" / "lenet"
-MEM.mkdir(parents=True, exist_ok=True)
 P = 16
 KP = 1      # conv reduction terms per ROM row, set from --kpar
 KP_BY_LAYER = {}
@@ -141,6 +140,7 @@ def input_image(args):
 
 ap=argparse.ArgumentParser()
 ap.add_argument("--p",type=int,default=16)
+ap.add_argument("--outdir",type=Path,default=MEM)
 ap.add_argument("--mnist-root",type=Path)
 ap.add_argument("--index",type=int,default=0)
 ap.add_argument("--download",action="store_true")
@@ -154,6 +154,8 @@ ap.add_argument("--weight-bits",type=int,choices=range(2,9),help="signed random 
 ap.add_argument("--input-variant",type=int,default=0,
                 help="alternate deterministic image while keeping the same weights")
 args=ap.parse_args()
+MEM=args.outdir
+MEM.mkdir(parents=True, exist_ok=True)
 WEIGHT_BITS=args.weight_bits
 if WEIGHT_BITS and args.seed is None: ap.error("--weight-bits requires --seed")
 P = args.p

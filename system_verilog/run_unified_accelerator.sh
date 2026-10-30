@@ -25,6 +25,7 @@ cd "$(dirname "$0")/.."
 MODEL="${1:-all}"
 WRAPPER_P=${P:-8}
 OUT_VVP="/tmp/tb_unified_accelerator.vvp"
+SIM_LOG="/tmp/tb_unified_accelerator.log"
 
 MODEL_UPPER=$(echo "$MODEL" | tr '[:lower:]' '[:upper:]')
 echo "================================================================================"
@@ -71,6 +72,18 @@ PYS
         audio_shift_flags+=("-Ptb_unified_accelerator.AUDIO_S$i=${audio_shifts[i]}")
     done
 fi
+if [ "$MODEL" = "lenet" ] || [ "$MODEL" = "all" ]; then
+    python3 system_verilog/python/weight_gen/gen_lenet_golden.py --p "$WRAPPER_P" \
+      --outdir system_verilog/mem/lenet_unified >/dev/null
+fi
+if [ "$MODEL" = "mlp" ] || [ "$MODEL" = "all" ]; then
+    if [ ! -f system_verilog/mem/mlp/l0_weights.hex ]; then
+        echo "Missing MLP tables in system_verilog/mem/mlp. Run export_mlp_tables.py." >&2
+        exit 1
+    fi
+    python3 system_verilog/python/weight_gen/repack_mlp_tables.py --p "$WRAPPER_P" \
+      --source system_verilog/mem/mlp --outdir system_verilog/mem/mlp_unified
+fi
 echo "==> 1. Compiling Master Synthesizable SystemVerilog RTL..."
 iverilog -g2012 -Wall -Wno-timescale \
     -I system_verilog/include \
@@ -97,9 +110,17 @@ fi
 
 echo "==> 2. Launching Hardware Simulation..."
 if [ "$MODEL" = "all" ]; then
-    vvp "$OUT_VVP"
+    vvp "$OUT_VVP" | tee "$SIM_LOG"
 else
-    vvp "$OUT_VVP" +MODEL="$MODEL" $EXTRA_ARGS
+    vvp "$OUT_VVP" +MODEL="$MODEL" $EXTRA_ARGS | tee "$SIM_LOG"
+fi
+
+# vvp exits 0 even when the testbench reports errors, so check its pass banner.
+if ! grep -q "ALL ACCELERATOR WORKLOADS PASSED" "$SIM_LOG"; then
+    echo "================================================================================"
+    echo "  [FAILED] Testbench did not pass (P=$WRAPPER_P). See $SIM_LOG."
+    echo "================================================================================"
+    exit 1
 fi
 
 echo "================================================================================"

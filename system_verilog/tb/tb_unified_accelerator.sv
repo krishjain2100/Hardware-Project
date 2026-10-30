@@ -105,7 +105,7 @@ module tb_unified_accelerator;
     // Tasks to test each model
     // -------------------------------------------------------------------------
     task automatic test_mlp();
-        string img_file = "system_verilog/mem/mlp/test_img.hex";
+        string img_file = "system_verilog/mem/mlp_unified/test_img.hex";
         if ($value$plusargs("INPUT_FILE=%s", custom_file)) img_file = custom_file;
         $display("\n=======================================================");
         $display("==> Running Model 0: FashionMNIST 3-Layer MLP");
@@ -137,7 +137,7 @@ module tb_unified_accelerator;
             $signed(class_logits[0]), $signed(class_logits[1]), $signed(class_logits[2]), $signed(class_logits[3]),
             $signed(class_logits[4]), $signed(class_logits[5]), $signed(class_logits[6]), $signed(class_logits[7]),
             $signed(class_logits[8]), $signed(class_logits[9]));
-        if (img_file == "system_verilog/mem/mlp/test_img.hex") begin
+        if (img_file == "system_verilog/mem/mlp_unified/test_img.hex") begin
             if (pred_class !== 9) begin
                 $error("[FAIL] Expected class 9, got %0d", pred_class);
                 errors++;
@@ -150,7 +150,7 @@ module tb_unified_accelerator;
     endtask
 
     task automatic test_lenet();
-        string img_file = "system_verilog/mem/lenet/tb_lenet_input.hex";
+        string img_file = "system_verilog/mem/lenet_unified/tb_lenet_input.hex";
         if ($value$plusargs("INPUT_FILE=%s", custom_file)) img_file = custom_file;
         $display("\n=======================================================");
         $display("==> Running Model 1: Image LeNet-5 CNN");
@@ -182,7 +182,7 @@ module tb_unified_accelerator;
             $signed(class_logits[0]), $signed(class_logits[1]), $signed(class_logits[2]), $signed(class_logits[3]),
             $signed(class_logits[4]), $signed(class_logits[5]), $signed(class_logits[6]), $signed(class_logits[7]),
             $signed(class_logits[8]), $signed(class_logits[9]));
-        if (img_file == "system_verilog/mem/lenet/tb_lenet_input.hex") begin
+        if (img_file == "system_verilog/mem/lenet_unified/tb_lenet_input.hex") begin
             if ($signed(class_logits[0]) !== 3584 || $signed(class_logits[3]) !== 3587) begin
                 $error("[FAIL] LeNet logits do not match expected golden values!");
                 errors++;
