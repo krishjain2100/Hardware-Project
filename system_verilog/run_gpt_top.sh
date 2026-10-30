@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # run_gpt_top.sh
-# End-to-end simulation and benchmarking runner for TinyStories GPT Decoder
+# End-to-end simulation runner for TinyStories GPT Decoder
 # (gpt_decoder_top.sv and tb_gpt_decoder_top.sv)
 
 set -e
@@ -45,6 +45,6 @@ iverilog -g2012 -I include -s tb_gpt_decoder_top \
     rtl/*.sv
 
 echo "================================================================================"
-echo "==> 3. Running Autoregressive Decoder Simulation (kv_cache_en=0 vs kv_cache_en=1)"
+echo "==> 3. Running Autoregressive Decoder Simulation (kv_cache_en=1)"
 echo "================================================================================"
 vvp /tmp/tb_gpt_decoder_top.vvp

@@ -256,7 +256,7 @@ def rsqrt_lookup(var_val, epsilon=1, rom_depth=1024):
         idx, r_shift = var_val >> 4, 2
     else:
         idx, r_shift = rom_depth - 1, 2
-    return rsqrt_q88(max(1, idx), epsilon=epsilon), r_shift
+    return rsqrt_q88(idx, epsilon=epsilon), r_shift
 
 
 def layernorm_row(row, gamma, beta, epsilon=1, mult=1, shift=8):

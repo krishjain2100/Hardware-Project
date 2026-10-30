@@ -2,7 +2,7 @@
 
 This directory contains the complete, pure synthesizable SystemVerilog RTL implementation of an **INT8 GPT Autoregressive Decoder Accelerator** designed for the **TinyStories language generation task** (`VOCAB_SIZE = 512`, `SEQ_LEN = 32`, `D_MODEL = 64`, `NUM_HEADS = 4`, `D_FF = 256`, `NUM_LAYERS = 2`, `P = 16`).
 
-The architecture implements **causal self-attention masking** ($i \le \text{cur\_pos}$) and a **hardware KV-Cache** (`kv_cache_en`), reducing per-token incremental generation time by **~17×** compared to full-sequence recomputation. The entire design is 100% vendor-independent SystemVerilog RTL with zero proprietary IP blocks, verifiable locally using Icarus Verilog (`iverilog`) and PyTorch.
+The architecture implements **causal self-attention masking** ($i \le \text{cur\_pos}$) and a **hardware KV-Cache** (`kv_cache_en`) that computes only the newest token on each step. The entire design is 100% vendor-independent SystemVerilog RTL with zero proprietary IP blocks, verifiable locally using Icarus Verilog (`iverilog`) and PyTorch.
 
 ---
 
@@ -27,8 +27,8 @@ Downloads a ~2MB slice of Microsoft Research's TinyStories dataset, trains the 1
 ./train_tinystories.sh 5 2500 2e-3 5
 ```
 
-### C. Run Full Hardware Speedup Benchmark (`kv_cache_en = 0` vs. `kv_cache_en = 1`)
-Runs the exact same prompt with both full sequence recomputation and KV-cache decode, asserting 100% bit-exact token equality and printing the cycle speedup factor:
+### C. Run the Hardware Test on the Stored Prompt
+Runs the prompt stored in `mem/gpt` with `kv_cache_en = 1` and checks every token against the Python golden reference:
 ```bash
 ./run_gpt_top.sh
 ```
@@ -184,24 +184,12 @@ When `kv_cache_en = 1`, all subsequent modules operate on $m\_dim = 1$:
 
 ---
 
-## 7. Performance Benchmark & Speedup
+## 7. Performance Benchmark
 
-Benchmarking the exact same prompt with 6 prompt tokens + 2 generated tokens:
+Measured with `kv_cache_en = 1`, 6 prompt tokens + 5 generated tokens, final design (see `TRANSFORMER_BENCHMARK.md`):
 
-```text
-==================================================================
-  CYCLE SPEEDUP BENCHMARK
-==================================================================
-  No-Cache Cycles  (kv_cache_en = 0): 354,516
-  KV-Cache Cycles  (kv_cache_en = 1):  47,417
-  Overall Speedup Factor:             7.48x FASTER (including prefill)
-==================================================================
-```
-
-* **Incremental Per-Token Generation Time**:
-  * Without KV-Cache (`kv_cache_en = 0`): **$\sim 177,258\text{ cycles}$** per token
-  * With KV-Cache (`kv_cache_en = 1`): **$\sim 10,415\text{ cycles}$** per token
-  * **Per-Token Speedup: $\sim 17.0\times$ Faster**
+* **Whole run:** 72,525 cycles
+* **Each generated token:** 8,317 cycles
 
 ---
 
@@ -283,5 +271,5 @@ system_verilog/
 ├── mem/gpt/               # Generated INT8 & INT32 hex memory tables
 ├── train_tinystories.sh           # Standalone training script
 ├── verify_tinystories.sh          # Fast hardware inference & verification script (~4s)
-└── run_gpt_top.sh                 # Full benchmark runner (kv_cache=0 vs. kv_cache=1)
+└── run_gpt_top.sh                 # Hardware test against the Python golden tokens (kv_cache_en = 1)
 ```

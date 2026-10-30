@@ -35,7 +35,7 @@ The synthesizable top-level wrapper [`rtl/unified_accelerator_top.sv`](rtl/unifi
 
 ## INT8 TinyStories GPT Autoregressive Decoder (with KV-Cache)
 
-See [`GPT_README.md`](GPT_README.md) for full architectural specifications, causal attention mathematics, hardware KV-Cache microarchitecture, cycle speedup benchmarks, and bit-exact PyTorch verification.
+See [`GPT_README.md`](GPT_README.md) for full architectural specifications, causal attention mathematics, hardware KV-Cache microarchitecture, cycle benchmarks, and bit-exact PyTorch verification.
 
 `rtl/gpt_decoder_top.sv` implements an end-to-end INT8 GPT Autoregressive Decoder:
 

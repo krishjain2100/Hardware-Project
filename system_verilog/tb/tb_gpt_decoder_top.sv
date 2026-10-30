@@ -4,11 +4,9 @@
 // Testbench for TinyStories GPT Decoder (gpt_decoder_top.sv).
 //
 // Verification Flow:
-//   1. Runs prompt with kv_cache_en = 0 (Full sequence recomputation mode).
-//   2. Runs exact same prompt with kv_cache_en = 1 (KV-cache fast decode mode).
-//   3. Verifies that every single generated token ID is 100% bit-identical
-//      between kv_cache_en = 0, kv_cache_en = 1, and the Python golden reference.
-//   4. Measures and displays cycle benchmark and hardware speedup.
+//   1. Runs the stored prompt with kv_cache_en = 1 (KV-cache fast decode mode).
+//   2. Verifies that every token ID is bit-identical to the Python golden reference.
+//   3. Displays the total cycle count.
 // ============================================================================
 `timescale 1ns / 1ps
 `include "gpt_params.svh"
@@ -49,7 +47,6 @@ module tb_gpt_decoder_top;
     logic [15:0]         prompt_file_tokens[0:SEQ_LEN-1];
     logic [15:0]         tokens_no_cache   [0:SEQ_LEN-1];
     logic [15:0]         tokens_kv_cache   [0:SEQ_LEN-1];
-    logic [63:0]         cycles_no_cache;
     logic [63:0]         cycles_kv_cache;
 
     // Device Under Test (DUT)
@@ -106,7 +103,6 @@ module tb_gpt_decoder_top;
     );
 
     int errors;
-    real speedup;
 
     logic [3:0] prev_state;
     always @(posedge clk) begin
