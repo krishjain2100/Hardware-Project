@@ -19,6 +19,8 @@
 
 module unified_accelerator_top #(
     parameter int P = 8,
+    // BERT and GPT lanes, independent of the P-wide bus: tokens reach them through registers
+    parameter int TRANSFORMER_P = 16,
     parameter int LENET_IMAGE_SLOTS=2, AUDIO_IMAGE_SLOTS=3,
     parameter int AUDIO_K_PAR=16,
     parameter int AUDIO_S0=10,AUDIO_S1=6,AUDIO_S2=7,AUDIO_S3=6,AUDIO_S4=7,
@@ -262,10 +264,10 @@ module unified_accelerator_top #(
 
     // -------------------------------------------------------------------------
     // 4. Model 3: BERT for SST-2 Sentiment Classification
-    // The runner repacks these tables for this P.
+    // The runner repacks these tables for TRANSFORMER_P.
     // -------------------------------------------------------------------------
     bert_encoder_top #(
-        .P                   (P),
+        .P                   (TRANSFORMER_P),
         .TOKEN_EMBED_FILE    ("system_verilog/mem/bert_unified/token_embed.mem"),
         .POS_EMBED_FILE      ("system_verilog/mem/bert_unified/pos_embed.mem"),
         .W_CLS_FILE          ("system_verilog/mem/bert_unified/w_cls.mem"),
@@ -298,10 +300,10 @@ module unified_accelerator_top #(
 
     // -------------------------------------------------------------------------
     // 5. Model 4: GPT Decoder for TinyStories Text Generation
-    // The runner repacks these tables for this P.
+    // The runner repacks these tables for TRANSFORMER_P.
     // -------------------------------------------------------------------------
     gpt_decoder_top #(
-        .P                   (P),
+        .P                   (TRANSFORMER_P),
         .TOKEN_EMBED_FILE    ("system_verilog/mem/gpt_unified/token_embed.mem"),
         .POS_EMBED_FILE      ("system_verilog/mem/gpt_unified/pos_embed.mem"),
         .WQ_FILE             ("system_verilog/mem/gpt_unified/top_wq.mem"),

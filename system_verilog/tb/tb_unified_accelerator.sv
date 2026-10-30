@@ -13,6 +13,7 @@
 
 module tb_unified_accelerator;
     parameter int P = 8;
+    parameter int TRANSFORMER_P = 16;
     parameter int AUDIO_K_PAR=16;
     parameter int AUDIO_S0=10,AUDIO_S1=6,AUDIO_S2=7,AUDIO_S3=6,AUDIO_S4=7,
                   AUDIO_S5=6,AUDIO_S6=7,AUDIO_S7=6,AUDIO_S8=7;
@@ -57,7 +58,7 @@ module tb_unified_accelerator;
     end
 
     // Instantiate Unified Accelerator Top
-    unified_accelerator_top #(.P(P),.AUDIO_K_PAR(AUDIO_K_PAR),
+    unified_accelerator_top #(.P(P),.TRANSFORMER_P(TRANSFORMER_P),.AUDIO_K_PAR(AUDIO_K_PAR),
         .AUDIO_S0(AUDIO_S0),.AUDIO_S1(AUDIO_S1),
         .AUDIO_S2(AUDIO_S2),.AUDIO_S3(AUDIO_S3),.AUDIO_S4(AUDIO_S4),
         .AUDIO_S5(AUDIO_S5),.AUDIO_S6(AUDIO_S6),.AUDIO_S7(AUDIO_S7),

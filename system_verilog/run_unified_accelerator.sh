@@ -18,6 +18,9 @@
 #   ./run_unified_accelerator.sh gpt
 #   ./run_unified_accelerator.sh all
 #   WAVE=1 ./run_unified_accelerator.sh all  # focused FST in system_verilog/demo/waves/
+#
+# Environment: P sets MLP/LeNet/audio lanes (default 8); TRANSFORMER_P sets BERT/GPT
+# lanes (default 16, the better point in TRANSFORMER_BENCHMARK.md).
 # ==============================================================================
 
 set -e
@@ -25,6 +28,7 @@ cd "$(dirname "$0")/.."
 
 MODEL="${1:-all}"
 WRAPPER_P=${P:-8}
+TRANSFORMER_P=${TRANSFORMER_P:-16}
 OUT_VVP="/tmp/tb_unified_accelerator_${MODEL}_p${WRAPPER_P}.vvp"
 SIM_LOG="/tmp/tb_unified_accelerator_${MODEL}_p${WRAPPER_P}.log"
 
@@ -36,6 +40,7 @@ echo "==========================================================================
 
 audio_shift_flags=()
 audio_shift_flags+=("-Ptb_unified_accelerator.P=$WRAPPER_P")
+audio_shift_flags+=("-Ptb_unified_accelerator.TRANSFORMER_P=$TRANSFORMER_P")
 audio_shift_flags+=("-Ptb_unified_accelerator.AUDIO_K_PAR=${AUDIO_K_PAR:-16}")
 if [ "$MODEL" = "audio" ] || [ "$MODEL" = "all" ]; then
     PY=.venv/bin/python
@@ -93,7 +98,7 @@ for transformer in bert gpt; do
             echo "Missing $transformer tables in system_verilog/mem/$transformer." >&2
             exit 1
         fi
-        python3 system_verilog/python/weight_gen/repack_transformer_tables.py --p "$WRAPPER_P" \
+        python3 system_verilog/python/weight_gen/repack_transformer_tables.py --p "$TRANSFORMER_P" \
           --source "system_verilog/mem/$transformer" --outdir "system_verilog/mem/${transformer}_unified"
     fi
 done
@@ -136,7 +141,7 @@ fi
 # vvp exits 0 even when the testbench reports errors, so check its pass banner.
 if ! grep -q "ALL ACCELERATOR WORKLOADS PASSED" "$SIM_LOG"; then
     echo "================================================================================"
-    echo "  [FAILED] Testbench did not pass (P=$WRAPPER_P). See $SIM_LOG."
+    echo "  [FAILED] Testbench did not pass (P=$WRAPPER_P, TRANSFORMER_P=$TRANSFORMER_P). See $SIM_LOG."
     echo "================================================================================"
     exit 1
 fi

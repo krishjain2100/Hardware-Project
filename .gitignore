@@ -7,6 +7,7 @@ __pycache__/
 *.vcd
 *.hex
 *.txt
+!TODO.txt
 system_verilog/mem/
 system_verilog/preProcess/mini_speech_commands.zip
 system_verilog/preProcess/__pycache__/

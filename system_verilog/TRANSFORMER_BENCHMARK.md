@@ -972,6 +972,94 @@ wide (2 tiles side by side). BERT, before T4:
 - **89% is the ceiling for INT8.** Each 72-bit BRAM row is 64 data bits plus 8 parity bits, and INT8 data never uses the parity bits.
 - **Larger P costs BRAM for small memories.** It makes rows wider and shallower: a 1 KB per-head RAM is 2 tiles at `P=16`, 1 at `P=8` and 0.5 at `P=4`. The big ROMs are unaffected.
 
+## P = 8 vs P = 16
+
+Previous step: this is a side-by-side comparison on one RTL snapshot, not a cumulative step. Files: `mhsa_core.sv` (bug fix), `unified_accelerator_top.sv`, `run_unified_accelerator.sh`, `repack_transformer_tables.py` (new), `benchmark_module_synth.tcl`.
+
+### Design
+
+- `P` was already passed through the transformer RTL. Two things blocked other values: the tables exist only in `P = 16` layout, and `mhsa_core` assumed `D_V <= P`.
+- **The `mhsa_core` bug.** The concat logic read lanes `0..D_V-1` of each head's output in one cycle. With `D_V = 16` and `P = 8` the head emits two groups per row and lanes 8–15 do not exist, so `W_O` received `x`. It now collects a row across `head_out_base_col` and writes it on the last group. With one group per row (`P = 16`), behaviour is unchanged.
+- **Tables.** `repack_transformer_tables.py` rearranges the `P = 16` tables for any `P >= 2` without changing a value. `run_unified_accelerator.sh` writes them to `mem/bert_unified/` and `mem/gpt_unified/`, which the unified top reads. Run at `P = 16`, the repack reproduces every source table byte for byte.
+- **Synthesis tables.** `benchmark_module_synth.tcl` reads `mem/<model>/` (`P = 16`) unless `TRANSFORMER_ROM_DIR` is set. Any other `P` must set it, or the ROMs are wrong without any error.
+
+### Functional verification
+
+Through `run_unified_accelerator.sh`, using the trained tables. Both models produce the same outputs at both `P` values: BERT logits `[-41670, 31127]`, GPT tokens `9 40 53 66 26`.
+
+| Model | P | Result | Cycles | Cycles vs P = 16 |
+|---|---:|---|---:|---:|
+| BERT | 16 | PASS | 97,848 | 1.00× |
+| BERT | 8 | PASS | 188,456 | 1.93× |
+| GPT | 16 | PASS | 72,527 | 1.00× |
+| GPT | 8 | PASS | 132,547 | 1.83× |
+
+`tb_mhsa` and `tb_encoder_block` at the real dimensions (`SEQ_LEN = 32`, `D_MODEL = 64`, 4 heads, `D_FF = 256`) are bit-exact at `P = 8`; `tb_mhsa` is also bit-exact at `P = 16`.
+
+### Direct post-synthesis results
+
+Vivado 2022.1, same part and 10 ns clock. Both points are from the same RTL, so `P = 16` here differs slightly from T12b (108,727 vs 111,495 BERT LUTs, WNS +3.030 vs +2.463), and only these two rows should be compared with each other. Server directory: `~/Hardware-Project-tx-P8P16`. Local reports: `benchmark_results/tx_p{8,16}_xcu250_2L_100mhz/`. All four runs finished with 0 errors and 0 critical warnings.
+
+| Model | P | LUT (% of device) | FF (% of device) | BRAM tiles (% of device) | DSP (% of device) | WNS (ns) | Estimated Fmax (MHz) | 100 MHz status | Vectorless power (W) | Estimated latency at Fmax (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 16 | 108,727 (6.29%) | 41,896 (1.21%) | 164 (6.10%) | 640 (5.21%) | +3.030 | 143.47 | Met | 4.875 | 0.68200 |
+| BERT | 8 | 98,127 (5.68%) | 36,907 (1.07%) | 121 (4.50%) | 544 (4.43%) | +3.030 | 143.47 | Met | 4.515 | 1.31354 |
+| GPT | 16 | 106,376 (6.16%) | 43,100 (1.25%) | 150.5 (5.60%) | 448 (3.65%) | +3.030 | 143.47 | Met | 4.889 | 0.50551 |
+| GPT | 8 | 95,542 (5.53%) | 36,908 (1.07%) | 107.5 (4.00%) | 448 (3.65%) | +3.030 | 143.47 | Met | 4.579 | 0.92385 |
+
+### Change at P = 8 against P = 16
+
+| Model | LUT | FF | BRAM | DSP | Fmax | Cycles | Estimated latency | Power (W) | Energy per run |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BERT | -10,600 (-9.75%) | -4,989 (-11.91%) | -43 (-26.22%) | -96 (-15.00%) | +0.00% | +92.60% | **+92.60%** | -0.360 | +78.38% |
+| GPT | -10,834 (-10.18%) | -6,192 (-14.37%) | -43 (-28.57%) | +0 (+0.00%) | +0.00% | +82.76% | **+82.76%** | -0.310 | +71.17% |
+
+### Where the changes come from
+
+From the hierarchical utilization reports, `P = 16` → `P = 8`.
+
+| Instance | Metric | BERT | GPT |
+|---|---|---:|---:|
+| `u_ln1` + `u_ln2` | LUT | 25,225 → 25,215 | 24,979 → 24,985 |
+| `u_embed` | LUT | 12,665 → 12,635 | 12,644 → 12,641 |
+| `u_softmax` (each of 4) | LUT | 7,055 → 6,990 | 7,401 → 7,339 |
+| `u_mhsa` (whole) | LUT | 51,960 → 44,285 | 50,015 → 43,591 |
+| `u_ffn` | LUT | 3,447 → 1,850 | 3,448 → 1,845 |
+| `u_mhsa` | RAMB36 | 84 → 55 | 84 → 55 |
+| `u_ffn` | RAMB36 | 32 → 25 | 32 → 25 |
+
+- **Most of the area does not scale with `P`.** The LayerNorms and the embedding's LayerNorm always process all 64 lanes, and the softmax always processes 32. Together they are about 66k of BERT's 109k LUTs and stay the same, so halving the MAC lanes saves only about 10%.
+- **DSPs barely depend on `P`.** The `matmul_v2` MACs use no DSPs at either size. BERT's drop comes from `post_proc`, which has `P` requantization multipliers. GPT's `post_proc` has `MULT = 1`, so it has none, and its 448 DSPs do not change.
+- **BRAM gains the most**, as expected from the BRAM efficiency analysis below: narrower rows use the shallow per-head memories better.
+
+### Timing bottleneck
+
+| Model | P | Worst path | Logic levels | Data-path delay (ns) | Estimated routing share |
+|---|---:|---|---:|---:|---:|
+| BERT | 16 and 8 | `u_softmax` `STEP3_DIVIDE`: `exp_sum` → `div_rem` | 18 | 6.815 | 60.5% |
+| GPT | 16 and 8 | `u_softmax` `STEP3_DIVIDE`: `exp_sum` → `div_q` | 18 | 6.815 | 60.5% |
+
+The worst path is the softmax divider, which does not depend on `P`, so `P = 8` gains no clock speed.
+
+### Capacity for parallel copies
+
+Throughput is complete runs per second, `Fmax / cycles`: one classification for BERT, and the 11-token test sequence for GPT. GPT is therefore not comparable with the tok/s figures in earlier sections.
+
+| Model | P | LUT-limited | FF-limited | BRAM-limited | DSP-limited | Max copies | Limiting resource | Per-copy runs/s | Max runs/s at estimated Fmax |
+|---|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| BERT | 16 | 15 | 82 | 16 | 19 | 15 | LUT | 1,466 | 21,994 |
+| BERT | 8 | 17 | 93 | 22 | 22 | 17 | LUT | 761 | 12,942 |
+| GPT | 16 | 16 | 80 | 17 | 27 | 16 | LUT | 1,978 | 31,651 |
+| GPT | 8 | 18 | 93 | 25 | 27 | 18 | LUT | 1,082 | 19,484 |
+
+### Conclusions
+
+- **`P = 16` is the better point.** Both sizes reach the same estimated Fmax (143.5 MHz), so `P = 8` is simply slower: latency +92.60% for BERT and +82.76% for GPT.
+- The area saved is about 10% of LUTs, far less than the extra cycles. Even after fitting more copies on the device, `P = 16` gives 1.70× (BERT) and 1.62× (GPT) the maximum throughput.
+- **`P = 8` costs more energy per run** (+78.38% BERT, +71.17% GPT): power falls about 7% but each run takes nearly twice as long. This is from vectorless power estimates.
+- `P = 8` makes sense only where BRAM or absolute area is the constraint (BRAM -26.22% BERT, -28.57% GPT).
+- These are post-synthesis numbers. Place and route was not run at `P = 8`.
+
 ## Next steps
 
 1. **BERT `layer_id` fan-out** (routed worst path): duplicate the register per LayerNorm, or register the selected gamma/beta once per layer. This should raise BERT's routed margin to about GPT's.
