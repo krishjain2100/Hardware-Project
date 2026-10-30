@@ -58,10 +58,10 @@ module tb_conv_address_counter #(
 
     // Check the padding mask against the synchronous RAM response one cycle
     // after ISSUE. A boundary crossing must not mask the following pixel.
-    always @(negedge clk) if (!reset && dut.u_matmul.g_v2.u_impl.s0_v) begin
+    always @(negedge clk) if (!reset && dut.u_matmul.s0_v) begin
         int row, k, py, px, ty, tx, tc, ry, rx, image_index;
-        row = dut.u_matmul.g_v2.u_impl.s0_row;
-        k = dut.u_matmul.g_v2.u_impl.s0_k;
+        row = dut.u_matmul.s0_row;
+        k = dut.u_matmul.s0_k;
         py = row / OUT_W;
         px = row % OUT_W;
         ty = k / (KERNEL*IN_C);

@@ -36,7 +36,6 @@ module mlp_core #(
     localparam int AW = (IN_DIM > 1) ? $clog2(IN_DIM) : 1;
     localparam bit IN_P_IS_POW2 = (IN_P & (IN_P-1)) == 0;
     localparam int IN_P_SHIFT = $clog2(IN_P);
-    localparam int KW = AW;
     localparam int W_DEPTH = OUT_GROUPS*IN_DIM;
     localparam int BW = (W_DEPTH > 1) ? $clog2(W_DEPTH) : 1;
 
@@ -75,11 +74,11 @@ module mlp_core #(
     );
 
     //spawn matmul
-    matmul_v2 #(.P(P), .ZERO_SKIP(1'b0), .AW(AW), .BW(BW), .KW(KW)) u_matmul (
+    matmul_v2 #(.P(P), .AW(AW), .BW(BW)) u_matmul (
         .clk, .reset, .start,
         .m_dim(16'd1), .k_dim(IN_DIM[15:0]), .n_dim(OUT_DIM[15:0]),
-        .a_addr(mm_a_addr), .a_data(mm_a_data), .a_idx('0),
-        .a_row(mm_a_row), .a_nnz(IN_DIM[15:0]), .a_ready(1'b1),
+        .a_addr(mm_a_addr), .a_data(mm_a_data),
+        .a_row(mm_a_row), .a_ready(1'b1),
         .b_base('0), .b_addr(mm_b_addr), .b_data(weight_data),
         .c_group_valid(mm_group_valid), .c_group_row(mm_group_row),
         .c_group_base_col(mm_group_base), .c_group_mask(mm_group_mask),

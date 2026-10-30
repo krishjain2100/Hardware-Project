@@ -16,7 +16,6 @@ tb_demo_matmul.fsm_state[1:0]
 -A rows (FC2 outputs of 4 test images)
 @24
 tb_demo_matmul.a_row[15:0]
-+{A values per row} tb_demo_matmul.row_nnz[15:0]
 +{column group} tb_demo_matmul.col_group[15:0]
 @200
 -C output groups

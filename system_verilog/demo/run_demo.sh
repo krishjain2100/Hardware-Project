@@ -17,12 +17,12 @@ done
 mkdir -p demo/out demo/waves demo/logs
 
 # only the rtl each demo needs, so it does not depend on the other models
-MATMUL_SRC="rtl/mac_array.sv rtl/mac_tree_array.sv rtl/matmul_v2.sv rtl/matmul.sv"
+MATMUL_SRC="rtl/mac_array.sv rtl/mac_tree_array.sv rtl/matmul_v2.sv"
 MLP_SRC="rtl/bram.sv rtl/packed_row_ram.sv rtl/packed_row_rom.sv rtl/mac_array.sv
   rtl/mac_tree_array.sv rtl/matmul_v2.sv rtl/addBias.sv rtl/post_proc.sv
   rtl/reluElement.sv rtl/packedRelu.sv rtl/mlp_core.sv rtl/mlp_net.sv"
 CNN_SRC="rtl/bram.sv rtl/packed_row_ram.sv rtl/packed_row_ram_rw.sv rtl/packed_row_rom.sv
-  rtl/mac_array.sv rtl/mac_tree_array.sv rtl/matmul_v2.sv rtl/matmul.sv rtl/addBias.sv
+  rtl/mac_array.sv rtl/mac_tree_array.sv rtl/matmul_v2.sv rtl/addBias.sv
   rtl/post_proc.sv rtl/reluElement.sv rtl/packedRelu.sv rtl/pool_stream.sv
   rtl/conv_line_buffer.sv rtl/convLayer.sv rtl/mlp_core.sv"
 
@@ -46,8 +46,7 @@ run() {
 matmul() {
   [ -f mem/demo/net_logits.hex ] || "$PYTHON" python/weight_gen/gen_demo_vectors.py
   P=${1:-4}
-  run "matmul_p${P}_dense" tb_demo_matmul -P tb_demo_matmul.P="$P" -P tb_demo_matmul.ZERO_SKIP=0
-  run "matmul_p${P}_zero_skip" tb_demo_matmul -P tb_demo_matmul.P="$P" -P tb_demo_matmul.ZERO_SKIP=1
+  run "matmul_p${P}_dense" tb_demo_matmul -P tb_demo_matmul.P="$P"
 }
 
 mlp_layer() {

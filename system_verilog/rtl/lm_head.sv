@@ -93,7 +93,7 @@ module lm_head #(
             mm_a_data <= 8'sd0;
     end
 
-    matmul_v2 #(.P(P), .ZERO_SKIP(1'b0), .AW(AW), .BW(AW), .KW(1)) u_matmul_lm (
+    matmul_v2 #(.P(P), .AW(AW), .BW(AW)) u_matmul_lm (
         .clk(clk),
         .reset(reset),
         .start(mm_start),
@@ -102,9 +102,8 @@ module lm_head #(
         .n_dim(16'(VOCAB_SIZE)),
         .a_addr(mm_a_addr),
         .a_data(mm_a_data),
-        .a_idx('0),
         .a_row(),
-        .a_nnz('0), .a_ready(1'b1),
+        .a_ready(1'b1),
         .b_base(16'd0),
         .b_addr(w_b_addr),
         .b_data(w_b_data),

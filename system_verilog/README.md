@@ -161,7 +161,7 @@ use a synchronous `clk`/`reset` and a `start`/`busy`/`done` transaction.
 
 | File | Role |
 |---|---|
-| `rtl/matmul_v2.sv`, `rtl/matmul.sv` | Matrix-multiply engine. `matmul_v2` is the packed/batched implementation; `matmul` is its compile-time wrapper. |
+| `rtl/matmul_v2.sv` | Matrix-multiply engine: the packed/batched dense implementation. |
 | `rtl/mac_array.sv` | Multiply-accumulate array building block. |
 | `rtl/reluElement.sv` | Scalar ReLU helper; the active LeNet path uses `packedRelu.sv`. |
 | `rtl/addBias.sv` | Bias-only helper kept separate so post-processing remains conversion/scaling only. |
@@ -292,9 +292,8 @@ still use shift 0. The exported weights are 49.3%, 52.2%, 52.4%, 51.9%, and
 MNIST test set, the corresponding post-activation zero fractions are 63.6%,
 23.1%, 44.2%, and 47.1% through FC1. These make a useful measured baseline
 for a sparse experiment. LeNet and AudioCNN currently use dense convolution
-scheduling. The pre-existing compressed-list `matmul_v2.ZERO_SKIP` mode remains
-available for standalone matrix multiplication with externally prepared
-nonzero activation values and indices at `K_PAR=1`.
+scheduling. `matmul_v2` is dense only; its compressed-list zero-skip mode was
+removed.
 
 Run these commands from the repository root. Always use the same `P` for the
 Python generator and testbench compilation.
@@ -373,7 +372,7 @@ resource reports, research readings and archived experimental source are retaine
 
 ```bash
 cd system_verilog
-./run_matmul.sh 2 16 0
+./run_matmul.sh 16
 ./run_mlp.sh 16
 ./run_conv_layer.sh
 ./run_packed_activations.sh

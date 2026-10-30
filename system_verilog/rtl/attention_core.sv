@@ -145,11 +145,11 @@ logic [P-1:0] mm_c_mask;
 logic signed [P-1:0][31:0] mm_c_data;
 logic [15:0]  mm_a_row, mm_a_col;
 
-matmul_v2 #(.P(P), .ZERO_SKIP(1'b0), .AW(AW), .BW(AW), .KW(1)) u_matmul (
+matmul_v2 #(.P(P), .AW(AW), .BW(AW)) u_matmul (
     .clk, .reset, .start(mm_start),
     .m_dim(mm_m), .k_dim(mm_k_dim), .n_dim(mm_n),
     .a_addr(mm_a_addr), .a_data(mm_a_data),
-    .a_idx('0), .a_row(mm_a_row), .a_col(mm_a_col), .a_nnz('0), .a_ready(1'b1),
+    .a_row(mm_a_row), .a_col(mm_a_col), .a_ready(1'b1),
     .b_base(mm_b_base), .b_addr(mm_b_addr), .b_data(mm_b_data),
     .c_group_valid(mm_c_valid), .c_group_row(mm_c_row),
     .c_group_base_col(mm_c_base), .c_group_mask(mm_c_mask),

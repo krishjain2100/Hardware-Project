@@ -167,6 +167,7 @@ packed_row_ram #(
 );
 
 // Collect head outputs into concat RAM across all DM_GROUPS
+// A head emits DV_GROUPS groups per row, so the row is complete on the last one.
 logic signed [D_MODEL-1:0][7:0] full_concat_comb;
 logic signed [D_MODEL-1:0][7:0] full_concat_reg;
 logic [15:0]                    concat_row_reg;
@@ -174,16 +175,21 @@ logic [15:0]                    concat_grp_cnt;
 logic                           concat_draining;
 logic                           head0_valid;
 logic [15:0]                    head0_row;
+logic [15:0]                    head0_base;
+logic                           head0_row_done;
 
-assign head0_valid = head_out_valid[0];
-assign head0_row   = head_out_row[0];
+assign head0_valid    = head_out_valid[0];
+assign head0_row      = head_out_row[0];
+assign head0_base     = head_out_base_col[0];
+assign head0_row_done = head0_valid && (int'(head0_base) + P >= D_V);
 
 always_comb begin
-    full_concat_comb = '0;
-    for (int h = 0; h < NUM_HEADS; h++) begin
-        for (int l = 0; l < D_V; l++) begin
-            if (h * D_V + l < D_MODEL) begin
-                full_concat_comb[h * D_V + l] = head_out_data_q[h][l];
+    full_concat_comb = full_concat_reg;
+    if (head0_valid) begin
+        for (int h = 0; h < NUM_HEADS; h++) begin
+            for (int l = 0; l < P; l++) begin
+                if (int'(head0_base) + l < D_V && h * D_V + int'(head0_base) + l < D_MODEL)
+                    full_concat_comb[h * D_V + int'(head0_base) + l] = head_out_data_q[h][l];
             end
         end
     end
@@ -193,7 +199,7 @@ always_comb begin
     concat_we    = 1'b0;
     concat_waddr = '0;
     concat_wdata = '0;
-    if (head0_valid) begin
+    if (head0_row_done) begin
         concat_we    = 1'b1;
         concat_waddr = AW'(head0_row * DM_GROUPS);
         for (int l = 0; l < P; l++) begin
@@ -216,8 +222,10 @@ always_ff @(posedge clk) begin
         concat_grp_cnt  <= '0;
         concat_draining <= 1'b0;
     end else if (head0_valid) begin
-        if (DM_GROUPS > 1) begin
-            full_concat_reg <= full_concat_comb;
+        full_concat_reg <= full_concat_comb;
+        if (!head0_row_done) begin
+            concat_draining <= 1'b0;
+        end else if (DM_GROUPS > 1) begin
             concat_row_reg  <= head0_row;
             concat_grp_cnt  <= 16'd1;
             concat_draining <= 1'b1;
@@ -254,7 +262,7 @@ packed_row_rom #(
     .row_data(wo_rdata)
 );
 
-matmul_v2 #(.P(P), .ZERO_SKIP(1'b0), .AW(AW), .BW(AW), .KW(1)) u_matmul_wo (
+matmul_v2 #(.P(P), .AW(AW), .BW(AW)) u_matmul_wo (
     .clk(clk),
     .reset(reset),
     .start(wo_start),
@@ -263,10 +271,9 @@ matmul_v2 #(.P(P), .ZERO_SKIP(1'b0), .AW(AW), .BW(AW), .KW(1)) u_matmul_wo (
     .n_dim(16'(D_MODEL)),
     .a_addr(),
     .a_data(concat_rdata[concat_lane_r]),
-    .a_idx('0),
     .a_row(mm_wo_a_row),
     .a_col(mm_wo_a_col),
-    .a_nnz('0), .a_ready(1'b1),
+    .a_ready(1'b1),
     .b_base(wo_b_base),
     .b_addr(wo_b_addr),
     .b_data(wo_rdata),

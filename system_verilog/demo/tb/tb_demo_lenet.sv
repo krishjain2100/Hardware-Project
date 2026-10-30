@@ -56,13 +56,13 @@ module tb_demo_lenet;
     // conv1: output position, kernel row, the 5 window terms and 6 lanes
     wire [4:0] c1_out_x = dut.conv1.out_x, c1_out_y = dut.conv1.out_y;
     wire [2:0] c1_kernel_row = dut.conv1.kernel_y;
-    wire c1_mac_en = dut.conv1.u_matmul.g_v2.matmulModule.s1_v;
-    wire c1_mac_first = dut.conv1.u_matmul.g_v2.matmulModule.s1_first;
+    wire c1_mac_en = dut.conv1.u_matmul.s1_v;
+    wire c1_mac_first = dut.conv1.u_matmul.s1_first;
     for (genvar t = 0; t < 5; t++) begin : c1_term
         wire [7:0] x = dut.conv1.mm_a_data[t];
     end
     for (genvar l = 0; l < 6; l++) begin : c1_lane
-        wire signed [31:0] acc = dut.conv1.u_matmul.g_v2.matmulModule.acc_flat[l*32 +: 32];
+        wire signed [31:0] acc = dut.conv1.u_matmul.acc_flat[l*32 +: 32];
         wire signed [31:0] conv = dut.c1_odata[l];
         wire signed [7:0] relu = dut.c1_relu_data[l];
         wire signed [7:0] pool = dut.p1_in[l];

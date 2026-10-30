@@ -71,7 +71,6 @@ module convLayer #(
     localparam int GROUPS = (OUT_C + P - 1) / P;
     localparam int MM_A_DEPTH = M_DIM * K_DIM;
     localparam int MM_AW = (MM_A_DEPTH > 1) ? $clog2(MM_A_DEPTH) : 1;
-    localparam int MM_KW = (K_DIM > 1) ? $clog2(K_DIM) : 1;
     localparam int XW = (OUT_W > 1) ? $clog2(OUT_W) : 1;
     localparam int YW = (OUT_H > 1) ? $clog2(OUT_H) : 1;
     localparam int KW = (KERNEL > 1) ? $clog2(KERNEL) : 1;
@@ -287,13 +286,10 @@ module convLayer #(
     end
     assign bias_rom_addr = c_grp;
 
-    matmul #(
-        .MATMUL_IMPL(2),
+    matmul_v2 #(
         .P(P),
-        .ZERO_SKIP(1'b0),
         .AW(MM_AW),
         .BW(WEIGHT_AW),
-        .KW(MM_KW),
         .K_PAR(K_PAR),
         .STREAM_ROWS(LINE_BUF)
     ) u_matmul (
@@ -306,12 +302,11 @@ module convLayer #(
         .b_base('0),
         .a_addr(mm_a_addr),
         .a_data(mm_a_data),
-        .a_idx('0),
         .a_row(mm_a_row),
+        .a_col(),
         .a_issue(mm_a_issue),
         .a_advance_row(mm_a_advance_row),
         .a_ready(mm_a_ready),
-        .a_nnz(K_DIM_16),
         .b_addr(mm_b_addr),
         .b_data(weight_data),
         .c_group_valid(mm_c_group_valid),

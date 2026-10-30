@@ -37,8 +37,6 @@ module lenet #(
     parameter bit LINE_BUF=1'b1,
     parameter int IN_GROUP_AW=(((`CNN_IN_DEPTH+P-1)/P)>1)?$clog2((`CNN_IN_DEPTH+P-1)/P):1,
     parameter int OUT_GROUP_AW=(((`CNN_CLASSES+P-1)/P)>1)?$clog2((`CNN_CLASSES+P-1)/P):1,
-    parameter int MATMUL_IMPL=2,
-    parameter bit ZERO_SKIP=1'b0,
     parameter C1_W_FILE="",
     parameter C1_B_FILE="",
     parameter C2_W_FILE="",

@@ -18,7 +18,6 @@ tb_demo_matmul.a_row[15:0]
 +{column group} tb_demo_matmul.col_group[15:0]
 +{k step} tb_demo_matmul.k_step[15:0]
 tb_demo_matmul.a_addr[8:0]
-+{A index k} tb_demo_matmul.a_index[6:0]
 @424
 +{A value} tb_demo_matmul.a_value[7:0]
 @200

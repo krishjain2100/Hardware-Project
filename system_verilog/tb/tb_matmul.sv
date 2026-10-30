@@ -1,10 +1,8 @@
 `timescale 1ns/1ps
 
-// Self-checking testbench for matmul (the matmul_v2 implementation).
+// Self-checking testbench for matmul_v2.
 module tb_matmul;
-    parameter int MATMUL_IMPL = 2;
     parameter int P = 4;
-    parameter bit ZERO_SKIP = 1'b1;
     parameter int M = 3;
     parameter int K = 11;
     parameter int N = 7;
@@ -14,7 +12,6 @@ module tb_matmul;
     localparam int GROUPS = (N + P - 1) / P;
     localparam int AW = (M*K > 1) ? $clog2(M*K) : 1;
     localparam int BW = (B_OFFSET + GROUPS*K > 1) ? $clog2(B_OFFSET + GROUPS*K) : 1;
-    localparam int KW = (K > 1) ? $clog2(K) : 1;
 
     logic clk = 1'b0;
     logic reset = 1'b1;
@@ -25,14 +22,13 @@ module tb_matmul;
     logic signed [7:0] matrix_b [0:K*N-1];
     logic signed [31:0] expected [0:M*N-1];
     logic signed [31:0] received [0:M*N-1];
-    logic [KW+7:0] a_memory [0:M*K-1];
+    logic [7:0] a_memory [0:M*K-1];
     logic [P*8-1:0] b_memory [0:B_OFFSET+GROUPS*K-1];
-    logic [15:0] nonzeros [0:M-1];
 
     logic [AW-1:0] a_addr;
     logic [BW-1:0] b_addr;
     logic [15:0] a_row;
-    logic [KW+7:0] a_q;
+    logic [7:0] a_q;
     logic [P*8-1:0] b_q;
     logic c_group_valid, busy, done;
     logic [15:0] c_group_row, c_group_base_col;
@@ -45,15 +41,14 @@ module tb_matmul;
         b_q <= b_memory[b_addr];
     end
 
-    matmul #(
-        .MATMUL_IMPL(MATMUL_IMPL), .P(P), .ZERO_SKIP(ZERO_SKIP),
-        .AW(AW), .BW(BW), .KW(KW)
+    matmul_v2 #(
+        .P(P), .AW(AW), .BW(BW)
     ) dut (
         .clk, .reset, .start,
         .m_dim(M[15:0]), .k_dim(K[15:0]), .n_dim(N[15:0]),
         .b_base(B_OFFSET[BW-1:0]),
-        .a_addr, .a_data(a_q[7:0]), .a_idx(a_q[KW+7:8]),
-        .a_row, .a_nnz(nonzeros[a_row]), .a_ready(1'b1),
+        .a_addr, .a_data(a_q),
+        .a_row, .a_ready(1'b1),
         .b_addr, .b_data(b_q),
         .c_group_valid, .c_group_row, .c_group_base_col,
         .c_group_mask, .c_group_data, .busy, .done
@@ -120,21 +115,7 @@ module tb_matmul;
             end
         end
 
-        // Dense mode stores values directly. Sparse mode stores (index,value) lists.
-        for (row = 0; row < M; row++) begin
-            nonzeros[row] = 0;
-            for (k = 0; k < K; k++) begin
-                a_memory[row*K + k] = '1;
-                if (ZERO_SKIP) begin
-                    if (matrix_a[row*K + k] != 0) begin
-                        a_memory[row*K + nonzeros[row]] = {k[KW-1:0], matrix_a[row*K + k]};
-                        nonzeros[row]++;
-                    end
-                end else begin
-                    a_memory[row*K + k] = {{KW{1'b0}}, matrix_a[row*K + k]};
-                end
-            end
-        end
+        for (i = 0; i < M*K; i++) a_memory[i] = matrix_a[i];
 
         repeat (3) @(posedge clk);
         @(negedge clk) reset = 1'b0;
@@ -161,8 +142,7 @@ module tb_matmul;
         end
 
         if (errors == 0)
-            $display("PASS matmul_v%0d P=%0d ZERO_SKIP=%0d (%0d cycles)",
-                     MATMUL_IMPL, P, ZERO_SKIP, cycles);
+            $display("PASS matmul_v2 P=%0d (%0d cycles)", P, cycles);
         else
             $fatal(1, "FAIL: %0d matmul errors", errors);
         $finish;

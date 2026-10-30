@@ -18,7 +18,7 @@ uses Icarus Verilog and the waveforms are viewed in GTKWave.
 
 | testbench | module | data | result |
 |---|---|---|---|
-| `tb/tb_demo_matmul.sv` | `matmul` (`matmul_v2`), P=4 | A = FC2 outputs of 4 test images (4×128), B = trained FC3 weights (128×10) | 40/40 values of C match python; argmax(C + bias) = true label for 4/4 rows. Dense: 1545 cycles, zero skip: 828 cycles |
+| `tb/tb_demo_matmul.sv` | `matmul_v2`, P=4 | A = FC2 outputs of 4 test images (4×128), B = trained FC3 weights (128×10) | 40/40 values of C match python; argmax(C + bias) = true label for 4/4 rows. Dense: 1545 cycles, zero skip: 828 cycles |
 | `tb/tb_demo_mlp_layer.sv` | `mlp_core`, P=16 | trained FC2 layer: 256 → 128, bias, requant (M=26006, S=24), ReLU. Input = real FC1 outputs of 4 images | 512/512 neurons match (int32 before requant and int8 after), 2059 cycles per image |
 | `tb/tb_demo_mlp_net.sv` | `mlp_net`, P=16 | full trained network, 4 test images | h1 (256), h2 (128) and the 10 logits match python for every image; 4/4 classified correctly; 14759 cycles per image |
 | `tb/tb_demo_lenet.sv` | `lenet`, P=8, conv K_PAR 5/8/3 | trained LeNet-5, 4 MNIST test digits streamed back to back | all Pool1 rows (784), Pool2 rows (200), Conv3 (480), FC1 (336) values and logits match python; 4/4 digits correct; first digit 9149 cycles, then one digit every ~4.5k cycles |

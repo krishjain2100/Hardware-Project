@@ -1,10 +1,8 @@
 // P-lane output-stationary matrix multiplier. B is stored as packed P-byte words.
 module matmul_v2 #(
     parameter int P = 16,
-    parameter bit ZERO_SKIP = 1'b1,
     parameter int AW = 10,
     parameter int BW = 14,
-    parameter int KW = 10,
     parameter int K_PAR = 1,
     parameter bit STREAM_ROWS = 1'b0
 ) (
@@ -21,21 +19,17 @@ module matmul_v2 #(
     //it wants to read from A
     output logic [AW-1:0] a_addr,
     input logic [K_PAR-1:0][7:0] a_data,
-    //when zero skip enbaled -- original index of the elements
-    input logic [KW-1:0] a_idx,
     //which a row currently being processed
     output logic [15:0] a_row,
     //which A column a_addr points to in that row
     output logic [15:0] a_col,
-    // Address-generator strobes for dense clients. Both describe the request
+    // Address-generator strobes. Both describe the request
     // presented to the A memory on this cycle.
     output logic a_issue,
     output logic a_advance_row,
     // A data for the current row can be requested; ISSUE waits while low
     input logic a_ready,
-    //how many non-zero elements in the current row (when zero skip enabled)
-    input logic [15:0] a_nnz,
-    
+
     //starting address of B 
     input logic [BW-1:0] b_base,
     //which addr to read
@@ -58,16 +52,15 @@ module matmul_v2 #(
     state_t state;
     //stroe current matmul dims
     logic [15:0] m_r, k_r, n_r;
-    //number of A vals prcessed in the row,
     //inner loop var
     //base output column of curr grp
-    logic [15:0] row_len, j, cb;
+    logic [15:0] j, cb;
     //base addrs -- b ka base and col grp ka base
     logic [BW-1:0] base_r, gbase;
     //base addr of current row of A, used to compute a_addr
     logic [AW-1:0] a_rbase;
 
-    logic s0_v, s0_first, s0_last, s0_zero;
+    logic s0_v, s0_first, s0_last;
     logic [15:0] s0_k, s0_cb, s0_row;
     logic [BW-1:0] s0_gbase;
     logic s1_v, s1_first, s1_last;
@@ -81,7 +74,6 @@ module matmul_v2 #(
     logic out_last;
     logic [15:0] out_cb, out_row;
     logic [P*32-1:0] acc_flat;
-    logic [15:0] len_m1;
     logic is_last;
 
     assign busy = (state != IDLE);
@@ -90,17 +82,8 @@ module matmul_v2 #(
     assign a_issue = (state == ISSUE) && a_ready;
     assign a_advance_row = a_issue && is_last &&
                            (cb + P >= n_r) && (a_row != m_r - 1'b1);
-    assign len_m1 = (row_len == 0) ? 16'd0 : row_len - 16'd1;
-    assign is_last = (j == len_m1);
-
-    initial if (STREAM_ROWS && ZERO_SKIP)
-        $fatal(1, "matmul_v2: STREAM_ROWS needs ZERO_SKIP = 0");
-
-    if (ZERO_SKIP) begin : g_sparse_addr
-        assign b_addr = s0_gbase + (s0_zero ? '0 : a_idx);
-    end else begin : g_dense_addr
-        assign b_addr = s0_gbase + s0_k;
-    end
+    assign is_last = (j == k_r - 16'd1);
+    assign b_addr = s0_gbase + s0_k;
 
     if (K_PAR == 1) begin : g_mac
         mac_array #(.P(P), .WIDTH_IN(8), .WIDTH_ACC(32)) u_mac (
@@ -110,7 +93,6 @@ module matmul_v2 #(
         assign out_cb = s2_cb;
         assign out_row = s2_row;
     end else begin : g_mac_tree
-        initial if (ZERO_SKIP) $fatal(1, "matmul_v2: K_PAR > 1 needs ZERO_SKIP = 0");
         mac_tree_array #(.P(P), .K_PAR(K_PAR), .WIDTH_IN(8), .WIDTH_ACC(32)) u_mac (
             .clk, .en(s1_v), .first(s1_first), .x(s1_x), .w(b_data), .acc_flat
         );
@@ -148,7 +130,6 @@ module matmul_v2 #(
                     state <= ROW;
                 end
                 ROW: begin
-                    row_len <= ZERO_SKIP ? a_nnz : k_r;
                     j <= '0;
                     cb <= '0;
                     gbase <= base_r;
@@ -158,7 +139,6 @@ module matmul_v2 #(
                     s0_v <= 1'b1;
                     s0_first <= (j == 0);
                     s0_last <= is_last;
-                    s0_zero <= (row_len == 0);
                     s0_k <= j;
                     s0_gbase <= gbase;
                     s0_cb <= cb;
@@ -198,7 +178,7 @@ module matmul_v2 #(
             s1_last <= s0_last;
             s1_cb <= s0_cb;
             s1_row <= s0_row;
-            s1_x <= s0_zero ? '0 : a_data;
+            s1_x <= a_data;
             s2_last <= s1_v & s1_last;
             s2_cb <= s1_cb;
             s2_row <= s1_row;

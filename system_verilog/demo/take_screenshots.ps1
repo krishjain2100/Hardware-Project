@@ -5,11 +5,9 @@ param([string] $Only = "")
 # name, waveform, view, from ns, to ns (overviews use the full sim time)
 $shots = @(
     @("matmul/01_overview_dense",        "matmul_p4_dense", "matmul_overview", 0, 15530),
-    @("matmul/02_overview_zero_skip",    "matmul_p4_zero_skip", "matmul_overview", 0, 8360),
     @("matmul/03_datapath_dense",        "matmul_p4_dense", "matmul_datapath", 20, 230),
-    @("matmul/04_datapath_zero_skip",    "matmul_p4_zero_skip", "matmul_datapath", 20, 230),
-    @("matmul/05_group_output",          "matmul_p4_zero_skip", "matmul_output", 640, 800),
-    @("matmul/06_row_result",            "matmul_p4_zero_skip", "matmul_output", 1950, 2110),
+    @("matmul/05_group_output",          "matmul_p4_dense", "matmul_output", 1290, 1450),
+    @("matmul/06_row_result",            "matmul_p4_dense", "matmul_output", 3800, 3960),
 
     @("mlp_layer/01_overview",           "mlp_layer_p16", "mlp_layer_overview", 0, 83270),
     @("mlp_layer/02_load_and_mac",       "mlp_layer_p16", "mlp_layer_compute", 20, 330),
