@@ -1,3 +1,5 @@
+> **Audio model change:** Any AudioCNN resource numbers or extrapolations below predate the DS-CNN-S replacement. Re-run full synthesis with the current model before using them.
+
 # Module-Level Synthesis and Full-Design Resource Estimation
 
 Use this workflow when synthesizing the complete accelerator takes too long. It produces a defensible estimate of LUTs, flip-flops, BRAMs, and DSPs by synthesizing smaller physical RTL blocks and extrapolating their results.

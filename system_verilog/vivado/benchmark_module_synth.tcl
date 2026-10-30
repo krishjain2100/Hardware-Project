@@ -81,36 +81,27 @@ if {$top eq "lenet"} {
         FC2_W_FILE=[file join $mem_dir tb_fc2_weights.hex] \
         FC2_B_FILE=[file join $mem_dir tb_fc2_bias.hex]
 } elseif {$top eq "audioCNN"} {
-    set c1_k_par 3; set c2_k_par 3
-    if {[info exists ::env(AUDIO_C1_K_PAR)]} {set c1_k_par $::env(AUDIO_C1_K_PAR)}
-    if {[info exists ::env(AUDIO_C2_K_PAR)]} {set c2_k_par $::env(AUDIO_C2_K_PAR)}
-    set mem_dir [file join $repo_root benchmark_mem_sweeps audio p$p]
-    if {[info exists ::env(AUDIO_ROM_DIR)]} {
-        set mem_dir [file normalize $::env(AUDIO_ROM_DIR)]
-    } elseif {![file isdirectory $mem_dir]} {
-        set mem_dir [file join $repo_root system_verilog mem audio]
-    }
-    foreach name {C1_K_PAR C2_K_PAR C1_SHIFT C2_SHIFT FC1_SHIFT IMAGE_SLOTS MEMORY_OPT OUTPUT_BACKPRESSURE} {
+    set mem_dir [file join $repo_root system_verilog mem audio dscnn_s_unified]
+    if {[info exists ::env(AUDIO_ROM_DIR)]} {set mem_dir [file normalize $::env(AUDIO_ROM_DIR)]}
+    foreach name {K_PAR IMAGE_SLOTS OUTPUT_BACKPRESSURE S0 S1 S2 S3 S4 S5 S6 S7 S8} {
         if {[info exists ::env(AUDIO_$name)]} {lappend generics $name=$::env(AUDIO_$name)}
     }
-    foreach layer {c1 c2 fc1 fc2} {
-        foreach kind {weights bias} {
-            set rom_path [file join $mem_dir audio_${layer}_${kind}.hex]
-            if {![file exists $rom_path] || [file size $rom_path] == 0} {
-                puts stderr "missing or empty AudioCNN ROM: $rom_path"
-                exit 2
+    for {set i 0} {$i < 9} {incr i} {
+        foreach kind {w b} {
+            set path [file join $mem_dir audio_${kind}${i}.hex]
+            if {![file exists $path] || [file size $path] == 0} {
+                puts stderr "missing or empty DS-CNN-S ROM: $path"; exit 2
             }
+            lappend generics [string toupper $kind]${i}_FILE=$path
         }
     }
-    lappend generics \
-        C1_W_FILE=[file join $mem_dir audio_c1_weights.hex] \
-        C1_B_FILE=[file join $mem_dir audio_c1_bias.hex] \
-        C2_W_FILE=[file join $mem_dir audio_c2_weights.hex] \
-        C2_B_FILE=[file join $mem_dir audio_c2_bias.hex] \
-        FC1_W_FILE=[file join $mem_dir audio_fc1_weights.hex] \
-        FC1_B_FILE=[file join $mem_dir audio_fc1_bias.hex] \
-        FC2_W_FILE=[file join $mem_dir audio_fc2_weights.hex] \
-        FC2_B_FILE=[file join $mem_dir audio_fc2_bias.hex]
+    foreach {kind generic} {wf WF_FILE bf BF_FILE} {
+        set path [file join $mem_dir audio_${kind}.hex]
+        if {![file exists $path] || [file size $path] == 0} {
+            puts stderr "missing or empty DS-CNN-S ROM: $path"; exit 2
+        }
+        lappend generics $generic=$path
+    }
 } elseif {$top eq "bert_encoder_top" || $top eq "gpt_decoder_top"} {
     # The RTL defaults leave layer weights empty (BERT) or use bare filenames
     # (GPT), which would synthesize zero ROMs; pass every table explicitly.

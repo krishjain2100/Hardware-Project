@@ -5,7 +5,7 @@
 // Encapsulates 5 Distinct Deep Learning Models & Workloads:
 //   1. [3'b000] MLP           : FashionMNIST 3-layer Classification (784 -> 256 -> 128 -> 10)
 //   2. [3'b001] CNN (LeNet)   : Image Classification (32x32x1 -> Conv-Pool-Conv-Pool-FC)
-//   3. [3'b010] Audio CNN     : Spectrogram Audio Classification (40x100x1 -> Conv-Pool-Conv-Pool-FC)
+//   3. [3'b010] Audio CNN     : DS-CNN-S Speech Commands V1 (49x10 MFCC -> 12 logits)
 //   4. [3'b011] BERT          : SST-2 Sentiment Classification (Bi-directional Transformer)
 //   5. [3'b100] GPT           : TinyStories Generative LM (Causal Transformer Decoder + KV-Cache)
 //
@@ -19,6 +19,9 @@
 
 module unified_accelerator_top #(
     parameter int P = 16,
+    parameter int AUDIO_K_PAR=1,
+    parameter int AUDIO_S0=10,AUDIO_S1=6,AUDIO_S2=7,AUDIO_S3=6,AUDIO_S4=7,
+                  AUDIO_S5=6,AUDIO_S6=7,AUDIO_S7=6,AUDIO_S8=7,
     // Model Selection IDs
     localparam logic [2:0] MODEL_MLP      = 3'b000,
     localparam logic [2:0] MODEL_LENET    = 3'b001,
@@ -73,11 +76,11 @@ module unified_accelerator_top #(
 
     localparam int MLP_IN_GROUPS   = (`MLP_D0 + P - 1) / P;
     localparam int MLP_IN_AW       = (MLP_IN_GROUPS > 1) ? $clog2(MLP_IN_GROUPS) : 1;
-    localparam int CLASS_GROUPS    = (10 + P - 1) / P;
+    localparam int CLASS_GROUPS    = (12 + P - 1) / P;
     localparam int CLASS_GROUP_AW  = (CLASS_GROUPS > 1) ? $clog2(CLASS_GROUPS) : 1;
     localparam int LENET_IN_GROUPS = (`CNN_IN_DEPTH + P - 1) / P;
     localparam int LENET_IN_AW     = (LENET_IN_GROUPS > 1) ? $clog2(LENET_IN_GROUPS) : 1;
-    localparam int AUDIO_IN_GROUPS = (40 * 100 + P - 1) / P;
+    localparam int AUDIO_IN_GROUPS = (49 * 10 + P - 1) / P;
     localparam int AUDIO_IN_AW     = (AUDIO_IN_GROUPS > 1) ? $clog2(AUDIO_IN_GROUPS) : 1;
 
     // Submodule Start & Done signals
@@ -152,13 +155,22 @@ module unified_accelerator_top #(
     );
 
     // -------------------------------------------------------------------------
-    // 3. Model 2: AudioCNN for Spectrograms
+    // 3. Model 2: DS-CNN-S keyword spotting (12 classes).
+    // The runner packs either trained weights or an explicitly selected synthetic fixture.
     // -------------------------------------------------------------------------
-    audioCNN #(.P(P),
-        .C1_W_FILE("system_verilog/mem/audio/audio_c1_weights.hex"), .C1_B_FILE("system_verilog/mem/audio/audio_c1_bias.hex"),
-        .C2_W_FILE("system_verilog/mem/audio/audio_c2_weights.hex"), .C2_B_FILE("system_verilog/mem/audio/audio_c2_bias.hex"),
-        .FC1_W_FILE("system_verilog/mem/audio/audio_fc1_weights.hex"), .FC1_B_FILE("system_verilog/mem/audio/audio_fc1_bias.hex"),
-        .FC2_W_FILE("system_verilog/mem/audio/audio_fc2_weights.hex"), .FC2_B_FILE("system_verilog/mem/audio/audio_fc2_bias.hex")
+    audioCNN #(.P(P),.K_PAR(AUDIO_K_PAR),.S0(AUDIO_S0),.S1(AUDIO_S1),.S2(AUDIO_S2),
+        .S3(AUDIO_S3),.S4(AUDIO_S4),.S5(AUDIO_S5),.S6(AUDIO_S6),
+        .S7(AUDIO_S7),.S8(AUDIO_S8),
+        .W0_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_w0.hex"), .B0_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_b0.hex"),
+        .W1_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_w1.hex"), .B1_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_b1.hex"),
+        .W2_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_w2.hex"), .B2_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_b2.hex"),
+        .W3_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_w3.hex"), .B3_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_b3.hex"),
+        .W4_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_w4.hex"), .B4_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_b4.hex"),
+        .W5_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_w5.hex"), .B5_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_b5.hex"),
+        .W6_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_w6.hex"), .B6_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_b6.hex"),
+        .W7_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_w7.hex"), .B7_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_b7.hex"),
+        .W8_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_w8.hex"), .B8_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_b8.hex"),
+        .WF_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_wf.hex"), .BF_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_bf.hex")
     ) u_audiocnn (
         .clk(clk), .reset(reset),
         .start(audio_start),
@@ -170,7 +182,8 @@ module unified_accelerator_top #(
         .out_group_data(audio_logits),
         .out_group_mask(audio_mask),
         .pred_class(audio_pred),
-        .busy(audio_busy), .done(audio_done)
+        .busy(audio_busy), .done(audio_done),
+        .input_ready(), .result_valid(), .result_ready(1'b1), .result_id()
     );
 
     logic [10:0] bert_token_reg [0:31];

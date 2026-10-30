@@ -13,6 +13,9 @@
 
 module tb_unified_accelerator;
     parameter int P = 16;
+    parameter int AUDIO_K_PAR=1;
+    parameter int AUDIO_S0=10,AUDIO_S1=6,AUDIO_S2=7,AUDIO_S3=6,AUDIO_S4=7,
+                  AUDIO_S5=6,AUDIO_S6=7,AUDIO_S7=6,AUDIO_S8=7;
 
     logic clk = 0;
     logic reset = 1;
@@ -39,7 +42,11 @@ module tb_unified_accelerator;
     always #5 clk = ~clk;
 
     // Instantiate Unified Accelerator Top
-    unified_accelerator_top #(.P(P)) dut (.*);
+    unified_accelerator_top #(.P(P),.AUDIO_K_PAR(AUDIO_K_PAR),
+        .AUDIO_S0(AUDIO_S0),.AUDIO_S1(AUDIO_S1),
+        .AUDIO_S2(AUDIO_S2),.AUDIO_S3(AUDIO_S3),.AUDIO_S4(AUDIO_S4),
+        .AUDIO_S5(AUDIO_S5),.AUDIO_S6(AUDIO_S6),.AUDIO_S7(AUDIO_S7),
+        .AUDIO_S8(AUDIO_S8)) dut (.*);
 
     always @(posedge clk) begin
         if (dut.wrap_state == dut.WRAP_RUN) begin
@@ -59,7 +66,7 @@ module tb_unified_accelerator;
 
     localparam int MLP_ELEMENTS   = 784;
     localparam int LENET_ELEMENTS = 1024;
-    localparam int AUDIO_ELEMENTS = 4000;
+    localparam int AUDIO_ELEMENTS = 490;
     localparam int MLP_ROWS   = (MLP_ELEMENTS + P - 1) / P;
     localparam int LENET_ROWS = (LENET_ELEMENTS + P - 1) / P;
     localparam int AUDIO_ROWS = (AUDIO_ELEMENTS + P - 1) / P;
@@ -70,7 +77,8 @@ module tb_unified_accelerator;
     logic [P*8-1:0] audio_img [0:AUDIO_ROWS-1];
     logic [15:0]    bert_tok  [0:31];   // 32 token IDs
     logic [15:0]    gpt_tok   [0:31];   // prompt token IDs
-    logic signed [31:0] class_logits [0:9];
+    logic signed [31:0] class_logits [0:11];
+    logic [P*32-1:0] audio_expected [0:(12+P-1)/P-1];
 
     string run_only;
     int errors = 0;
@@ -80,7 +88,7 @@ module tb_unified_accelerator;
     int    custom_param_1 = -1;
 
     task automatic capture_class_logits(input int class_count);
-        for (int c = 0; c < 10; c++) class_logits[c] = '0;
+        for (int c = 0; c < 12; c++) class_logits[c] = '0;
         for (int group = 0; group < (class_count + P - 1) / P; group++) begin
             out_group_addr = group;
             #1;
@@ -186,47 +194,33 @@ module tb_unified_accelerator;
     endtask
 
     task automatic test_audiocnn();
-        string img_file = "system_verilog/mem/audio/audio_input.hex";
+        string img_file = "system_verilog/mem/audio/dscnn_s_unified/audio_input.hex";
         if ($value$plusargs("INPUT_FILE=%s", custom_file)) img_file = custom_file;
-        $display("\n=======================================================");
-        $display("==> Running Model 2: Audio Spectrogram CNN");
-        $display("    Input file: %s", img_file);
-        $display("=======================================================");
+        $display("Running Model 2: DS-CNN-S keyword spotter (Speech Commands V1)");
         $readmemh(img_file, audio_img);
+        if (img_file == "system_verilog/mem/audio/dscnn_s_unified/audio_input.hex")
+            $readmemh("system_verilog/mem/audio/dscnn_s_unified/audio_expected.hex", audio_expected);
         model_sel = 3'b010;
-
         for (int r = 0; r < AUDIO_ROWS; r++) begin
             @(negedge clk);
-            in_we   = 1'b1;
-            in_addr = r;
-            in_data = audio_img[r];
+            in_we = 1'b1; in_addr = r; in_data = audio_img[r];
             in_mask = '0;
             for (int lane = 0; lane < P; lane++)
                 if (r * P + lane < AUDIO_ELEMENTS) in_mask[lane] = 1'b1;
         end
-        @(negedge clk);
-        in_we = 1'b0;
-        start = 1'b1;
-        @(negedge clk);
-        start = 1'b0;
-
+        @(negedge clk); in_we = 0; start = 1;
+        @(negedge clk); start = 0;
         while (!done) @(negedge clk);
-        capture_class_logits(10);
-        $display("AudioCNN Completed in %0d cycles.", total_cycles);
-        $display("Predicted Class: %0d", pred_class);
-        $display("Output Logits: %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d",
-            $signed(class_logits[0]), $signed(class_logits[1]), $signed(class_logits[2]), $signed(class_logits[3]),
-            $signed(class_logits[4]), $signed(class_logits[5]), $signed(class_logits[6]), $signed(class_logits[7]),
-            $signed(class_logits[8]), $signed(class_logits[9]));
-        if (img_file == "system_verilog/mem/audio/audio_input.hex") begin
-            if ($signed(class_logits[0]) !== 320 || $signed(class_logits[1]) !== -402) begin
-                $error("[FAIL] AudioCNN logits do not match expected golden values!");
-                errors++;
-            end else begin
-                $display("[PASS] AudioCNN bit-exact match with golden logits!");
-            end
-        end else begin
-            $display("[INFO] Custom AudioCNN input inference complete. Predicted Class: %0d", pred_class);
+        capture_class_logits(12);
+        $display("Audio DS-CNN-S completed in %0d cycles; class=%0d", total_cycles, pred_class);
+        if (img_file == "system_verilog/mem/audio/dscnn_s_unified/audio_input.hex") begin
+            for (int c = 0; c < 12; c++)
+                if (class_logits[c] !== audio_expected[c/P][(c%P)*32+:32]) begin
+                    $error("Audio logit %0d mismatch: got %0d expected %0d", c,
+                           class_logits[c], $signed(audio_expected[c/P][(c%P)*32+:32]));
+                    errors++;
+                end
+            if (errors == 0) $display("[PASS] DS-CNN-S bit-exact golden logits");
         end
     endtask
 

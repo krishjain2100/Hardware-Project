@@ -1,0 +1,38 @@
+{
+  "model": "DS-CNN-S",
+  "dataset": "Google Speech Commands V1",
+  "paper": "https://arxiv.org/abs/1711.07128",
+  "training": {
+    "seed": 2026,
+    "epochs_run": 25,
+    "selected_epoch": 14,
+    "split_sizes": {"train": 23172, "validation": 3221, "test": 3209},
+    "validation": {"correct": 2924, "total": 3221},
+    "fake_quant_test": {"correct": 2944, "total": 3209},
+    "exported_int8_test": {"correct": 2929, "total": 3209}
+  },
+  "export": {
+    "weights_npz_sha256": "07b25e18aecf193836f91720e9f4c828bd948688acdedcfdcef97261e2e8936a",
+    "checkpoint_pt_sha256": "c7b2e75f8200682e6b28a640e80d8b84c6e71414bfbd1cda281cda67b1adb04a",
+    "conv_right_shifts": [10, 6, 7, 6, 7, 6, 7, 6, 7],
+    "clipped_conv_weights": 0
+  },
+  "rtl_direct_icarus": {
+    "p": 16,
+    "k_par": 1,
+    "held_out_classes": ["yes", "no", "on"],
+    "final_feature_values_checked_per_clip": 8000,
+    "pooled_values_checked_per_clip": 64,
+    "logits_checked_per_clip": 12,
+    "unqueued_latency_cycles": 175575,
+    "completion_interval_cycles": 175577
+  },
+  "rtl_parallel_reduction_check": {
+    "p": 16,
+    "k_par": 4,
+    "held_out_class": "yes",
+    "unqueued_latency_cycles": 52155,
+    "feature_pool_logits_and_argmax_match_integer_reference": true
+  },
+  "qualification": "Accuracy is from this repository's local training and integer export. RTL tests compare against its integer reference. FPGA timing and resource utilization are unmeasured."
+}

@@ -1,4 +1,4 @@
-> **Trained CNN update:** See [AudioCNN streaming, training and synthesis](README_AUDIO_STREAMING.md) and [the LeNet PNG pipeline command](README_LENET_STREAMING.md#trained-weights-and-the-image-pipeline-runner). WAV inference now uses trained weights by default.
+> **Audio model update:** The active audio network is the paper-defined DS-CNN-S. See [AUDIO_README.md](AUDIO_README.md). Older AudioCNN optimization/benchmark sections below describe the retired 40×100 model and are historical.
 
 # SystemVerilog Deep Learning Accelerators
 
@@ -11,7 +11,7 @@ If full-design Vivado synthesis is too slow, follow [`SYNTHESIS_ESTIMATION.md`](
 The synthesizable top-level wrapper [`rtl/unified_accelerator_top.sv`](rtl/unified_accelerator_top.sv) integrates all **5 course workloads** into a single master SoC accelerator:
 1. **FashionMNIST 3-Layer MLP** (`model_sel = 3'b000`)
 2. **Image Dataset LeNet-5 CNN** (`model_sel = 3'b001`)
-3. **Audio Spectrogram CNN** (`model_sel = 3'b010`)
+3. **Audio DS-CNN-S keyword spotter** (`model_sel = 3'b010`)
 4. **SST-2 Sentiment BERT Transformer** (`model_sel = 3'b011`)
 5. **TinyStories GPT Autoregressive Decoder** (`model_sel = 3'b100`)
 
@@ -75,50 +75,14 @@ sh system_verilog/run_bert_top.sh
 See [`AUDIO_README.md`](AUDIO_README.md) for the dataset, preprocessing,
 masking, generated-memory and Python-versus-RTL validation details.
 
-`rtl/audioCNN.sv` implements a second end-to-end network using the reusable
-layers in this directory:
-
-```text
-40x100x1 log-mel input -> Conv3x3x8 -> ReLU -> MaxPool2x2
- -> Conv3x3x16 -> ReLU -> MaxPool2x2 -> HWC flatten
- -> FC64 -> FC10
-```
-
-Run the offline deterministic regression with:
+`rtl/audioCNN.sv` implements DS-CNN-S: 49×10 MFCC input, an initial 64-channel convolution, four depthwise separable blocks, global average pooling, and 12 Speech Commands logits. Batch normalization is folded into exported INT8 weights. The default wrapper command packs the trained DS-CNN-S checkpoint; `AUDIO_SYNTHETIC=1` selects synthetic verification weights explicitly.
 
 ```sh
-sh system_verilog/run_audio_cnn.sh
+bash system_verilog/run_audio_cnn.sh --synthetic
+python3 system_verilog/preProcess/fetch_speech_commands.py
+bash system_verilog/run_train_audio_weights.sh
+bash system_verilog/run_audio_cnn.sh path/to/sample.wav
 ```
-
-Pass any mono PCM WAV to validate the same Python/RTL path on real audio:
-
-```sh
-sh system_verilog/run_audio_cnn.sh path/to/sample.wav
-```
-
-AudioCNN now uses the LeNet-style line-buffered, fused-pooling pipeline with
-`C1_K_PAR=C2_K_PAR=3` by default. Conv1 and Conv2 overlap, and each stage uses
-only the output lanes it needs. See [AUDIO_README.md](AUDIO_README.md) for the architecture,
-validation, and measured simulation cycles.
-
-`preProcess/fetch_speech_commands.py` downloads Google's mini Speech Commands
-archive and extracts a configurable small subset. The current weight files are
-deterministic verification parameters; they prove bit-exact Python/RTL
-equivalence but are not trained classifier weights.
-
-This directory contains a parameterized signed-int8 LeNet inference datapath:
-
-```text
-32x32x1 input
- -> Conv1(5x5,6) -> requantize -> ReLU -> MaxPool2x2
- -> Conv2(5x5,16) -> requantize -> ReLU -> MaxPool2x2
- -> Conv3(5x5,120) -> requantize -> ReLU
- -> FC1(120,84) -> requantize -> ReLU
- -> FC2(84,10) -> ten signed-int32 logits
-```
-
-Dimensions are defined in `include/lenet_params.svh`. `P` controls how many
-output channels or neurons are evaluated together.
 
 ## Current repository state
 

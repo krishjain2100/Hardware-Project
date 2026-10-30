@@ -1,3 +1,5 @@
+> **Historical document.** This describes the retired 40×100 two-convolution AudioCNN. The active paper-defined DS-CNN-S model and commands are in [AUDIO_README.md](AUDIO_README.md). Its measurements do not apply to DS-CNN-S.
+
 # Trained AudioCNN: continuous inference and resource-aware pipelining
 
 This extends the LeNet work to `rtl/audioCNN.sv`. The objective is **resource-feasible copies × sustained samples/second per copy**, on XCU250 `xcu250-figd2104-2L-e`, Vivado 2022.1, with a 100 MHz synthesis target. Because the original design misses that target, matched timing-qualified comparisons use a common 80 MHz; 100 MHz rates are reported only for points whose timing estimate supports them. A sample is one already-preprocessed, one-second audio clip, represented by a 40×100 log-mel tensor. This is CNN inference throughput; WAV decoding, feature extraction and host transport are outside the RTL measurements.

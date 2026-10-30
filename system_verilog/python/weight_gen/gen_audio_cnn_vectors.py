@@ -1,142 +1,151 @@
 #!/usr/bin/env python3
-"""Pack trained or explicit synthetic AudioCNN weights and arbitrary WAV streams with integer golden tensors."""
+"""Export DS-CNN-S ROMs and exact integer reference vectors for WAV clips."""
 from pathlib import Path
-import argparse,sys,wave
+import argparse
+import hashlib
+import json
+import sys
+import wave
 import numpy as np
-ROOT=Path(__file__).resolve().parents[2]; MEM=ROOT/"mem"/"audio"; SAMPLE=ROOT/"preProcess"/"samples"
-sys.path.insert(0,str(ROOT/"preProcess")); from preprocess_audio import preprocess,write_packed_hex,SR
-def sample_wav(path):
-    t=np.arange(SR)/SR; x=.42*np.sin(2*np.pi*440*t)+.18*np.sin(2*np.pi*880*t)
-    x*=np.minimum(1,np.arange(SR)/800)*np.minimum(1,np.arange(SR)[::-1]/800)
-    pcm=np.rint(np.clip(x,-1,1)*32767).astype("<i2")
-    path.parent.mkdir(parents=True,exist_ok=True)
-    with wave.open(str(path),"wb") as f: f.setnchannels(1);f.setsampwidth(2);f.setframerate(SR);f.writeframes(pcm.tobytes())
+import torch
+from torch.nn import functional as F
 
-def sat8(x,shift=0):
-    if shift: x=(x+(1<<(shift-1)))>>shift
-    return np.clip(x,-128,127).astype(np.int8)
-def conv(x,w,b,shift=0):
-    h,wid,ic=x.shape; k=w.shape[0]; oc=w.shape[3]; y=np.empty((h-k+1,wid-k+1,oc),np.int8)
-    for iy in range(y.shape[0]):
-      for ix in range(y.shape[1]): y[iy,ix]=sat8(np.tensordot(x[iy:iy+k,ix:ix+k].astype(np.int32),w.astype(np.int32),axes=((0,1,2),(0,1,2)))+b,shift)
-    return np.maximum(y,0).astype(np.int8)
-def pool(x):
-    oh,ow=x.shape[0]//2,x.shape[1]//2; return np.maximum.reduce([x[0:2*oh:2,0:2*ow:2],x[0:2*oh:2,1:2*ow:2],x[1:2*oh:2,0:2*ow:2],x[1:2*oh:2,1:2*ow:2]])
-def fc(x,w,b,relu,shift=0):
-    raw=w.astype(np.int32)@x.astype(np.int32)+b
-    return (np.maximum(sat8(raw,shift),0) if relu else sat8(raw,shift)),raw
-def sparse(shape):
-    a=rng.integers(-1,2,size=shape,dtype=np.int8); a[rng.random(shape)<.72]=0; return a
-def packed_weights(path,w,lanes):
-    # w is [out,in]; ROM order is output group, then input, lane.
-    lines=[]
-    for g in range((w.shape[0]+lanes-1)//lanes):
-      for k in range(w.shape[1]):
-        word=0
-        for lane in range(lanes):
-          n=g*lanes+lane
-          if n<w.shape[0]: word|=(int(w[n,k])&255)<<(8*lane)
-        lines.append(f"{word:0{2*lanes}x}")
-    path.write_text("\n".join(lines)+"\n")
-def conv_weights(path,w,kpar,lanes):
-    # Match convLayer's kernel-row chunk layout: each ROM word has K_PAR
-    # adjacent HWC terms, with zero padding only at a kernel-row tail.
-    kernel,_,ic,oc=w.shape; terms=kernel*ic
-    chunks=(terms+kpar-1)//kpar
-    lines=[]
-    for g in range((oc+lanes-1)//lanes):
-      for ky in range(kernel):
-        for ch in range(chunks):
-          word=0
-          for i in range(kpar):
-            t=ch*kpar+i
-            for lane in range(lanes):
-              o=g*lanes+lane
-              if t<terms and o<oc:
-                value=int(w[ky,t//ic,t%ic,o])&255
-                word |= value << (8*(i*lanes+lane))
-          lines.append(f"{word:0{2*kpar*lanes}x}")
-    path.write_text("\n".join(lines)+"\n")
-def biases(path,b,lanes):
-    lines=[]
-    for g in range((len(b)+lanes-1)//lanes):
-      word=0
-      for lane in range(lanes):
-        n=g*lanes+lane
-        if n<len(b): word|=(int(b[n])&0xffffffff)<<(32*lane)
-      lines.append(f"{word:0{8*lanes}x}")
-    path.write_text("\n".join(lines)+"\n")
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'preProcess'))
+from preprocess_audio import preprocess, write_packed_hex, SR
 
-def pooled_hex(path,arr,lanes):
-    h,w,c=arr.shape
-    lines=[]
-    for y in range(h):
-      for x0 in range(w):
-        for g in range((c+lanes-1)//lanes):
-          word=0
-          for lane in range(lanes):
-            ch=g*lanes+lane
-            if ch<c: word|=(int(arr[y,x0,ch])&255)<<(8*lane)
-          lines.append(f"{word:0{2*lanes}x}")
-    path.write_text("\n".join(lines)+"\n")
+
+def synthetic_wav(path):
+    t = np.arange(SR) / SR
+    x = .3 * np.sin(2 * np.pi * 440 * t)
+    pcm = np.rint(x * 32767).astype('<i2')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), 'wb') as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(SR)
+        f.writeframes(pcm.tobytes())
+
+
+def synthetic_weights():
+    rng = np.random.default_rng(8085)
+    result = {}
+    for i in range(9):
+        shape = (64, 1, 10, 4) if i == 0 else (64, 1, 3, 3) if i % 2 else (64, 64, 1, 1)
+        w = rng.integers(-1, 2, shape, dtype=np.int8)
+        if i % 2 == 0 and i:
+            w[rng.random(shape) < .85] = 0
+        result[f'w{i}'] = w
+        result[f'b{i}'] = rng.integers(0, 4, 64, dtype=np.int32)
+    result['wf'] = rng.integers(-1, 2, (12, 64), dtype=np.int8)
+    result['bf'] = rng.integers(-3, 4, 12, dtype=np.int32)
+    result['shifts'] = np.zeros(9, np.int32)
+    return result
+
+
+def weights_to_hex(out, weights):
+    for i in range(9):
+        (out / f'audio_w{i}.hex').write_text('\n'.join(f'{int(v)&255:02x}' for v in weights[f'w{i}'].reshape(-1)) + '\n')
+        (out / f'audio_b{i}.hex').write_text('\n'.join(f'{int(v)&0xffffffff:08x}' for v in weights[f'b{i}']) + '\n')
+    (out / 'audio_wf.hex').write_text('\n'.join(f'{int(v)&255:02x}' for v in weights['wf'].reshape(-1)) + '\n')
+    (out / 'audio_bf.hex').write_text('\n'.join(f'{int(v)&0xffffffff:08x}' for v in weights['bf']) + '\n')
+
+
+def integer_reference(x, weights):
+    t = torch.from_numpy(x.astype(np.float32))[None, None]
+    shifts = weights['shifts']
+    features = []
+    for i in range(9):
+        if i == 0:
+            t = F.pad(t, (1, 1, 4, 5))
+        w = torch.from_numpy(weights[f'w{i}'].astype(np.float32))
+        b = torch.from_numpy(weights[f'b{i}'].astype(np.float32))
+        t = F.conv2d(t, w, b, stride=2 if i == 0 else 1,
+                     padding=1 if i % 2 else 0, groups=64 if i % 2 else 1)
+        shift = int(shifts[i])
+        t = torch.floor((t + (1 << (shift - 1)) if shift else t) / (1 << shift)).clamp(0, 127)
+        features.append(t[0].permute(1, 2, 0).numpy().astype(np.int8))
+    pooled = torch.floor((t.sum((2, 3)) + 62) / 125)
+    w = torch.from_numpy(weights['wf'].astype(np.float32))
+    b = torch.from_numpy(weights['bf'].astype(np.float32))
+    logits = (F.linear(pooled, w, b)[0]).numpy().astype(np.int32)
+    return features, pooled[0].numpy().astype(np.int8), logits
+
+
+def packed_feature(arr, p):
+    flat = arr.reshape(-1)
+    # Every feature pixel has its own channel group, including partial P groups.
+    lines = []
+    for pixel in range(arr.shape[0] * arr.shape[1]):
+        for group in range((arr.shape[2] + p - 1) // p):
+            vals = arr.reshape(-1, arr.shape[2])[pixel, group*p:(group+1)*p]
+            word = sum((int(v)&255) << (8*j) for j,v in enumerate(vals))
+            lines.append(f'{word:0{2*p}x}')
+    return '\n'.join(lines) + '\n'
+
 
 def generate(args):
-    global rng
-    rng=np.random.default_rng(8085)
-    mem=args.outdir;mem.mkdir(parents=True,exist_ok=True);p=args.p
+    torch.set_num_threads(1)
+    out = args.outdir
+    out.mkdir(parents=True, exist_ok=True)
     if args.weights:
-        with np.load(args.weights) as z: weights={k:z[k] for k in z.files}
-        shifts=list(map(int,weights['shifts']))
+        with np.load(args.weights) as z:
+            weights = {key: z[key] for key in z.files}
     else:
-        weights={'c1w':sparse((3,3,1,8)),'c1b':rng.integers(-2,3,8,dtype=np.int32),
-                 'c2w':sparse((3,3,8,16)),'c2b':rng.integers(-2,3,16,dtype=np.int32),
-                 'fc1w':sparse((64,2944)),'fc1b':rng.integers(-8,9,64,dtype=np.int32),
-                 'fc2w':sparse((10,64)),'fc2b':rng.integers(-8,9,10,dtype=np.int32)}
-        shifts=[0,0,0]
-    pc1=min(p,8);pc2=min(p,16);pf1=min(p,64);pf2=min(p,10)
-    for name,kpar,lanes in [('c1',args.c1_kpar,pc1),('c2',args.c2_kpar,pc2)]:
-        conv_weights(mem/f'audio_{name}_weights.hex',weights[name+'w'],kpar,lanes)
-    for name,lanes in [('fc1',pf1),('fc2',pf2)]:
-        packed_weights(mem/f'audio_{name}_weights.hex',weights[name+'w'],lanes)
-    for name,lanes in [('c1',pc1),('c2',pc2),('fc1',pf1),('fc2',pf2)]:
-        biases(mem/f'audio_{name}_bias.hex',weights[name+'b'],lanes)
-    wavs=args.wav
+        weights = synthetic_weights()
+    for i in range(9):
+        shape = (64, 1, 10, 4) if i == 0 else (64, 1, 3, 3) if i % 2 else (64, 64, 1, 1)
+        if weights[f'w{i}'].shape != shape or weights[f'b{i}'].shape != (64,):
+            raise ValueError(f'layer {i} is not DS-CNN-S: expected weights {shape} and 64 biases')
+    if weights['wf'].shape != (12, 64) or weights['bf'].shape != (12,) or weights['shifts'].shape != (9,):
+        raise ValueError('classifier or shift metadata is not DS-CNN-S')
+    weights_to_hex(out, weights)
+    wavs = args.wav
     if not wavs:
-        wav=SAMPLE/'synthetic_command.wav';sample_wav(wav);wavs=[wav]
-    outputs={name:[] for name in ['audio_input.hex','audio_pool1_expected.hex','audio_pool2_expected.hex','audio_expected.hex']}
-    logits_list=[]
+        wav = out / 'synthetic_command.wav'
+        synthetic_wav(wav)
+        wavs = [wav]
+    inputs, expected, final_features, pooled = [], [], [], []
+    logits_list = []
     for wav in wavs:
-        x=preprocess(wav)[:,:,None]
-        p1=pool(conv(x,weights['c1w'],weights['c1b'],shifts[0]))
-        p2=pool(conv(p1,weights['c2w'],weights['c2b'],shifts[1]))
-        h,_=fc(p2.reshape(-1),weights['fc1w'],weights['fc1b'],True,shifts[2])
-        _,logits=fc(h,weights['fc2w'],weights['fc2b'],False)
-        write_packed_hex(x,mem/'audio_input.hex',p)
-        pooled_hex(mem/'audio_pool1_expected.hex',p1,pc1)
-        pooled_hex(mem/'audio_pool2_expected.hex',p2,pc2)
-        (mem/'audio_expected.hex').write_text(''.join(f"{sum((int(v)&0xffffffff)<<(32*i) for i,v in enumerate(logits[base:base+p])):0{8*p}x}\n" for base in range(0,10,p)))
-        for name in outputs: outputs[name].append((mem/name).read_text())
+        x = preprocess(wav)
+        features, gap, logits = integer_reference(x, weights)
+        input_file = out / 'sample_input.hex'
+        write_packed_hex(x, input_file, args.p)
+        inputs.append(input_file.read_text())
+        final_features.append(packed_feature(features[-1], args.p))
+        pooled.append(packed_feature(gap.reshape(1, 1, 64), args.p))
+        lines = []
+        for base in range(0, 12, args.p):
+            word = sum((int(v) & 0xffffffff) << (32 * j)
+                       for j, v in enumerate(logits[base:base + args.p]))
+            lines.append(f'{word:0{8*args.p}x}')
+        expected.append('\n'.join(lines) + '\n')
         logits_list.append(logits)
-        print('sample',wav,'logits',logits.tolist(),'class',int(np.argmax(logits)))
-    for name,parts in outputs.items(): (mem/name).write_text(''.join(parts))
-    np.savez(mem/'audio_reference.npz',logits=logits_list[0] if len(wavs)==1 else np.array(logits_list))
-    import json,hashlib
-    meta={'p':p,'c1_kpar':args.c1_kpar,'c2_kpar':args.c2_kpar,'shifts':shifts,
-          'samples':[str(w) for w in wavs], 'weights':str(args.weights) if args.weights else 'synthetic verification fixture',
-          'weight_sha256':hashlib.sha256(args.weights.read_bytes()).hexdigest() if args.weights else None}
-    (mem/'vectors.json').write_text(json.dumps(meta,indent=2)+'\n')
+        print('sample', wav, 'class', int(np.argmax(logits)), 'logits', logits.tolist())
+    for name, parts in [('audio_input.hex', inputs), ('audio_expected.hex', expected),
+                        ('audio_final_feature.hex', final_features), ('audio_gap.hex', pooled)]:
+        (out / name).write_text(''.join(parts))
+    np.savez(out / 'audio_reference.npz', logits=np.asarray(logits_list))
+    meta = {'model': 'DS-CNN-S', 'p': args.p, 'shifts': list(map(int, weights['shifts'])),
+            'samples': [str(w) for w in wavs],
+            'weights': str(args.weights) if args.weights else 'synthetic fixture',
+            'weight_sha256': hashlib.sha256(args.weights.read_bytes()).hexdigest() if args.weights else None}
+    (out / 'vectors.json').write_text(json.dumps(meta, indent=2) + '\n')
     return meta
 
+
 def main():
-    ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('wav',nargs='*',type=Path)
-    ap.add_argument('-p','--p','--parallelism',type=int,default=16,dest='p')
-    ap.add_argument('--c1-kpar',type=int,default=3)
-    ap.add_argument('--c2-kpar',type=int,default=3)
-    ap.add_argument('--weights',type=Path,help='trained weights.npz; omitted only for deterministic regression')
-    ap.add_argument('--outdir',type=Path,default=MEM)
-    args=ap.parse_args()
-    if min(args.p,args.c1_kpar,args.c2_kpar)<1:ap.error('parallelism must be positive')
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('wav', nargs='*', type=Path)
+    ap.add_argument('--p', type=int, default=16)
+    ap.add_argument('--weights', type=Path)
+    ap.add_argument('--outdir', type=Path, default=ROOT / 'mem/audio/dscnn_s_vectors')
+    args = ap.parse_args()
+    if args.p < 1 or args.p > 64:
+        ap.error('P must be between 1 and 64')
     generate(args)
 
-if __name__=='__main__': main()
+
+if __name__ == '__main__':
+    main()

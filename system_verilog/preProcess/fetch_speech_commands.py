@@ -1,17 +1,33 @@
 #!/usr/bin/env python3
-"""Download Google's mini Speech Commands archive and extract a small subset."""
+"""Fetch the Speech Commands V1 archive used by Hello Edge (not the mini subset)."""
 from pathlib import Path
-import argparse,urllib.request,zipfile
-URL="https://storage.googleapis.com/download.tensorflow.org/data/mini_speech_commands.zip"
-CLASSES=("yes","no","up","down","left","right","go","stop")
-ROOT=Path(__file__).resolve().parent; ARCHIVE=ROOT/"mini_speech_commands.zip"
-ap=argparse.ArgumentParser();ap.add_argument("--per-class",type=int,default=2);ap.add_argument("--output",type=Path,default=ROOT/"samples"/"speech_commands")
-a=ap.parse_args();a.output.mkdir(parents=True,exist_ok=True)
-if not ARCHIVE.exists():
-    print("downloading",URL);urllib.request.urlretrieve(URL,ARCHIVE)
-with zipfile.ZipFile(ARCHIVE) as z:
-    for label in CLASSES:
-        names=[n for n in z.namelist() if n.startswith("mini_speech_commands/"+label+"/") and n.endswith(".wav")][:a.per_class]
-        dst=a.output/label;dst.mkdir(exist_ok=True)
-        for n in names: (dst/Path(n).name).write_bytes(z.read(n))
-print("extracted",a.per_class,"files for each of",CLASSES,"to",a.output)
+import argparse
+import tarfile
+import urllib.request
+
+URL = 'https://storage.googleapis.com/download.tensorflow.org/data/speech_commands_v0.01.tar.gz'
+ROOT = Path(__file__).resolve().parent
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--archive', type=Path, default=ROOT / 'speech_commands_v0.01.tar.gz')
+    ap.add_argument('--output', type=Path, default=ROOT / 'speech_commands_v0.01')
+    args = ap.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
+    if not args.archive.exists():
+        print('Downloading the 1.5 GB Speech Commands V1 archive:', URL, flush=True)
+        partial = args.archive.with_name(args.archive.name + '.part')
+        urllib.request.urlretrieve(URL, partial)
+        partial.replace(args.archive)
+    with tarfile.open(args.archive, 'r:gz') as tar:
+        for member in tar:
+            target = (args.output / member.name).resolve()
+            if not target.is_relative_to(args.output.resolve()) or member.issym() or member.islnk():
+                raise ValueError(f'unsafe archive member: {member.name}')
+        tar.extractall(args.output, filter='data')
+    print('Extracted to', args.output)
+
+
+if __name__ == '__main__':
+    main()

@@ -5,11 +5,7 @@ module matmul_v2 #(
     parameter int AW = 10,
     parameter int BW = 14,
     parameter int KW = 10,
-    // reduction terms consumed per cycle; each a_data/b_data word then holds
-    // K_PAR terms (dense mode only)
     parameter int K_PAR = 1,
-    // dense only: go from the last term of one A row straight to the next
-    // row, without the one-cycle ROW state
     parameter bit STREAM_ROWS = 1'b0
 ) (
     //contorl
@@ -156,9 +152,6 @@ module matmul_v2 #(
                     state <= ISSUE;
                 end
                 ISSUE: if (a_ready) begin
-                    // Each ISSUE cycle consumes one reduction element. P only
-                    // controls how many output columns are accumulated in
-                    // parallel; it must not impose a minimum group duration.
                     s0_v <= 1'b1;
                     s0_first <= (j == 0);
                     s0_last <= is_last;

@@ -31,10 +31,49 @@ echo "  COL-8085 AI INFERENCE HARDWARE ACCELERATOR"
 echo "  Target Workload: [${MODEL_UPPER}]"
 echo "================================================================================"
 
+audio_shift_flags=()
+audio_shift_flags+=("-Ptb_unified_accelerator.AUDIO_K_PAR=${AUDIO_K_PAR:-1}")
+if [ "$MODEL" = "audio" ] || [ "$MODEL" = "all" ]; then
+    PY=.venv/bin/python
+    if [ ! -x "$PY" ]; then PY=python3; fi
+    audio_dir=system_verilog/mem/audio/dscnn_s_unified
+    if [ "${AUDIO_SYNTHETIC:-0}" = 1 ]; then
+        "$PY" system_verilog/python/weight_gen/gen_audio_cnn_vectors.py --p 16 \
+          --outdir "$audio_dir" >/dev/null
+    else
+        audio_weights=${AUDIO_WEIGHTS:-system_verilog/mem/audio/dscnn_s/weights.npz}
+        if [ ! -f "$audio_weights" ]; then
+            echo "Missing trained DS-CNN-S export: $audio_weights. Run run_train_audio_weights.sh." >&2
+            exit 1
+        fi
+        test_list=system_verilog/preProcess/speech_commands_v0.01/testing_list.txt
+        audio_wav=()
+        if [ -f "$test_list" ]; then
+            mapfile -t audio_wav < <("$PY" - "$test_list" <<'PYS'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1]); root=p.parent
+print(root/next(line for line in p.read_text().splitlines() if line.startswith('yes/')))
+PYS
+)
+        fi
+        "$PY" system_verilog/python/weight_gen/gen_audio_cnn_vectors.py --p 16 \
+          --weights "$audio_weights" --outdir "$audio_dir" "${audio_wav[@]}" >/dev/null
+    fi
+    mapfile -t audio_shifts < <("$PY" - "$audio_dir/vectors.json" <<'PYS'
+import json,sys
+print(*json.load(open(sys.argv[1]))['shifts'],sep='\n')
+PYS
+)
+    for i in "${!audio_shifts[@]}"; do
+        audio_shift_flags+=("-Ptb_unified_accelerator.AUDIO_S$i=${audio_shifts[i]}")
+    done
+fi
 echo "==> 1. Compiling Master Synthesizable SystemVerilog RTL..."
 iverilog -g2012 -Wall -Wno-timescale \
     -I system_verilog/include \
     -s tb_unified_accelerator \
+    "${audio_shift_flags[@]}" \
     -o "$OUT_VVP" \
     system_verilog/rtl/*.sv \
     system_verilog/tb/tb_unified_accelerator.sv

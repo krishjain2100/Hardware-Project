@@ -1,3 +1,5 @@
+> **Audio benchmark provenance:** All AudioCNN figures in this ledger were measured for the retired 40×100 two-convolution model. They are not DS-CNN-S results. See [AUDIO_README.md](AUDIO_README.md) for the active model.
+
 # Unified Accelerator Benchmark Ledger
 
 This file tracks the original baseline and the corrected RTL state. Numbers are comparable only when the source state, Vivado version, FPGA part, clock constraint, synthesis strategy, memory images, and test vectors are identical.

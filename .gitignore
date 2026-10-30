@@ -24,3 +24,8 @@ system_verilog/demo/logs/
 
 # Generated RTL run logs, vectors and simulation outputs
 system_verilog/out/
+
+# Full Speech Commands V1 dataset
+system_verilog/preProcess/speech_commands_v0.01/
+system_verilog/preProcess/speech_commands_v0.01.tar.gz
+system_verilog/preProcess/speech_commands_v0.01.tar.gz.part
