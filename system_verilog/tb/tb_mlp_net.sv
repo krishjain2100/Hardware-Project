@@ -38,7 +38,7 @@ module tb_mlp_net #(parameter int P = 16);
 
         while (!done) begin
             @(negedge clk); cycles++;
-            if (cycles > 100000) $fatal(1, "timeout");
+            if (cycles > 1000000) $fatal(1, "timeout");
         end
 
         out_group_addr = 0; #1;

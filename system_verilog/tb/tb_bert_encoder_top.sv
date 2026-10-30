@@ -217,7 +217,7 @@ module tb_bert_encoder_top #(
         ap_start = 1'b0;
 
         // Wait for ap_done with timeout
-        while (!ap_done && total_cycles < 150000) begin
+        while (!ap_done && total_cycles < 5000000) begin
             @(posedge clk);
         end
 

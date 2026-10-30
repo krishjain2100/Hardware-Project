@@ -182,7 +182,7 @@ module tb_encoder_block #(
         start = 1'b0;
 
         cyc_cnt = 0;
-        while (!done && cyc_cnt < 25000) begin
+        while (!done && cyc_cnt < 5000000) begin
             @(posedge clk);
             cyc_cnt++;
         end

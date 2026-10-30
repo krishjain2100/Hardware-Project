@@ -107,6 +107,8 @@ if {$top eq "lenet"} {
     # (GPT), which would synthesize zero ROMs; pass every table explicitly.
     set model [expr {$top eq "bert_encoder_top" ? "bert" : "gpt"}]
     set mem_dir [file join $repo_root system_verilog mem $model]
+    # mem/$model is packed for P=16; any other P needs repack_transformer_tables.py output
+    if {[info exists ::env(TRANSFORMER_ROM_DIR)]} {set mem_dir [file normalize $::env(TRANSFORMER_ROM_DIR)]}
     set tables {
         TOKEN_EMBED_FILE token_embed POS_EMBED_FILE pos_embed
         EMBED_LN_GAMMA_FILE top_embed_ln_gamma EMBED_LN_BETA_FILE top_embed_ln_beta

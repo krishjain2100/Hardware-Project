@@ -24,8 +24,8 @@ cd "$(dirname "$0")/.."
 
 MODEL="${1:-all}"
 WRAPPER_P=${P:-8}
-OUT_VVP="/tmp/tb_unified_accelerator.vvp"
-SIM_LOG="/tmp/tb_unified_accelerator.log"
+OUT_VVP="/tmp/tb_unified_accelerator_${MODEL}_p${WRAPPER_P}.vvp"
+SIM_LOG="/tmp/tb_unified_accelerator_${MODEL}_p${WRAPPER_P}.log"
 
 MODEL_UPPER=$(echo "$MODEL" | tr '[:lower:]' '[:upper:]')
 echo "================================================================================"
@@ -52,25 +52,26 @@ if [ "$MODEL" = "audio" ] || [ "$MODEL" = "all" ]; then
         test_list=system_verilog/preProcess/speech_commands_v0.01/testing_list.txt
         audio_wav=()
         if [ -f "$test_list" ]; then
-            mapfile -t audio_wav < <("$PY" - "$test_list" <<'PYS'
+            audio_wav=("$("$PY" - "$test_list" <<'PYS'
 from pathlib import Path
 import sys
 p=Path(sys.argv[1]); root=p.parent
 print(root/next(line for line in p.read_text().splitlines() if line.startswith('yes/')))
 PYS
-)
+)")
         fi
         "$PY" system_verilog/python/weight_gen/gen_audio_cnn_vectors.py --p "$WRAPPER_P" \
           --weights "$audio_weights" --outdir "$audio_dir" "${audio_wav[@]}" >/dev/null
     fi
-    mapfile -t audio_shifts < <("$PY" - "$audio_dir/vectors.json" <<'PYS'
+    i=0
+    while read -r shift_value; do
+        audio_shift_flags+=("-Ptb_unified_accelerator.AUDIO_S$i=$shift_value")
+        i=$((i + 1))
+    done < <("$PY" - "$audio_dir/vectors.json" <<'PYS'
 import json,sys
 print(*json.load(open(sys.argv[1]))['shifts'],sep='\n')
 PYS
 )
-    for i in "${!audio_shifts[@]}"; do
-        audio_shift_flags+=("-Ptb_unified_accelerator.AUDIO_S$i=${audio_shifts[i]}")
-    done
 fi
 if [ "$MODEL" = "lenet" ] || [ "$MODEL" = "all" ]; then
     python3 system_verilog/python/weight_gen/gen_lenet_golden.py --p "$WRAPPER_P" \
@@ -84,6 +85,16 @@ if [ "$MODEL" = "mlp" ] || [ "$MODEL" = "all" ]; then
     python3 system_verilog/python/weight_gen/repack_mlp_tables.py --p "$WRAPPER_P" \
       --source system_verilog/mem/mlp --outdir system_verilog/mem/mlp_unified
 fi
+for transformer in bert gpt; do
+    if [ "$MODEL" = "$transformer" ] || [ "$MODEL" = "all" ]; then
+        if [ ! -f "system_verilog/mem/$transformer/top_wq.mem" ]; then
+            echo "Missing $transformer tables in system_verilog/mem/$transformer." >&2
+            exit 1
+        fi
+        python3 system_verilog/python/weight_gen/repack_transformer_tables.py --p "$WRAPPER_P" \
+          --source "system_verilog/mem/$transformer" --outdir "system_verilog/mem/${transformer}_unified"
+    fi
+done
 echo "==> 1. Compiling Master Synthesizable SystemVerilog RTL..."
 iverilog -g2012 -Wall -Wno-timescale \
     -I system_verilog/include \
