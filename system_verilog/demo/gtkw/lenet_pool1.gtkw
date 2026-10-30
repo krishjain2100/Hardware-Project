@@ -1,0 +1,50 @@
+[*] lenet demo: Conv1 -> requant + ReLU -> 2x2 max pool -> Pool1 buffer
+[sst_expanded] 0
+[sst_width] 1
+[signals_width] 330
+@200
+-Conv1
+@28
+tb_demo_lenet.clk
+@24
++{output row y} tb_demo_lenet.c1_out_y[4:0]
++{output col x} tb_demo_lenet.c1_out_x[4:0]
+@28
+[color] 2
++{conv1 out valid} tb_demo_lenet.c1_out_we
+@424
+[color] 2
++{conv ch 0} tb_demo_lenet.c1_lane[0].conv[31:0]
+[color] 2
++{conv ch 1} tb_demo_lenet.c1_lane[1].conv[31:0]
+[color] 2
++{conv ch 2} tb_demo_lenet.c1_lane[2].conv[31:0]
+@200
+-Requant (shift 0) + ReLU
+@28
++{relu valid} tb_demo_lenet.c1_relu_valid
+@424
++{relu ch 0} tb_demo_lenet.c1_lane[0].relu[7:0]
++{relu ch 1} tb_demo_lenet.c1_lane[1].relu[7:0]
++{relu ch 2} tb_demo_lenet.c1_lane[2].relu[7:0]
+@200
+-2x2 max pool -> Pool1 buffer (14x14x6)
+@28
+[color] 3
++{pool1 write} tb_demo_lenet.p1_we
+@24
+[color] 3
++{pool1 address} tb_demo_lenet.p1_addr[7:0]
+@424
+[color] 3
++{pool ch 0} tb_demo_lenet.c1_lane[0].pool[7:0]
+[color] 3
++{pool ch 1} tb_demo_lenet.c1_lane[1].pool[7:0]
+[color] 3
++{pool ch 2} tb_demo_lenet.c1_lane[2].pool[7:0]
+@200
+-Checker
+@24
++{pool1 rows checked} tb_demo_lenet.p1_n
+[color] 1
++{pool1 mismatches} tb_demo_lenet.p1_bad

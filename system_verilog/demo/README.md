@@ -1,10 +1,15 @@
-# Module demo testbenches (matmul, MLP)
+# Module demo testbenches (matmul, MLP, LeNet)
 
-Each module has its own testbench, run on the **trained FashionMNIST MLP**
-(784 → 256 → 128 → 10, int8 weights and activations, int32 accumulators).
-Every hardware output is compared with the python int8 model (`QuantMLP`), which
-does exactly the same integer arithmetic as the hardware, so the results must match
-bit for bit. Simulation uses Icarus Verilog and the waveforms are viewed in GTKWave.
+Each module has its own testbench, run on trained weights:
+
+- matmul and the MLP use the **trained FashionMNIST MLP** (784 → 256 → 128 → 10,
+  int8 weights and activations, int32 accumulators, 89.57% int8 test accuracy).
+- LeNet uses the **trained MNIST LeNet-5** (`train_weights.py`, 97.26% int8 test
+  accuracy on all 10,000 test images).
+
+Every hardware output is compared with a python integer model that does exactly the
+same arithmetic as the hardware, so the results must match bit for bit. Simulation
+uses Icarus Verilog and the waveforms are viewed in GTKWave.
 
 ## Summary
 
@@ -13,12 +18,13 @@ bit for bit. Simulation uses Icarus Verilog and the waveforms are viewed in GTKW
 | `tb/tb_demo_matmul.sv` | `matmul` (`matmul_v2`), P=4 | A = FC2 outputs of 4 test images (4×128), B = trained FC3 weights (128×10) | 40/40 values of C match python; argmax(C + bias) = true label for 4/4 rows. Dense: 1545 cycles, zero skip: 828 cycles |
 | `tb/tb_demo_mlp_layer.sv` | `mlp_core`, P=16 | trained FC2 layer: 256 → 128, bias, requant (M=26006, S=24), ReLU. Input = real FC1 outputs of 4 images | 512/512 neurons match (int32 before requant and int8 after), 2059 cycles per image |
 | `tb/tb_demo_mlp_net.sv` | `mlp_net`, P=16 | full trained network, 4 test images | h1 (256), h2 (128) and the 10 logits match python for every image; 4/4 classified correctly; 14759 cycles per image |
+| `tb/tb_demo_lenet.sv` | `lenet`, P=8, conv K_PAR 5/8/3 | trained LeNet-5, 4 MNIST test digits streamed back to back | all Pool1 rows (784), Pool2 rows (200), Conv3 (480), FC1 (336) values and logits match python; 4/4 digits correct; first digit 9149 cycles, then one digit every ~4.5k cycles |
 
 The same testbenches also pass at other P values: matmul P=16, mlp_layer P=8,
 mlp_net P=4, 8 and 16.
 
-The 4 test images are the first images of four different classes in the FashionMNIST
-test set:
+The 4 MLP test images are the first images of four different classes in the
+FashionMNIST test set:
 
 | image | test index | label | python prediction | python logits (int32) |
 |---|---|---|---|---|
@@ -26,6 +32,16 @@ test set:
 | 1 | 1 | 2 Pullover | 2 | −846 −17973 **9214** −9839 2696 −14759 1435 −17066 −12643 −13616 |
 | 2 | 2 | 1 Trouser | 1 | −1152 **18286** −10073 −3670 −6228 −28864 −6002 −32540 −12780 −21966 |
 | 3 | 4 | 6 Shirt | 6 | 3073 −11798 −1629 −5056 −2232 −10352 **4599** −16406 −8480 −11222 |
+
+The 4 LeNet digits are the first four MNIST test images (test index 0–3), which
+happen to be four different digits:
+
+| image | label | python prediction | python logits (int32) |
+|---|---|---|---|
+| 0 | 7 | 7 | 139 −117 198 93 −454 −281 −708 **888** −109 125 |
+| 1 | 2 | 2 | 49 347 **961** 243 −603 −32 −10 −93 31 −479 |
+| 2 | 1 | 1 | −34 **612** 63 7 23 −86 119 102 −93 −83 |
+| 3 | 0 | 0 | **613** −238 58 −61 −210 −145 14 −235 −354 86 |
 
 ### How to check that everything is fine
 
@@ -36,13 +52,77 @@ test set:
    sections below.
 4. The cycle counts match the formula in [Cycle counts](#cycle-counts).
 
+## Models and accuracy
+
+### MLP: fully connected network on FashionMNIST
+
+- **Task.** FashionMNIST: 28×28 grayscale images of clothing in 10 classes (T-shirt/top,
+  Trouser, Pullover, Dress, Coat, Sandal, Shirt, Sneaker, Bag, Ankle boot). It has
+  60,000 training and 10,000 test images.
+- **Network.** A 3-layer multilayer perceptron (fully connected), 784 → 256 → 128 → 10:
+
+  | layer | shape | activation | parameters |
+  |---|---|---|---|
+  | FC1 | 784 → 256 | ReLU | 200,960 |
+  | FC2 | 256 → 128 | ReLU | 32,896 |
+  | FC3 | 128 → 10 | none (logits) | 1,290 |
+  | total | | | 235,146 |
+
+  The input is the 28×28 image flattened to 784 values. The predicted class is the
+  argmax of the 10 logits.
+- **Training.** In float32 (`export_mlp_tables.py`, same as the original `train.py`):
+  Adam, learning rate 1e-3 with cosine decay, batch 128, 20 epochs, seed 0. The inputs
+  are the quantized pixels / 127, so training sees exactly the values the hardware gets.
+- **Quantization.** Post-training quantization of the trained float model:
+  - inputs: pixels → 0..127;
+  - weights: int8, one symmetric scale per layer;
+  - biases: int32;
+  - hidden activations: int8, with scales calibrated on 10,000 training images
+    (99.99th percentile);
+  - requant after FC1/FC2: y = (acc × M + 2^(S−1)) >> S, clamped to 0..127 (this
+    includes the ReLU), with M=24809, S=25 for FC1 and M=26006, S=24 for FC2;
+  - FC3 outputs the raw int32 accumulators as logits.
+
+### LeNet-5 on MNIST
+
+- **Task.** MNIST handwritten digits 0–9, 28×28 grayscale (60,000 train / 10,000 test).
+  The pixels are scaled to 0..15 and padded to 32×32.
+- **Network.** Conv1 5×5×6 → pool → Conv2 5×5×16 → pool → Conv3 5×5×120 → FC1 84 →
+  FC2 10, with ReLU after every layer except FC2. It has 61,706 parameters. See section
+  4 for the layer table.
+- **Training.** `train_weights.py` trains the int8 network directly
+  (quantization-aware):
+  - weights and biases are rounded to integers in every forward pass;
+  - activations are shifted (Conv1/Conv2/Conv3/FC1 shifts 0/2/4/3), rounded and
+    clamped to 0..127, exactly like the hardware;
+  - gradients pass through the rounding unchanged;
+  - Adam, learning rate 0.002, batch 128, 5 epochs, seed 2026.
+- **Float baseline.** `train_lenet_float.py` trains the same network separately in
+  plain float32, with no rounding, shifts or clamping. It uses the same inputs, epochs,
+  batch and seed (Adam, learning rate 1e-3). It is only used for comparison and is not
+  exported to the hardware.
+
+### Test accuracy (all 10,000 test images)
+
+| model | float32 | int8 (the hardware) | 4 demo images |
+|---|---|---|---|
+| MLP, FashionMNIST | 89.66% (trained in float) | **89.57%** (post-training quantized; predictions differ from float on 48 images) | 4/4 correct, float and int8 |
+| LeNet-5, MNIST | 98.70% (separately trained float model) | **97.26%** (quantization-aware trained) | 4/4 correct, float and int8 |
+
+- **MLP:** quantization costs 0.09 points.
+- **LeNet:** int8 costs 1.44 points against a float model trained for float. The int8
+  LeNet works with only 0..15 inputs, int8 weights and activations clamped to 0..127,
+  so the small drop is expected.
+- **What the testbenches show:** the hardware computes exactly the int8 models, bit for
+  bit. So the int8 column is also the hardware's accuracy.
+
 ## Running
 
 From `system_verilog/`:
 
 ```sh
-sh demo/run_demo.sh all            # or: matmul [P] | mlp_layer [P] | mlp_net [P]
-powershell -ExecutionPolicy Bypass -File demo/take_screenshots.ps1   # optional: [matmul|mlp_layer|mlp_net]
+sh demo/run_demo.sh all            # or: matmul [P] | mlp_layer [P] | mlp_net [P] | lenet
+powershell -ExecutionPolicy Bypass -File demo/take_screenshots.ps1   # optional: [matmul|mlp_layer|mlp_net|lenet]
 ```
 
 - On the first run, `run_demo.sh` creates the trained test vectors in `mem/demo/` with
@@ -51,12 +131,17 @@ powershell -ExecutionPolicy Bypass -File demo/take_screenshots.ps1   # optional:
 - `gen_demo_vectors.py` quantizes the trained model exactly as `export_mlp_tables.py` does
   (`mem/mlp/mlp_fp32.pt`, FashionMNIST in `verilog/MLP/data`). If the checkpoint is
   missing, it trains the model first.
+- For LeNet, `python/weight_gen/gen_cnn_demo_vectors.py` makes the vectors from the
+  trained ROMs in `mem/lenet/trained/p8_k5_8_3` (MNIST in `data/mnist/MNIST/raw`). If
+  they are missing, it trains the model first with `train_weights.py`. The expected
+  values come from the integer reference in `python/validate_lenet_image.py`, and the
+  script also checks that those logits equal the PyTorch model's.
 - To look at a waveform yourself, open it with one of the saved views:
   `gtkwave demo/waves/mlp_net_p16.fst demo/gtkw/mlp_net_layers.gtkw`
 
 | path | content |
 |---|---|
-| `tb/` | the three testbenches |
+| `tb/` | the four testbenches |
 | `gtkw/` | GTKWave views (signal lists with readable names, groups, colors) and FSM state-name filters |
 | `run_demo.sh` | compile and run |
 | `capture.ps1`, `take_screenshots.ps1` | open GTKWave on a view, zoom, save a png |
@@ -272,6 +357,9 @@ logits are stored in `mlp_net`, and the argmax over the 10 logits gives `pred_cl
 - `l0_done` pulses. The state goes L1_START → L1_RUN, `l1_start` pulses, and FC2 begins
   reading h1 ("L1 k step" 0, 1, 2, …).
 - h1 mismatches = 0.
+- `l0_busy` dips low for one cycle just before `l0_done`. `mlp_core`'s `busy` covers
+  the matmul and the requant pipeline, but not the bias-read cycle between them. The
+  layers are sequenced by `done`, so no output or cycle count depends on it.
 
 ### 04_logits_and_argmax.png: final logits and class
 
@@ -283,6 +371,120 @@ logits are stored in `mlp_net`, and the argmax over the 10 logits gives `pred_cl
 - `pred_class` = **9**, the index of the largest logit (8658).
 - Then `l2_done` → `done`, and the state goes DONE → IDLE.
 - The checker shows golden pred 9, true label 9, and "correct" high.
+
+---
+
+## 4. LeNet-5: full `lenet`
+
+The network on a 32×32 input (the 28×28 MNIST digit, pixels scaled to 0..15, padded
+by 2):
+
+| layer | operation | output | lanes at P=8 |
+|---|---|---|---|
+| Conv1 | 5×5 conv, shift 0, ReLU, 2×2 max pool | 14×14×6 (Pool1) | 6 |
+| Conv2 | 5×5 conv, shift 2, ReLU, 2×2 max pool | 5×5×16 (Pool2) | 2 groups of 8 |
+| Conv3 | 5×5 conv, shift 4, ReLU | 120 | 15 groups of 8 |
+| FC1 | 120 → 84, shift 3, ReLU | 84 | 11 groups of 8 |
+| FC2 | 84 → 10 | 10 logits | 2 groups of 5 |
+
+Each layer uses only as many lanes as it needs (lanes = ceil(C / ceil(C/P))).
+For example, Conv1 has 6 channels, so it runs 6 lanes even at P=8.
+
+How the hardware streams images:
+
+- **Line buffers.** Each conv reads its input once through line buffers and a sliding
+  window. K_PAR terms of one kernel row are multiplied per cycle: 5 for Conv1, 8 for
+  Conv2, 3 for Conv3.
+- **Fused pooling.** Conv outputs go straight through requant, ReLU and the 2×2 max
+  pool into the next buffer. There is no full conv map and no separate pooling pass.
+- **Overlapping images.** Images are held in 2 slots. Conv1 can work on one image while
+  Conv2 and the tail (Conv3 → FC1 → FC2) work on the previous one.
+- **Conv2 does not wait for the whole Pool1 map.** It reads a Pool1 row as soon as
+  Conv1 has committed it.
+
+The testbench checks every Pool1 row, Pool2 row, Conv3 value, FC1 value and logit
+of every image as it is written, and the logits and class read back by the host.
+
+### 01_overview_4_images.png: 4 digits through the pipeline
+
+![](screenshots/lenet/01_overview_4_images.png)
+
+- The host loads an image (128 writes of 8 pixels) and pulses `start` whenever
+  `input_ready` is high, which means a slot is free. "slots in use" is the bitmask of
+  occupied slots.
+- **Images overlap.** Conv1 starts image 1 at ~43 µs, while Conv2 is still finishing
+  image 0. In the same way, the tail (RUN_C3 → RUN_FC1 → RUN_FC2) of image *n* runs
+  while Conv1/Conv2 work on image *n+1*.
+- A slot is freed when its result is read (`result_valid`, then `result_ready`). So the
+  third image is accepted only after the first result, at ~93 µs.
+- `result_id` counts 0 → 3. Predicted digit = golden (python) = true label: **7, 2, 1, 0**.
+  "correct" stays high after every result.
+- All mismatch counters (Pool1 rows, Pool2 rows, Conv3, FC1, logits) stay 0.
+
+### 02_conv1_window_mac.png: Conv1 sliding window and MAC lanes
+
+![](screenshots/lenet/02_conv1_window_mac.png)
+
+- This is output row 10, columns 19–24, in the middle of the digit "7".
+- For each output position, "kernel row" steps 0 → 4: one kernel row per cycle,
+  25 terms in 5 cycles.
+- "pixel 0–4" are the 5 input pixels of that kernel row (values 0..15). Each cycle,
+  the window moves down one row of the 5×5 patch.
+- `mac_first` marks the first row of a new position, where the 6 accumulators (one per
+  output channel) restart.
+- Every 5 cycles "conv1 out valid" pulses, with the 6 channel values (acc + bias) of
+  that position.
+
+### 03_conv1_relu_pool1.png: Conv1 → requant + ReLU → 2×2 max pool → Pool1
+
+![](screenshots/lenet/03_conv1_relu_pool1.png)
+
+- This is output row 11, an odd row, so each pair of columns completes a 2×2 pooling
+  window.
+- "relu ch" follows "conv ch" one step later, with negatives clamped to 0. For example,
+  conv ch 0 = −5, −38, −11 become 0, while 47 and 85 pass unchanged.
+- "pool1 write" pulses once per 2 columns. Pool1 addresses 77, 78, 79, 80 are pooled
+  row 5, columns 7–10. "pool ch" is the maximum of the 4 ReLU values of that window.
+- "pool1 rows checked" counts with the writes, and "pool1 mismatches" stays 0. Every
+  pooled row equals python.
+
+### 04_conv2_follows_conv1.png: Conv2 streams behind Conv1
+
+![](screenshots/lenet/04_conv2_follows_conv1.png)
+
+- "Pool1 rows committed" (analog trace) rises as Conv1 produces each pooled row. It
+  reaches 196 (14×14) at ~43 µs.
+- "Conv2 read row" (analog trace) follows just below it. Conv2 reads a Pool1 row only
+  after it has been committed, so it starts right after Conv1 instead of waiting for
+  the full map.
+- Conv2 writes Pool2 in bursts: 10 pooled values per pair of Conv2 output rows, at
+  addresses 0 → 49 (5×5 positions × 2 channel groups).
+- At ~43 µs Conv1 moves on to image 1 and the committed count restarts. Conv2 finishes
+  image 0 at ~57 µs and Conv3 starts.
+- Pool1 and Pool2 mismatches stay 0.
+
+### 05_tail_conv3_fc1_fc2.png: Conv3 → FC1 → FC2 for image 0
+
+![](screenshots/lenet/05_tail_conv3_fc1_fc2.png)
+
+- The tail FSM goes RUN_C3 → RUN_FC1 → RUN_FC2 → IDLE.
+- Conv3 writes 15 groups of 8 channels: 120 values. These go straight into FC1's input
+  RAM.
+- FC1 writes 11 groups of 8 neurons (84 values, ReLU).
+- FC2 writes the logits in 2 groups of 5, then `result_valid` rises and the predicted
+  digit becomes 7.
+- Conv3 and FC1 mismatches stay 0.
+
+### 06_logits_and_argmax.png: logits and argmax
+
+![](screenshots/lenet/06_logits_and_argmax.png)
+
+- FC2's first write fills logits 0–4: 139, −117, 198, 93, −454. "running argmax" = 2,
+  because 198 is the largest so far.
+- The second write fills logits 5–9: −281, −708, **888**, −109, 125. The running argmax
+  moves to **7**. These are exactly python's logits for image 0.
+- `result_valid` rises with `result_id` 0. Predicted digit 7 = golden 7 = label 7, and
+  "correct" goes high.
 
 ---
 
@@ -301,3 +503,18 @@ pipeline overhead.
 | mlp_net, P=8 / P=4 | 2× and 4× the work per layer | 29479 / 58791 |
 
 Doubling P halves the cycle count, as expected.
+
+LeNet (P=8, K_PAR 5/8/3) per image, measured from the waveforms:
+
+| stage | formula | cycles |
+|---|---|---|
+| Conv1 | 28×28 positions × 5 kernel rows = 3920, plus line-buffer fill | ~4180 |
+| Conv2 | 10×10 × 2 groups × 5 rows × ceil(30/8) = 4000; it streams behind Conv1 and ends ~1400 cycles after it | — |
+| Conv3 | 15 groups × 5 rows × ceil(80/3) = 2025 | 2089 |
+| FC1 | 11 groups × 120 = 1320 | 1327 |
+| FC2 | 2 groups × 84 = 168 | 175 |
+| first digit (latency) | Conv1/Conv2 ~5600 + tail ~3600 | 9149 |
+| next digits | results at cycles 9279, 13455, 18559, 22735 | ~4500 each |
+
+After the first digit, a new result comes every ~4.5k cycles instead of every ~9.1k,
+because the tail of one image runs at the same time as the convolutions of the next.

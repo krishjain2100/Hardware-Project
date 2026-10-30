@@ -1,5 +1,5 @@
 # takes all demo screenshots (run demo/run_demo.sh all first). run from system_verilog/:
-#   powershell -ExecutionPolicy Bypass -File demo/take_screenshots.ps1 [matmul|mlp_layer|mlp_net]
+#   powershell -ExecutionPolicy Bypass -File demo/take_screenshots.ps1 [matmul|mlp_layer|mlp_net|lenet]
 param([string] $Only = "")
 
 # name, waveform, view, from ns, to ns (overviews use the full sim time)
@@ -18,7 +18,14 @@ $shots = @(
     @("mlp_net/01_overview_4_images",    "mlp_net_p16", "mlp_net_overview", 0, 592590),
     @("mlp_net/02_one_image_layers",     "mlp_net_p16", "mlp_net_layers", 0, 149000),
     @("mlp_net/03_fc1_to_fc2_handoff",   "mlp_net_p16", "mlp_net_handoff", 125950, 126350),
-    @("mlp_net/04_logits_and_argmax",    "mlp_net_p16", "mlp_net_result", 147950, 148200)
+    @("mlp_net/04_logits_and_argmax",    "mlp_net_p16", "mlp_net_result", 147950, 148200),
+
+    @("lenet/01_overview_4_images",      "lenet_p8", "lenet_overview", 0, 227450),
+    @("lenet/02_conv1_window_mac",       "lenet_p8", "lenet_conv1", 18040, 18340),
+    @("lenet/03_conv1_relu_pool1",       "lenet_p8", "lenet_pool1", 19300, 19700),
+    @("lenet/04_conv2_follows_conv1",    "lenet_p8", "lenet_streaming", 0, 60000),
+    @("lenet/05_tail_conv3_fc1_fc2",     "lenet_p8", "lenet_tail", 56000, 93500),
+    @("lenet/06_logits_and_argmax",      "lenet_p8", "lenet_result", 91850, 92900)
 )
 
 foreach ($s in $shots) {
