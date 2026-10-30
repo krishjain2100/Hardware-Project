@@ -1,0 +1,59 @@
+[*] mlp layer demo: first output group - bias, requant, ReLU
+[sst_expanded] 0
+[sst_width] 1
+[signals_width] 330
+@200
+-Matmul engine
+@28
+tb_demo_mlp_layer.clk
+@24
++{k step} tb_demo_mlp_layer.k_step[15:0]
++{neuron group base} tb_demo_mlp_layer.neuron_base[15:0]
+@28
+tb_demo_mlp_layer.mac_first
+[color] 2
++{matmul group done} tb_demo_mlp_layer.mm_group_valid
+@424
+[color] 2
++{acc lane 0} tb_demo_mlp_layer.lane[0].acc[31:0]
+[color] 2
++{acc lane 1} tb_demo_mlp_layer.lane[1].acc[31:0]
+[color] 2
++{acc lane 2} tb_demo_mlp_layer.lane[2].acc[31:0]
+[color] 2
++{acc lane 3} tb_demo_mlp_layer.lane[3].acc[31:0]
+@200
+-Bias add + requant + ReLU
+@28
+[color] 3
+tb_demo_mlp_layer.out_group_we
+@24
+[color] 3
+tb_demo_mlp_layer.out_group_addr[2:0]
+@424
++{raw lane 0} tb_demo_mlp_layer.lane[0].raw[31:0]
++{raw lane 1} tb_demo_mlp_layer.lane[1].raw[31:0]
++{raw lane 2} tb_demo_mlp_layer.lane[2].raw[31:0]
++{raw lane 3} tb_demo_mlp_layer.lane[3].raw[31:0]
+[color] 3
++{h2 written lane 0} tb_demo_mlp_layer.lane[0].written[7:0]
+[color] 3
++{h2 written lane 1} tb_demo_mlp_layer.lane[1].written[7:0]
+[color] 3
++{h2 written lane 2} tb_demo_mlp_layer.lane[2].written[7:0]
+[color] 3
++{h2 written lane 3} tb_demo_mlp_layer.lane[3].written[7:0]
+@200
+-Checker (python int8 model)
+@424
+[color] 4
++{expected lane 0} tb_demo_mlp_layer.lane[0].expected[7:0]
+[color] 4
++{expected lane 1} tb_demo_mlp_layer.lane[1].expected[7:0]
+[color] 4
++{expected lane 2} tb_demo_mlp_layer.lane[2].expected[7:0]
+[color] 4
++{expected lane 3} tb_demo_mlp_layer.lane[3].expected[7:0]
+@28
+[color] 4
++{group matches python} tb_demo_mlp_layer.group_ok

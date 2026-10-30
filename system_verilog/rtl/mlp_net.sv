@@ -181,9 +181,8 @@ module mlp_net #(
             logic [3:0] next_class;
             logits_flat[l2_out_addr*LOGIT_ROW_W +: LOGIT_ROW_W] <= l2_out_raw;
             logits_mask_flat[l2_out_addr*P +: P] <= l2_out_mask;
-            // Streaming argmax for 10 classes. The running best is carried
-            // through the lanes of this group (blocking), so it never compares
-            // against logits left over from the previous image.
+            // Streaming argmax for 10 classes, with the running best carried
+            // through the lanes of this group
             next_best = best_logit;
             next_class = pred_class;
             for (int lane = 0; lane < P; lane++) begin

@@ -18,11 +18,21 @@ if [ ! -f mem/demo/net_logits.hex ]; then
 fi
 mkdir -p demo/out demo/waves demo/logs
 
+# only the rtl each demo needs, so it does not depend on the other models
+MATMUL_SRC="rtl/mac_array.sv rtl/mac_tree_array.sv rtl/matmul_v2.sv rtl/matmul.sv"
+MLP_SRC="rtl/bram.sv rtl/packed_row_ram.sv rtl/packed_row_rom.sv rtl/mac_array.sv
+  rtl/mac_tree_array.sv rtl/matmul_v2.sv rtl/addBias.sv rtl/post_proc.sv
+  rtl/reluElement.sv rtl/packedRelu.sv rtl/mlp_core.sv rtl/mlp_net.sv"
+
 status=0
 # run NAME TOP [iverilog options]: compile, simulate, print the PASS/FAIL line
 run() {
   name=$1; top=$2; shift 2
-  iverilog -g2012 -I include -s "$top" "$@" -o "demo/out/$name.vvp" "demo/tb/$top.sv" rtl/*.sv
+  case "$top" in
+    tb_demo_matmul) src=$MATMUL_SRC ;;
+    *) src=$MLP_SRC ;;
+  esac
+  iverilog -g2012 -I include -s "$top" "$@" -o "demo/out/$name.vvp" "demo/tb/$top.sv" $src
   vvp -n "demo/out/$name.vvp" -fst "+vcd=demo/waves/$name.fst" > "demo/logs/$name.log"
   if ! grep '^PASS' "demo/logs/$name.log"; then
     echo "FAIL $name, see demo/logs/$name.log"
