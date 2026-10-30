@@ -1,0 +1,38 @@
+[*] Unified accelerator: five workloads through one public top
+[sst_expanded] 0
+[sst_width] 270
+[signals_width] 300
+@200
+-Host selects and starts each workload
+@28
+tb_unified_accelerator.clk
+tb_unified_accelerator.reset
+@24
+tb_unified_accelerator.model_sel[2:0]
+tb_unified_accelerator.dut.active_model[2:0]
+tb_unified_accelerator.dut.wrap_state[1:0]
+@28
+tb_unified_accelerator.start
+tb_unified_accelerator.in_we
+tb_unified_accelerator.input_ready
+tb_unified_accelerator.busy
+@200
+-Selected engine activity
+@28
+tb_unified_accelerator.dut.mlp_busy
+tb_unified_accelerator.dut.lenet_busy
+tb_unified_accelerator.dut.audio_busy
+tb_unified_accelerator.dut.bert_busy
+tb_unified_accelerator.dut.gpt_busy
+@200
+-Results
+@28
+tb_unified_accelerator.done
+tb_unified_accelerator.result_valid
+tb_unified_accelerator.result_ready
+@24
+tb_unified_accelerator.result_id[31:0]
+tb_unified_accelerator.pred_class[15:0]
+tb_unified_accelerator.gen_tokens_count[15:0]
+tb_unified_accelerator.last_gen_token[15:0]
+tb_unified_accelerator.total_cycles[63:0]

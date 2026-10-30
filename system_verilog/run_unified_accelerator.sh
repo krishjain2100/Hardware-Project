@@ -2,14 +2,14 @@
 # ==============================================================================
 # run_unified_accelerator.sh
 #
-# Master Runner & Bit-Exact Verification Script for COL-8085 Inference Hardware.
+# Master Runner & Workload Verification Script for COL-8085 Inference Hardware.
 # Supports 5 Machine Learning Models & Workloads:
 #   - mlp   : FashionMNIST 3-layer neural network
 #   - lenet : LeNet-5 Convolutional Neural Network
 #   - audio : DS-CNN-S MFCC keyword spotter
 #   - bert  : SST-2 Sentiment Classification Transformer
 #   - gpt   : TinyStories Generative Autoregressive LM
-#   - all   : Sequential bit-exact verification across all 5 models
+#   - all   : Sequential workload checks across all 5 models
 #
 # Usage:
 #   ./run_unified_accelerator.sh [MODEL_NAME]
@@ -17,6 +17,7 @@
 #   ./run_unified_accelerator.sh mlp
 #   ./run_unified_accelerator.sh gpt
 #   ./run_unified_accelerator.sh all
+#   WAVE=1 ./run_unified_accelerator.sh all  # focused FST in system_verilog/demo/waves/
 # ==============================================================================
 
 set -e
@@ -79,8 +80,9 @@ if [ "$MODEL" = "lenet" ] || [ "$MODEL" = "all" ]; then
 fi
 if [ "$MODEL" = "mlp" ] || [ "$MODEL" = "all" ]; then
     if [ ! -f system_verilog/mem/mlp/l0_weights.hex ]; then
-        echo "Missing MLP tables in system_verilog/mem/mlp. Run export_mlp_tables.py." >&2
-        exit 1
+        PY=.venv/bin/python
+        if [ ! -x "$PY" ]; then PY=python3; fi
+        "$PY" system_verilog/python/weight_gen/export_mlp_tables.py
     fi
     python3 system_verilog/python/weight_gen/repack_mlp_tables.py --p "$WRAPPER_P" \
       --source system_verilog/mem/mlp --outdir system_verilog/mem/mlp_unified
@@ -120,10 +122,15 @@ if [ -n "$PARAM_1" ]; then
 fi
 
 echo "==> 2. Launching Hardware Simulation..."
+wave_args=()
+if [ "${WAVE:-0}" = 1 ]; then
+    mkdir -p system_verilog/demo/waves
+    wave_args=(-fst +wave=system_verilog/demo/waves/unified_${MODEL}_p${WRAPPER_P}.fst)
+fi
 if [ "$MODEL" = "all" ]; then
-    vvp "$OUT_VVP" | tee "$SIM_LOG"
+    vvp "$OUT_VVP" "${wave_args[@]}" | tee "$SIM_LOG"
 else
-    vvp "$OUT_VVP" +MODEL="$MODEL" $EXTRA_ARGS | tee "$SIM_LOG"
+    vvp "$OUT_VVP" "${wave_args[@]}" +MODEL="$MODEL" $EXTRA_ARGS | tee "$SIM_LOG"
 fi
 
 # vvp exits 0 even when the testbench reports errors, so check its pass banner.

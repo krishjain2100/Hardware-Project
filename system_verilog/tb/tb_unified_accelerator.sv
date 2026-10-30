@@ -1,8 +1,8 @@
 // ==============================================================================
 // tb_unified_accelerator.sv
 //
-// Comprehensive Verification Testbench for unified_accelerator_top.sv
-// Verifies all 5 models against golden references:
+// Unified accelerator smoke test for all 5 model selectors.
+// Golden checks are workload-specific; see each task below.
 //   - Model 0: FashionMNIST MLP
 //   - Model 1: Image LeNet CNN
 //   - Model 2: Audio Spectrogram CNN
@@ -42,6 +42,20 @@ module tb_unified_accelerator;
 
     always #5 clk = ~clk;
 
+    // Focused wrapper trace: the five workload transitions without ROM arrays.
+    initial begin : demo_wave
+        reg [1023:0] wave_file;
+        if ($value$plusargs("wave=%s", wave_file)) begin
+            $dumpfile(wave_file);
+            $dumpvars(0, clk, reset, model_sel, dut.active_model,
+                      dut.wrap_state, start, in_we, in_addr, input_ready,
+                      busy, done, result_valid, result_ready, result_id,
+                      pred_class, gen_tokens_count, last_gen_token,
+                      total_cycles, dut.mlp_busy, dut.lenet_busy,
+                      dut.audio_busy, dut.bert_busy, dut.gpt_busy);
+        end
+    end
+
     // Instantiate Unified Accelerator Top
     unified_accelerator_top #(.P(P),.AUDIO_K_PAR(AUDIO_K_PAR),
         .AUDIO_S0(AUDIO_S0),.AUDIO_S1(AUDIO_S1),
@@ -61,6 +75,7 @@ module tb_unified_accelerator;
                     4: $display("  [PROGRESS] Cycle %0d | GPT running", dut.cycle_cnt);
                     default: $display("  [PROGRESS] Cycle %0d | model=%0d", dut.cycle_cnt, dut.active_model);
                 endcase
+                $fflush();
             end
         end
     end
@@ -337,7 +352,7 @@ module tb_unified_accelerator;
                 $error("[FAIL] GPT tokens mismatch expected golden tokens!");
                 errors++;
             end else begin
-                $display("[PASS] TinyStories GPT 5-token text generation bit-exact!");
+                $display("[PASS] TinyStories GPT selected generated tokens match golden values!");
             end
         end else begin
             $display("[INFO] Custom GPT text generation complete.");
@@ -370,19 +385,24 @@ module tb_unified_accelerator;
         end else begin
             // Run all 5 workloads sequentially with inter-workload resets
             test_mlp();
+            $fflush();
             repeat (10) @(negedge clk); reset = 1; repeat (5) @(negedge clk); reset = 0; repeat (5) @(negedge clk);
             test_lenet();
+            $fflush();
             repeat (10) @(negedge clk); reset = 1; repeat (5) @(negedge clk); reset = 0; repeat (5) @(negedge clk);
             test_audiocnn();
+            $fflush();
             repeat (10) @(negedge clk); reset = 1; repeat (5) @(negedge clk); reset = 0; repeat (5) @(negedge clk);
             test_bert();
+            $fflush();
             repeat (10) @(negedge clk); reset = 1; repeat (5) @(negedge clk); reset = 0; repeat (5) @(negedge clk);
             test_gpt();
+            $fflush();
         end
 
         $display("\n****************************************************************");
         if (errors == 0) begin
-            $display("** ALL ACCELERATOR WORKLOADS PASSED BIT-EXACTLY! (100%% OK)    **");
+            $display("** ALL ACCELERATOR WORKLOADS PASSED THE SELECTED CHECKS       **");
         end else begin
             $display("** ACCELERATOR TESTBENCH COMPLETED WITH %0d ERROR(S)           **", errors);
         end

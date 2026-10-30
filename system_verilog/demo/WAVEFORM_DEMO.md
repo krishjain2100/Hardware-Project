@@ -1,28 +1,36 @@
 # 20-minute waveform demo guide
 
+The printable instructor-format scenario list is
+[DEMO_SCENARIOS_SHEET.md](DEMO_SCENARIOS_SHEET.md).
+
 The waveform is the primary evidence. Every trace below comes from a self-checking
-SystemVerilog testbench; the accompanying `PASS` line confirms the comparison
-against its integer reference. Use GTKWave's **Zoom Full**, then zoom near a
+SystemVerilog testbench; the accompanying `PASS` line confirms the checks
+listed for that scenario. Use GTKWave's **Zoom Full**, then zoom near a
 `result_valid` or `ap_done` edge. Show buses in decimal and logits in **signed**
 decimal. Do not infer real FPGA time from the 10 ns simulation clock.
 
 ## Prepare and open the traces
 
-Run commands from the repository root unless noted. The `.fst` files are ignored
-build artifacts; the `.gtkw` layouts are checked in. GTKWave must be launched
-from `system_verilog/` so the saved filters resolve.
+Run every command in this table from the **repository root**. Commands that
+need `system_verilog/` as their working directory use a subshell, so your
+terminal stays at the root afterward. The `.fst` files are ignored build
+artifacts; the `.gtkw` layouts are checked in. `run_bert_top.sh` defaults to
+`P=16` (its sixth positional argument changes P).
 
 | Segment | Generate | Open in GTKWave |
 |---|---|---|
-| MLP (2 min) | `cd system_verilog && PYTHON=../.venv/bin/python sh demo/run_demo.sh mlp_net` | `gtkwave demo/waves/mlp_net_p16.fst demo/gtkw/mlp_net_overview.gtkw` then `demo/gtkw/mlp_net_result.gtkw` |
-| LeNet digits (3 min) | `cd system_verilog && PYTHON=../.venv/bin/python sh demo/run_demo.sh lenet_pipeline` | `gtkwave demo/waves/lenet_pipeline_p8.fst demo/gtkw/lenet_pipeline.gtkw` then `demo/gtkw/lenet_result.gtkw` |
-| Audio keywords (3 min) | `WAVE=1 bash system_verilog/run_audio_throughput_sweep.sh` | `gtkwave out/audio_throughput_sweep/p8_k16_slots3/stream.fst demo/gtkw/audio_stream.gtkw` |
-| BERT sentiment (3 min) | `WAVE=1 PYTHON=../.venv/bin/python bash system_verilog/run_bert_top.sh` | `gtkwave demo/waves/bert.fst demo/gtkw/bert.gtkw` |
-| GPT continuation (3 min) | `WAVE=1 bash system_verilog/run_gpt_top.sh` | `gtkwave demo/waves/gpt.fst demo/gtkw/gpt.gtkw` |
-| LeNet P/K optimization (4 min) | `bash system_verilog/demo/run_lenet_wave_sweep.sh` | Open each `out/lenet_wave_sweep/<configuration>/stream.fst` with `demo/gtkw/lenet_sweep.gtkw` |
+| MLP (2 min) | `(cd system_verilog && PYTHON=../.venv/bin/python sh demo/run_demo.sh mlp_net)` | `(cd system_verilog && gtkwave demo/waves/mlp_net_p16.fst demo/gtkw/mlp_net_overview.gtkw)`; logits: `(cd system_verilog && gtkwave demo/waves/mlp_net_p16.fst demo/gtkw/mlp_net_result.gtkw)` |
+| LeNet digits (3 min) | `(cd system_verilog && PYTHON=../.venv/bin/python sh demo/run_demo.sh lenet_pipeline)` | `(cd system_verilog && gtkwave demo/waves/lenet_pipeline_p8.fst demo/gtkw/lenet_pipeline.gtkw)`; logits: `(cd system_verilog && gtkwave demo/waves/lenet_pipeline_p8.fst demo/gtkw/lenet_result.gtkw)` |
+| Audio keywords (2 min) | `WAVE=1 bash system_verilog/run_audio_throughput_sweep.sh` | `(cd system_verilog && gtkwave out/audio_throughput_sweep/p8_k16_slots3/stream.fst demo/gtkw/audio_stream.gtkw)` |
+| BERT sentiment (2 min) | `WAVE=1 PYTHON=../.venv/bin/python bash system_verilog/run_bert_top.sh` | `(cd system_verilog && gtkwave demo/waves/bert.fst demo/gtkw/bert.gtkw)` |
+| GPT continuation (2 min) | `WAVE=1 bash system_verilog/run_gpt_top.sh` | `(cd system_verilog && gtkwave demo/waves/gpt.fst demo/gtkw/gpt.gtkw)` |
+| LeNet P/K optimization (3 min) | `bash system_verilog/demo/run_lenet_wave_sweep.sh` | Example: `(cd system_verilog && gtkwave out/lenet_wave_sweep/p8_k5_8_3_s3_m2_n4_stall0_reset0_pack1_wsmall/stream.fst demo/gtkw/lenet_sweep.gtkw)`; replace the configuration directory for other runs |
+| Unified accelerator top (optional, up to 4 min) | `WAVE=1 bash system_verilog/run_unified_accelerator.sh all` | `(cd system_verilog && gtkwave demo/waves/unified_all_p8.fst demo/gtkw/unified_all.gtkw)` |
 
-Allow one minute for the architecture introduction and one minute for the
-closing summary. `run_demo.sh` creates vectors before running. Its MLP model
+Scenarios 1–6 take 14 minutes. Allow one minute for the architecture
+introduction and one minute for the closing summary. Show the unified top
+only if time remains; skip it when the core demo needs the remaining slot.
+`run_demo.sh` creates vectors before running. Its MLP model
 needs the official FashionMNIST IDX files in
 `verilog/MLP/data/FashionMNIST/raw/`; the direct IDX loader in
 `python/weight_gen/export_mlp_tables.py` avoids a `torchvision` dependency.
@@ -145,3 +153,19 @@ Measured in the four-image self-checking sweep (functional RTL cycles):
 | 16 | 8/8/8 | 5,570 | 4,176 |
 | 8 | 5/8/3 | 9,148 | 4,176 |
 | 8 | 5/8/2 | 10,123 | 4,581 |
+
+### 7. Optional: unified accelerator top, all five workloads
+
+Prepare the command in the table before the demo. Show its saved wrapper trace
+only if time remains after scenarios 1–6.
+`model_sel` selects MLP/FashionMNIST (`000`), LeNet/MNIST-shaped deterministic
+validation input (`001`), DS-CNN-S/Speech Commands V1 (`010`),
+BERT/SST-2 (`011`), and GPT/TinyStories (`100`) in sequence. `active_model`
+and the five engine `busy` signals show the shared public top dispatching
+one workload at a time; `done`, `pred_class`, and `gen_tokens_count` show
+results. The testbench resets between workloads. Use the runner's final
+`ALL ACCELERATOR WORKLOADS PASSED` banner alongside the waveform. Its checks
+are workload-specific: MLP class, selected LeNet logits, all audio logits,
+both BERT logits, and selected GPT token IDs. The runner repacks BERT and GPT
+ROMs for the wrapper's default `P=8`. The waveform is a functional simulation trace of
+one unified RTL top, not a post-synthesis or on-board measurement.

@@ -26,5 +26,5 @@ if [[ ${WAVE:-0} == 1 ]]; then
 else
   vvp -n "$out/test.vvp" > "$out/simulation.log"
 fi
-rg '^FIRST|^PASS' "$out/simulation.log"
+grep -E '^FIRST|^PASS' "$out/simulation.log"
 printf 'Artifacts: %s\n' "$out"
