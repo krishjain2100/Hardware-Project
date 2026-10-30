@@ -6,7 +6,7 @@
 # Supports 5 Machine Learning Models & Workloads:
 #   - mlp   : FashionMNIST 3-layer neural network
 #   - lenet : LeNet-5 Convolutional Neural Network
-#   - audio : Audio Spectrogram CNN
+#   - audio : DS-CNN-S MFCC keyword spotter
 #   - bert  : SST-2 Sentiment Classification Transformer
 #   - gpt   : TinyStories Generative Autoregressive LM
 #   - all   : Sequential bit-exact verification across all 5 models
@@ -23,6 +23,7 @@ set -e
 cd "$(dirname "$0")/.."
 
 MODEL="${1:-all}"
+WRAPPER_P=${P:-8}
 OUT_VVP="/tmp/tb_unified_accelerator.vvp"
 
 MODEL_UPPER=$(echo "$MODEL" | tr '[:lower:]' '[:upper:]')
@@ -32,13 +33,14 @@ echo "  Target Workload: [${MODEL_UPPER}]"
 echo "================================================================================"
 
 audio_shift_flags=()
-audio_shift_flags+=("-Ptb_unified_accelerator.AUDIO_K_PAR=${AUDIO_K_PAR:-1}")
+audio_shift_flags+=("-Ptb_unified_accelerator.P=$WRAPPER_P")
+audio_shift_flags+=("-Ptb_unified_accelerator.AUDIO_K_PAR=${AUDIO_K_PAR:-16}")
 if [ "$MODEL" = "audio" ] || [ "$MODEL" = "all" ]; then
     PY=.venv/bin/python
     if [ ! -x "$PY" ]; then PY=python3; fi
     audio_dir=system_verilog/mem/audio/dscnn_s_unified
     if [ "${AUDIO_SYNTHETIC:-0}" = 1 ]; then
-        "$PY" system_verilog/python/weight_gen/gen_audio_cnn_vectors.py --p 16 \
+        "$PY" system_verilog/python/weight_gen/gen_audio_cnn_vectors.py --p "$WRAPPER_P" \
           --outdir "$audio_dir" >/dev/null
     else
         audio_weights=${AUDIO_WEIGHTS:-system_verilog/mem/audio/dscnn_s/weights.npz}
@@ -57,7 +59,7 @@ print(root/next(line for line in p.read_text().splitlines() if line.startswith('
 PYS
 )
         fi
-        "$PY" system_verilog/python/weight_gen/gen_audio_cnn_vectors.py --p 16 \
+        "$PY" system_verilog/python/weight_gen/gen_audio_cnn_vectors.py --p "$WRAPPER_P" \
           --weights "$audio_weights" --outdir "$audio_dir" "${audio_wav[@]}" >/dev/null
     fi
     mapfile -t audio_shifts < <("$PY" - "$audio_dir/vectors.json" <<'PYS'

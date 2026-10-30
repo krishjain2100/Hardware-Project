@@ -2,8 +2,8 @@
 # Deterministic DS-CNN-S arithmetic, packing, and backpressure regression.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-p=${P:-16}
-kpar=${AUDIO_K_PAR:-1}
+p=${P:-8}
+kpar=${AUDIO_K_PAR:-16}
 out=${RESULT_DIR:-system_verilog/out/audio_regression}
 while (($#)); do
   case "$1" in
@@ -22,6 +22,7 @@ images=$#
 if ((images==0)); then images=1; fi
 iverilog -g2012 -I system_verilog/include -s tb_audio_stream -Ptb_audio_stream.P="$p" \
   -Ptb_audio_stream.K_PAR="$kpar" \
+  -Ptb_audio_stream.IMAGE_SLOTS="${AUDIO_SLOTS:-3}" \
   -Ptb_audio_stream.IMAGES="$images" -Ptb_audio_stream.STALL="${STALL:-0}" \
   -Ptb_audio_stream.RESET_MID="${RESET_MID:-0}" \
   -Ptb_audio_stream.ROM_DIR="\"$out/vectors\"" -o "$out/simulation.vvp" \

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export P=${P:-16}
-export AUDIO_K_PAR=${AUDIO_K_PAR:-1}
+export P=${P:-8}
+export AUDIO_K_PAR=${AUDIO_K_PAR:-16}
 wavs=()
 while (($#)); do
   case "$1" in

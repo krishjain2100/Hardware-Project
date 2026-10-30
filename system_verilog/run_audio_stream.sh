@@ -2,9 +2,9 @@
 # DS-CNN-S trained WAV inference with integer reference and RTL checks.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-p=${P:-16}
-kpar=${AUDIO_K_PAR:-1}
-slots=${AUDIO_SLOTS:-2}
+p=${P:-8}
+kpar=${AUDIO_K_PAR:-16}
+slots=${AUDIO_SLOTS:-3}
 weights=${AUDIO_WEIGHTS:-system_verilog/mem/audio/dscnn_s/weights.npz}
 out=${RESULT_DIR:-system_verilog/out/audio_stream}
 if [[ $# == 0 ]]; then

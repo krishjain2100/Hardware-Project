@@ -24,6 +24,9 @@ The synthesizable top-level wrapper [`rtl/unified_accelerator_top.sv`](rtl/unifi
 ./run_unified_accelerator.sh bert
 ./run_unified_accelerator.sh gpt
 
+# Check ordered multi-sample streams through the public wrapper CNN ports:
+./run_unified_cnn_stream.sh
+
 # Or run complete regression across all 5 models sequentially:
 ./run_unified_accelerator.sh all
 ```
@@ -70,18 +73,21 @@ Run the end-to-end simulation with:
 sh system_verilog/run_bert_top.sh
 ```
 
-## Audio spectrogram CNN
+## Audio DS-CNN-S keyword spotter
 
 See [`AUDIO_README.md`](AUDIO_README.md) for the dataset, preprocessing,
 masking, generated-memory and Python-versus-RTL validation details.
 
-`rtl/audioCNN.sv` implements DS-CNN-S: 49×10 MFCC input, an initial 64-channel convolution, four depthwise separable blocks, global average pooling, and 12 Speech Commands logits. Batch normalization is folded into exported INT8 weights. The default wrapper command packs the trained DS-CNN-S checkpoint; `AUDIO_SYNTHETIC=1` selects synthetic verification weights explicitly.
+`rtl/audioCNN.sv` implements DS-CNN-S: 49×10 MFCC input, an initial 64-channel convolution, four depthwise separable blocks, global average pooling, and 12 Speech Commands logits. Three independently scheduled compute stages overlap different clips through bounded, reusable feature-map slots. Batch normalization is folded into exported INT8 weights. The default wrapper command packs the trained DS-CNN-S checkpoint; `AUDIO_SYNTHETIC=1` selects synthetic verification weights explicitly.
+
+At the wrapper's 64-bit `P=8` input width, the default audio configuration is `K_PAR=16` with three clip slots. A trained four-clip Icarus sweep measured 18,159 cycles between completed clips, versus 46,311 for K=4. These are functional simulation cycle counts; two bounded P=8 Vivado runs produced no FPGA timing or utilization report. See [AUDIO_README.md](AUDIO_README.md#throughput-configuration) for the controlled comparison and synthesis status.
 
 ```sh
 bash system_verilog/run_audio_cnn.sh --synthetic
 python3 system_verilog/preProcess/fetch_speech_commands.py
 bash system_verilog/run_train_audio_weights.sh
 bash system_verilog/run_audio_cnn.sh path/to/sample.wav
+bash system_verilog/run_audio_throughput_sweep.sh  # trained four-clip comparison
 ```
 
 ## Current repository state
@@ -118,7 +124,7 @@ Current limitations:
 - `pred_group_addr` and `pred_group_lane` remain placeholders. The ten logits
   are available through the grouped output interface.
 - LeNet currently uses identity requantization (`MULT=1`, `SHIFT=0`).
-- Convolution reduction is serial (`K_PAR=1`); `P` parallelizes output channels.
+- Audio reduction is parameterized; the selected wrapper setting is `K_PAR=16` at `P=8`. Older LeNet-specific results below should be read with their recorded parameters.
 - `run_cnn.sh [P]` regenerates the LeNet golden vectors for `P` (default 16)
   and runs `tb_lenet`. `tb_cnn.sv` and `make_cnn_mem.py` belong to the removed
   `cnn.sv` flow and no longer build.

@@ -18,8 +18,9 @@
 `include "mlp_params.svh"
 
 module unified_accelerator_top #(
-    parameter int P = 16,
-    parameter int AUDIO_K_PAR=1,
+    parameter int P = 8,
+    parameter int LENET_IMAGE_SLOTS=2, AUDIO_IMAGE_SLOTS=3,
+    parameter int AUDIO_K_PAR=16,
     parameter int AUDIO_S0=10,AUDIO_S1=6,AUDIO_S2=7,AUDIO_S3=6,AUDIO_S4=7,
                   AUDIO_S5=6,AUDIO_S6=7,AUDIO_S7=6,AUDIO_S8=7,
     // Model Selection IDs
@@ -39,8 +40,14 @@ module unified_accelerator_top #(
     input  logic [15:0]                   param_1,      // GPT: max_gen_len (param_1[0]=kv_cache_en)
     output logic                          busy,
     output logic                          done,
+    // CNN stream admission and ordered result handshake. For non-CNN models,
+    // input_ready is high only while idle and result_valid follows done.
+    output logic                          input_ready,
+    output logic                          result_valid,
+    input  logic                          result_ready,
+    output logic [31:0]                   result_id,
 
-    // ── Universal 128-bit Packed Input Data Bus (P=16 bytes) ────────────────
+    // ── Universal P×8-bit Packed Input Data Bus (64 bits by default) ────────
     input  logic                          in_we,
     input  logic [15:0]                   in_addr,
     input  logic [P-1:0]                  in_mask,
@@ -73,6 +80,8 @@ module unified_accelerator_top #(
 
     logic [2:0] active_model;
     logic [63:0] cycle_cnt;
+    logic [63:0] wall_cycle,legacy_total_cycles;
+    logic legacy_done;
 
     localparam int MLP_IN_GROUPS   = (`MLP_D0 + P - 1) / P;
     localparam int MLP_IN_AW       = (MLP_IN_GROUPS > 1) ? $clog2(MLP_IN_GROUPS) : 1;
@@ -87,6 +96,9 @@ module unified_accelerator_top #(
     logic mlp_start, mlp_busy, mlp_done;
     logic lenet_start, lenet_busy, lenet_done;
     logic audio_start, audio_busy, audio_done;
+    logic lenet_input_ready,lenet_result_valid,lenet_result_ready;
+    logic audio_input_ready,audio_result_valid,audio_result_ready;
+    logic [31:0] lenet_result_id,audio_result_id;
     logic bert_start, bert_busy, bert_done;
     logic gpt_start, gpt_busy, gpt_done;
 
@@ -111,7 +123,28 @@ module unified_accelerator_top #(
     logic [15:0]               gpt_tokens_count, gpt_last_token;
     logic [63:0]               gpt_cycles;
 
+    wire cnn_stream_busy=lenet_busy || audio_busy;
     wire [2:0] cur_target_model = busy ? active_model : model_sel;
+    assign lenet_start=start && wrap_state==WRAP_IDLE && model_sel==MODEL_LENET &&
+                       cur_target_model==MODEL_LENET && lenet_input_ready;
+    assign audio_start=start && wrap_state==WRAP_IDLE && model_sel==MODEL_AUDIOCNN &&
+                       cur_target_model==MODEL_AUDIOCNN && audio_input_ready;
+    assign lenet_result_ready=(active_model==MODEL_LENET) && result_ready;
+    assign audio_result_ready=(active_model==MODEL_AUDIOCNN) && result_ready;
+    always_comb begin
+        case(cur_target_model)
+          MODEL_LENET:input_ready=(model_sel==MODEL_LENET) && lenet_input_ready;
+          MODEL_AUDIOCNN:input_ready=(model_sel==MODEL_AUDIOCNN) && audio_input_ready;
+          default:input_ready=!busy && !reset;
+        endcase
+        case(active_model)
+          MODEL_LENET:begin result_valid=lenet_result_valid;result_id=lenet_result_id;end
+          MODEL_AUDIOCNN:begin result_valid=audio_result_valid;result_id=audio_result_id;end
+          default:begin result_valid=legacy_done;result_id=0;end
+        endcase
+    end
+    assign done=legacy_done || (result_valid && result_ready &&
+                       (active_model==MODEL_LENET || active_model==MODEL_AUDIOCNN));
 
     // -------------------------------------------------------------------------
     // 1. Model 0: 3-Layer MLP for FashionMNIST
@@ -133,7 +166,7 @@ module unified_accelerator_top #(
     // -------------------------------------------------------------------------
     // 2. Model 1: LeNet-5 for Images
     // -------------------------------------------------------------------------
-    lenet #(.P(P),
+    lenet #(.P(P),.IMAGE_SLOTS(LENET_IMAGE_SLOTS),.OUTPUT_BACKPRESSURE(1'b1),
         .C1_W_FILE("system_verilog/mem/lenet/tb_c1_weights.hex"), .C1_B_FILE("system_verilog/mem/lenet/tb_c1_bias.hex"),
         .C2_W_FILE("system_verilog/mem/lenet/tb_c2_weights.hex"), .C2_B_FILE("system_verilog/mem/lenet/tb_c2_bias.hex"),
         .C3_W_FILE("system_verilog/mem/lenet/tb_c3_weights.hex"), .C3_B_FILE("system_verilog/mem/lenet/tb_c3_bias.hex"),
@@ -142,11 +175,13 @@ module unified_accelerator_top #(
     ) u_lenet (
         .clk(clk), .reset(reset),
         .start(lenet_start),
-        .in_group_we(in_we && (cur_target_model == MODEL_LENET)),
+        .in_group_we(in_we && (cur_target_model == MODEL_LENET) && model_sel==MODEL_LENET),
         .in_group_addr(in_addr[LENET_IN_AW-1:0]),
         .in_group_mask(in_mask),
         .in_group_data(in_data),
         .busy(lenet_busy), .done(lenet_done),
+        .input_ready(lenet_input_ready),.result_valid(lenet_result_valid),
+        .result_ready(lenet_result_ready),.result_id(lenet_result_id),
         .out_group_addr(out_group_addr[CLASS_GROUP_AW-1:0]),
         .out_group_data(lenet_logits),
         .out_group_mask(lenet_mask),
@@ -158,7 +193,8 @@ module unified_accelerator_top #(
     // 3. Model 2: DS-CNN-S keyword spotting (12 classes).
     // The runner packs either trained weights or an explicitly selected synthetic fixture.
     // -------------------------------------------------------------------------
-    audioCNN #(.P(P),.K_PAR(AUDIO_K_PAR),.S0(AUDIO_S0),.S1(AUDIO_S1),.S2(AUDIO_S2),
+    audioCNN #(.P(P),.K_PAR(AUDIO_K_PAR),.IMAGE_SLOTS(AUDIO_IMAGE_SLOTS),
+        .OUTPUT_BACKPRESSURE(1'b1),.S0(AUDIO_S0),.S1(AUDIO_S1),.S2(AUDIO_S2),
         .S3(AUDIO_S3),.S4(AUDIO_S4),.S5(AUDIO_S5),.S6(AUDIO_S6),
         .S7(AUDIO_S7),.S8(AUDIO_S8),
         .W0_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_w0.hex"), .B0_FILE("system_verilog/mem/audio/dscnn_s_unified/audio_b0.hex"),
@@ -174,7 +210,7 @@ module unified_accelerator_top #(
     ) u_audiocnn (
         .clk(clk), .reset(reset),
         .start(audio_start),
-        .in_group_we(in_we && (cur_target_model == MODEL_AUDIOCNN)),
+        .in_group_we(in_we && (cur_target_model == MODEL_AUDIOCNN) && model_sel==MODEL_AUDIOCNN),
         .in_group_addr(in_addr[AUDIO_IN_AW-1:0]),
         .in_group_mask(in_mask),
         .in_group_data(in_data),
@@ -183,7 +219,8 @@ module unified_accelerator_top #(
         .out_group_mask(audio_mask),
         .pred_class(audio_pred),
         .busy(audio_busy), .done(audio_done),
-        .input_ready(), .result_valid(), .result_ready(1'b1), .result_id()
+        .input_ready(audio_input_ready), .result_valid(audio_result_valid),
+        .result_ready(audio_result_ready), .result_id(audio_result_id)
     );
 
     logic [10:0] bert_token_reg [0:31];
@@ -301,41 +338,73 @@ module unified_accelerator_top #(
     // -------------------------------------------------------------------------
     // Wrapper Main Controller FSM
     // -------------------------------------------------------------------------
+    localparam int LENET_BW=(LENET_IMAGE_SLOTS>1)?$clog2(LENET_IMAGE_SLOTS):1;
+    localparam int AUDIO_BW=(AUDIO_IMAGE_SLOTS>1)?$clog2(AUDIO_IMAGE_SLOTS):1;
+    logic [LENET_BW-1:0] lenet_submit_slot,lenet_retire_slot;
+    logic [AUDIO_BW-1:0] audio_submit_slot,audio_retire_slot;
+    logic [63:0] lenet_accepted_at [0:LENET_IMAGE_SLOTS-1];
+    logic [63:0] audio_accepted_at [0:AUDIO_IMAGE_SLOTS-1];
+    always_ff @(posedge clk) begin
+        if(reset)begin
+            wall_cycle<=0;
+            lenet_submit_slot<=0;lenet_retire_slot<=0;
+            audio_submit_slot<=0;audio_retire_slot<=0;
+        end else begin
+            wall_cycle<=wall_cycle+1'b1;
+            if(lenet_start)begin
+                lenet_accepted_at[lenet_submit_slot]<=wall_cycle;
+                lenet_submit_slot<=(lenet_submit_slot==LENET_IMAGE_SLOTS-1)?'0:lenet_submit_slot+1'b1;
+            end
+            if(audio_start)begin
+                audio_accepted_at[audio_submit_slot]<=wall_cycle;
+                audio_submit_slot<=(audio_submit_slot==AUDIO_IMAGE_SLOTS-1)?'0:audio_submit_slot+1'b1;
+            end
+            if(lenet_result_valid && lenet_result_ready)
+                lenet_retire_slot<=(lenet_retire_slot==LENET_IMAGE_SLOTS-1)?'0:lenet_retire_slot+1'b1;
+            if(audio_result_valid && audio_result_ready)
+                audio_retire_slot<=(audio_retire_slot==AUDIO_IMAGE_SLOTS-1)?'0:audio_retire_slot+1'b1;
+        end
+    end
+    always_comb begin
+        case(active_model)
+          MODEL_LENET:total_cycles=lenet_result_valid?
+              wall_cycle-lenet_accepted_at[lenet_retire_slot]:64'd0;
+          MODEL_AUDIOCNN:total_cycles=audio_result_valid?
+              wall_cycle-audio_accepted_at[audio_retire_slot]:64'd0;
+          default:total_cycles=legacy_total_cycles;
+        endcase
+    end
     always_ff @(posedge clk) begin
         if (reset) begin
             wrap_state   <= WRAP_IDLE;
             active_model <= MODEL_MLP;
             cycle_cnt    <= 64'd0;
-            total_cycles <= 64'd0;
-            done         <= 1'b0;
+            legacy_total_cycles <= 64'd0;
+            legacy_done  <= 1'b0;
             mlp_start    <= 1'b0;
-            lenet_start  <= 1'b0;
-            audio_start  <= 1'b0;
             bert_start   <= 1'b0;
             gpt_start    <= 1'b0;
         end else begin
             mlp_start   <= 1'b0;
-            lenet_start <= 1'b0;
-            audio_start <= 1'b0;
             bert_start  <= 1'b0;
             gpt_start   <= 1'b0;
-            done        <= 1'b0;
+            legacy_done <= 1'b0;
 
             case (wrap_state)
                 WRAP_IDLE: begin
-                    if (start) begin
+                    if (lenet_start || audio_start) begin
+                        active_model <= model_sel;
+                    end else if (start && !cnn_stream_busy && model_sel!=MODEL_LENET && model_sel!=MODEL_AUDIOCNN) begin
                         active_model <= model_sel;
                         wrap_state   <= WRAP_RUN;
                         cycle_cnt    <= 64'd0;
                         case (model_sel)
                             MODEL_MLP:      mlp_start   <= 1'b1;
-                            MODEL_LENET:    lenet_start <= 1'b1;
-                            MODEL_AUDIOCNN: audio_start <= 1'b1;
                             MODEL_BERT:     bert_start  <= 1'b1;
                             MODEL_GPT:      gpt_start   <= 1'b1;
                             default:        mlp_start   <= 1'b1;
                         endcase
-                    end else if (in_we) begin
+                    end else if (in_we && !cnn_stream_busy) begin
                         active_model <= model_sel;
                     end
                 end
@@ -344,8 +413,6 @@ module unified_accelerator_top #(
                     cycle_cnt <= cycle_cnt + 1'b1;
                     case (active_model)
                         MODEL_MLP:      if (mlp_done)   wrap_state <= WRAP_DONE;
-                        MODEL_LENET:    if (lenet_done) wrap_state <= WRAP_DONE;
-                        MODEL_AUDIOCNN: if (audio_done) wrap_state <= WRAP_DONE;
                         MODEL_BERT:     if (bert_done)  wrap_state <= WRAP_DONE;
                         MODEL_GPT:      if (gpt_done)   wrap_state <= WRAP_DONE;
                         default:        wrap_state <= WRAP_DONE;
@@ -353,8 +420,8 @@ module unified_accelerator_top #(
                 end
 
                 WRAP_DONE: begin
-                    done         <= 1'b1;
-                    total_cycles <= cycle_cnt;
+                    legacy_done  <= 1'b1;
+                    legacy_total_cycles <= cycle_cnt;
                     wrap_state   <= WRAP_IDLE;
                 end
 
@@ -366,7 +433,7 @@ module unified_accelerator_top #(
         end
     end
 
-    assign busy = (wrap_state != WRAP_IDLE);
+    assign busy = (wrap_state != WRAP_IDLE) || cnn_stream_busy;
 
     // -------------------------------------------------------------------------
     // Output Result Multiplexer & Argmax Decoding

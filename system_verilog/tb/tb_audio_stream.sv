@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
 module tb_audio_stream #(
-    parameter int P=16, K_PAR=1, IMAGE_SLOTS=2, IMAGES=2, STALL=0, RESET_MID=0,
+    parameter int P=16, K_PAR=16, IMAGE_SLOTS=3, IMAGES=2, STALL=0, RESET_MID=0,
     parameter int S0=0,S1=0,S2=0,S3=0,S4=0,S5=0,S6=0,S7=0,S8=0,
     parameter ROM_DIR="system_verilog/mem/audio/dscnn_s_vectors"
 );
@@ -20,7 +20,7 @@ module tb_audio_stream #(
     logic [P*32-1:0] expected [0:IMAGES*OG-1];
     logic [P*8-1:0] expected_feature [0:IMAGES*FR-1];
     logic [P*8-1:0] expected_gap [0:IMAGES*FG-1];
-    integer ticks=0,last_done=0,received=0;
+    integer ticks=0,last_done=0,received=0,overlap_cycles=0;
     integer accepted_tick [0:IMAGES-1];
     always #5 clk=~clk;
     audioCNN #(.P(P),.K_PAR(K_PAR),.IMAGE_SLOTS(IMAGE_SLOTS),.OUTPUT_BACKPRESSURE(1),
@@ -40,6 +40,10 @@ module tb_audio_stream #(
             ticks<=ticks+1;
             if(ticks>(IMAGES+2)*4000000)$fatal(1,"audio stream timeout");
         end
+    always @(posedge clk) if(reset)overlap_cycles<=0;
+        else if((dut.state[0]==2 && dut.state[1]==2) ||
+                (dut.state[1]==2 && dut.state[2]==2))
+            overlap_cycles<=overlap_cycles+1;
     task automatic send_sample(input integer id);
         while(!input_ready)@(negedge clk);
         for(integer i=0;i<ING;i++)begin
@@ -67,7 +71,7 @@ module tb_audio_stream #(
         end
         for(integer pix=0;pix<125;pix++)
             for(integer ch=0;ch<64;ch++)begin
-                if(dut.fmap_a[pix*64+ch]!==expected_feature[id*FR+pix*FG+ch/P][(ch%P)*8+:8])
+                if(dut.fmap_a[pix*FG+ch/P][(ch%P)*8+:8]!==expected_feature[id*FR+pix*FG+ch/P][(ch%P)*8+:8])
                     $fatal(1,"final feature mismatch sample=%0d pixel=%0d channel=%0d",id,pix,ch);
             end
         for(integer ch=0;ch<64;ch++)
@@ -109,6 +113,8 @@ module tb_audio_stream #(
         join
         repeat(4)@(negedge clk);
         if(busy || result_valid || received!=IMAGES)$fatal(1,"stream did not drain");
+        if(IMAGES>1 && overlap_cycles==0)$fatal(1,"independent audio stages did not overlap");
+        $display("PIPELINE overlap_cycles=%0d",overlap_cycles);
         $display("PASS audio stream samples=%0d stalls=%0d reset=%0d",IMAGES,STALL,RESET_MID);
         $finish;
     end

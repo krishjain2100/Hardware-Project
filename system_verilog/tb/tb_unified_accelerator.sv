@@ -12,8 +12,8 @@
 `timescale 1ns / 1ps
 
 module tb_unified_accelerator;
-    parameter int P = 16;
-    parameter int AUDIO_K_PAR=1;
+    parameter int P = 8;
+    parameter int AUDIO_K_PAR=16;
     parameter int AUDIO_S0=10,AUDIO_S1=6,AUDIO_S2=7,AUDIO_S3=6,AUDIO_S4=7,
                   AUDIO_S5=6,AUDIO_S6=7,AUDIO_S7=6,AUDIO_S8=7;
 
@@ -23,7 +23,8 @@ module tb_unified_accelerator;
     logic [2:0] model_sel = 0;
     logic [15:0] param_0 = 0;
     logic [15:0] param_1 = 0;
-    logic busy, done;
+    logic busy, done, input_ready, result_valid, result_ready=1;
+    logic [31:0] result_id;
 
     logic in_we = 0;
     logic [15:0] in_addr = 0;
@@ -55,7 +56,7 @@ module tb_unified_accelerator;
                 case (dut.active_model)
                     0: $display("  [PROGRESS] Cycle %0d | MLP running   | busy=%b", dut.cycle_cnt, dut.mlp_busy);
                     1: $display("  [PROGRESS] Cycle %0d | LeNet running | busy=%b state=%0d", dut.cycle_cnt, dut.lenet_busy, dut.u_lenet.state);
-                    2: $display("  [PROGRESS] Cycle %0d | Audio running | busy=%b state=%0d", dut.cycle_cnt, dut.audio_busy, dut.u_audiocnn.state);
+                    2: $display("  [PROGRESS] Cycle %0d | Audio running | busy=%b tail_state=%0d", dut.cycle_cnt, dut.audio_busy, dut.u_audiocnn.state[2]);
                     3: $display("  [PROGRESS] Cycle %0d | BERT running", dut.cycle_cnt);
                     4: $display("  [PROGRESS] Cycle %0d | GPT running", dut.cycle_cnt);
                     default: $display("  [PROGRESS] Cycle %0d | model=%0d", dut.cycle_cnt, dut.active_model);
