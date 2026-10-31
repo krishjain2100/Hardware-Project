@@ -3,7 +3,7 @@
 //
 // Self-checking testbench for attention_core (one head, layer 0, no mask).
 // Loads X from attention_x.hex, runs the RTL, then compares
-//   - every raw score S[i][j] = Q·Kᵀ left in the score RAM, and
+//   - every raw score S[i][j] = Q·Kᵀ as the matmul produces it, and
 //   - every element of the module output O = softmax(S >> SCALE_SHIFT)·V
 // against the golden files written by gen_attention_weights.py.
 //
@@ -53,9 +53,8 @@ logic clk = 0, reset = 1;
 always #5 clk = ~clk;
 
 // ─── DUT wires ────────────────────────────────────────────────────────────────
-logic        x_we;
-logic [15:0] x_waddr;
-logic signed [7:0] x_wdata;
+logic [15:0] x_raddr;
+logic [P-1:0][7:0] x_rdata;
 logic start, busy, done;
 logic                      out_valid;
 logic [15:0]               out_row, out_base_col;
@@ -69,7 +68,7 @@ attention_core #(
     .WQ_FILE(WQ_FILE), .WK_FILE(WK_FILE), .WV_FILE(WV_FILE)
 ) dut (
     .clk, .reset, .start,
-    .x_we, .x_waddr, .x_wdata,
+    .x_raddr, .x_rdata,
     .out_valid, .out_row, .out_base_col, .out_mask, .out_data_q,
     .busy, .done
 );
@@ -78,12 +77,16 @@ attention_core #(
 localparam int X_DEPTH = SEQ_LEN * D_MODEL;
 logic signed [7:0] x_mem [0:X_DEPTH-1];
 
+// The block's X RAM: packed rows with a one-cycle read
+localparam int DM_GROUPS = (D_MODEL + P - 1) / P;
+logic [P-1:0][7:0] x_ram [0:SEQ_LEN*DM_GROUPS-1];
+always_ff @(posedge clk) x_rdata <= x_ram[x_raddr];
+
 // ─── Golden references and output capture ────────────────────────────────────
-localparam int SEQ_GROUPS   = (SEQ_LEN + P - 1) / P;
 localparam int TOTAL_SCORES = SEQ_LEN * SEQ_LEN;
-localparam int SCORE_RAW_W  = $clog2(D_K * 16384 + 1) + 1;  // matches attention_core
 localparam int TOTAL_OUT    = SEQ_LEN * D_V;
 logic signed [31:0] s_golden [0:TOTAL_SCORES-1];
+logic signed [31:0] s_rtl    [0:TOTAL_SCORES-1];
 logic signed [7:0]  o_golden [0:TOTAL_OUT-1];
 logic signed [7:0]  o_rtl [0:SEQ_LEN-1][0:D_V-1];
 integer errors, total;
@@ -93,7 +96,7 @@ integer i, cyc;
 
 initial begin
     errors = 0; total = 0;
-    x_we = 0; x_waddr = 0; x_wdata = 0; start = 0;
+    start = 0;
 
     // Load X and golden references
     if (X_FILE != "")
@@ -111,14 +114,14 @@ initial begin
     @(posedge clk); @(posedge clk);
     reset = 0;
 
-    // Write X into DUT's input RAM
-    for (i = 0; i < X_DEPTH; i++) begin
-        @(negedge clk);
-        x_we    = 1;
-        x_waddr = 16'(i);
-        x_wdata = x_mem[i];
-    end
-    @(negedge clk); x_we = 0;
+    // Pack X into the RAM
+    for (int r = 0; r < SEQ_LEN; r++)
+        for (int g = 0; g < DM_GROUPS; g++) begin
+            logic [P-1:0][7:0] x_row;
+            for (int l = 0; l < P; l++)
+                x_row[l] = (g * P + l < D_MODEL) ? x_mem[r * D_MODEL + g * P + l] : 8'd0;
+            x_ram[r * DM_GROUPS + g] = x_row;
+        end
 
     // Assert start
     @(negedge clk); start = 1;
@@ -135,13 +138,13 @@ initial begin
     end
     $display("RTL finished in %0d cycles", cyc);
 
-    // ── Raw scores S = Q·Kᵀ, read back from the score RAM ─────────────────────
+    // ── Raw scores S = Q·Kᵀ ───────────────────────────────────────────────────
     if (SCORES_FILE != "") begin
         $display("Checking raw scores S against %s ...", SCORES_FILE);
         for (int r = 0; r < SEQ_LEN; r++) begin
             for (int c = 0; c < SEQ_LEN; c++) begin
                 logic signed [31:0] got;
-                got = $signed(dut.u_score_ram.myBram.memory[r * SEQ_GROUPS + c / P][(c % P) * SCORE_RAW_W +: SCORE_RAW_W]);
+                got = s_rtl[r * SEQ_LEN + c];
                 total++;
                 if (got !== s_golden[r * SEQ_LEN + c]) begin
                     $error("MISMATCH at S[%0d][%0d]: got %0d, expected %0d",
@@ -186,6 +189,12 @@ end
 
 // ─── Capture RTL output groups ────────────────────────────────────────────────
 always_ff @(posedge clk) begin
+    if (dut.mm_c_valid && dut.state == dut.SCORES) begin
+        for (int lane = 0; lane < P; lane++) begin
+            if (dut.mm_c_mask[lane])
+                s_rtl[dut.mm_c_row * SEQ_LEN + dut.mm_c_base + lane] <= $signed(dut.mm_c_data[lane]);
+        end
+    end
     if (out_valid) begin
         for (int lane = 0; lane < P; lane++) begin
             if (out_mask[lane] && (out_base_col + lane < D_V)) begin

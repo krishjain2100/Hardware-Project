@@ -32,7 +32,7 @@ module softmax #(
     parameter int EXP_ROM_DEPTH   = 256,    // Depth of exponential lookup table
     parameter real EXP_STEP_SIZE  = 0.125,  // Score LSB represented by one ROM address
     parameter int DIV_SCALE_BITS  = 15,     // Fixed-point division scale (1.0 = 2^15 = 32768)
-    parameter int DIV_CYCLES      = 4,      // Cycles per division (quotient bits split evenly)
+    parameter int DIV_CYCLES      = 8,      // Cycles per division (quotient bits split evenly)
     // post_proc requantization parameters:
     // MULT=127 and SHIFT=15 scale (quotient * 127) >>> 15 to INT8 [0, 127]
     parameter logic signed [16:0] MULT  = 17'sd127,
@@ -43,7 +43,8 @@ module softmax #(
     input  logic                                reset,
     input  logic                                start,
 
-    // Row-wise attention scores input
+    // Row-wise attention scores: in_data stable for two cycles after start,
+    // in_mask stable from start until done
     input  logic signed [P-1:0][SCORE_WIDTH-1:0] in_data,
     input  logic [P-1:0]                        in_mask,
 
@@ -92,34 +93,31 @@ module softmax #(
 
     // ─── post_proc Requantization Pipeline ───────────────────────────────────
     logic                      pp_in_valid;
-    logic [15:0]               pp_in_base;
     logic [P-1:0]              pp_in_mask;
     logic signed [P-1:0][31:0] pp_in_data;
     logic                      pp_out_valid;
-    logic [15:0]               pp_out_base;
     logic [P-1:0]              pp_out_mask;
     logic signed [P-1:0][7:0]  pp_out_q;
-    logic                      pp_busy;
 
     post_proc #(
         .P(P),
-        .NW(16),
+        .NW(1),
         .MULT_IS_ONE(MULT == 17'sd1)
     ) u_post_proc (
         .clk(clk),
         .reset(reset),
         .in_group_valid(pp_in_valid),
-        .in_group_base(pp_in_base),
+        .in_group_base('0),
         .in_group_mask(pp_in_mask),
         .in_group_data(pp_in_data),
         .mult(MULT),
         .shift(SHIFT),
         .out_group_valid(pp_out_valid),
-        .out_group_base(pp_out_base),
+        .out_group_base(),
         .out_group_mask(pp_out_mask),
         .out_group_raw(),
         .out_group_q(pp_out_q),
-        .busy(pp_busy)
+        .busy()
     );
 
     // ─── FSM & Datapath ──────────────────────────────────────────────────────
@@ -135,8 +133,6 @@ module softmax #(
 
     state_t state;
 
-    logic signed [P-1:0][SCORE_WIDTH-1:0] s_reg;
-    logic [P-1:0]                         mask_reg;
     logic [SUM_W-1:0]                     exp_sum;
 
     // ─── Iterative restoring divider state, one lane per score ──────────────
@@ -181,7 +177,7 @@ module softmax #(
     logic                          max_ok;
     logic signed [SCORE_WIDTH-1:0] tree_max;
     tree_argmax #(.N(P), .W(SCORE_WIDTH)) u_max (
-        .val(s_reg), .ok(mask_reg), .max_val(max_val), .max_idx(), .max_ok(max_ok)
+        .val(in_data), .ok(in_mask), .max_val(max_val), .max_idx(), .max_ok(max_ok)
     );
     assign tree_max = max_ok ? max_val : '0;
 
@@ -189,7 +185,7 @@ module softmax #(
     logic [P-1:0][7:0] exp_masked;
     logic [SUM_W-1:0]  tree_sum_out;
     always_comb
-        for (int j = 0; j < P; j++) exp_masked[j] = mask_reg[j] ? exp_rom_out[j] : 8'd0;
+        for (int j = 0; j < P; j++) exp_masked[j] = in_mask[j] ? exp_rom_out[j] : 8'd0;
     tree_sum #(.N(P), .IN_W(8), .OUT_W(SUM_W), .SIGNED(1'b0)) u_sum (
         .in(exp_masked), .sum(tree_sum_out)
     );
@@ -201,12 +197,9 @@ module softmax #(
             done          <= 1'b0;
             busy          <= 1'b0;
             pp_in_valid   <= 1'b0;
-            pp_in_base    <= '0;
             pp_in_mask    <= '0;
             pp_in_data    <= '0;
             exp_rom_addr  <= '0;
-            s_reg         <= '0;
-            mask_reg      <= '0;
             exp_sum       <= '0;
             div_cnt       <= '0;
             out_mask      <= '0;
@@ -220,8 +213,6 @@ module softmax #(
                 IDLE: begin
                     if (start) begin
                         busy     <= 1'b1;
-                        s_reg    <= in_data;
-                        mask_reg <= in_mask;
                         state    <= STEP1_MAX;
                     end else begin
                         busy     <= 1'b0;
@@ -240,7 +231,7 @@ module softmax #(
                     // does not matter.
                     for (int j = 0; j < P; j++) begin
                         logic signed [SCORE_WIDTH:0] diff;
-                        diff = $signed(max_reg) - $signed(s_reg[j]);
+                        diff = $signed(max_reg) - $signed(in_data[j]);
                         if (diff < EXP_ROM_DEPTH)
                             exp_rom_addr[j] <= (EXP_AW)'(diff);
                         else
@@ -276,10 +267,9 @@ module softmax #(
                     div_cnt <= div_cnt + 1'b1;
                     if (div_cnt == DCNT_W'(DIV_CYCLES - 1)) begin
                         pp_in_valid <= 1'b1;
-                        pp_in_base  <= 16'd0;
-                        pp_in_mask  <= mask_reg;
+                        pp_in_mask  <= in_mask;
                         for (int j = 0; j < P; j++)
-                            pp_in_data[j] <= (mask_reg[j] && (exp_sum > 0)) ? 32'(nx_q[j]) : 32'sd0;
+                            pp_in_data[j] <= (in_mask[j] && (exp_sum > 0)) ? 32'(nx_q[j]) : 32'sd0;
                         state <= DRAIN_PP;
                     end
                 end

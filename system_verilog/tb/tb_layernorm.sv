@@ -26,6 +26,8 @@ module tb_layernorm;
     logic reset;
     logic start;
     logic signed [P-1:0][7:0] in_data;
+    logic signed [P-1:0][7:0]  in_gamma;
+    logic signed [P-1:0][31:0] in_beta;
 
     logic                     out_valid;
     logic signed [P-1:0][7:0] out_data;
@@ -34,8 +36,6 @@ module tb_layernorm;
 
     layernorm #(
         .D(D),
-        .P(P),
-        .NUM_LAYERS(1),
         .EPSILON(EPSILON),
         .ROM_DEPTH(ROM_DEPTH),
         .MULT(MULT),
@@ -45,6 +45,8 @@ module tb_layernorm;
         .reset(reset),
         .start(start),
         .in_data(in_data),
+        .in_gamma(in_gamma),
+        .in_beta(in_beta),
         .out_valid(out_valid),
         .out_data(out_data),
         .busy(busy),
@@ -128,10 +130,9 @@ module tb_layernorm;
         // Apply inputs to DUT
         @(negedge clk);
         in_data          <= vec_in;
-        // Test-only: load this test's gamma and beta straight into the tables
         for (int i = 0; i < P; i++) begin
-            dut.gamma_mem[i] = use_override ? g_in[i] : 8'sd16;
-            dut.beta_mem[i]  = use_override ? b_in[i] : 32'sd0;
+            in_gamma[i] <= use_override ? g_in[i] : 8'sd16;
+            in_beta[i]  <= use_override ? b_in[i] : 32'sd0;
         end
         start            <= 1'b1;
 

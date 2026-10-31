@@ -29,8 +29,8 @@ cd "$(dirname "$0")/.."
 MODEL="${1:-all}"
 WRAPPER_P=${P:-8}
 TRANSFORMER_P=${TRANSFORMER_P:-16}
-OUT_VVP="/tmp/tb_unified_accelerator_${MODEL}_p${WRAPPER_P}.vvp"
-SIM_LOG="/tmp/tb_unified_accelerator_${MODEL}_p${WRAPPER_P}.log"
+OUT_VVP="/tmp/tb_unified_accelerator_${MODEL}_p${WRAPPER_P}_tp${TRANSFORMER_P}.vvp"
+SIM_LOG="/tmp/tb_unified_accelerator_${MODEL}_p${WRAPPER_P}_tp${TRANSFORMER_P}.log"
 
 MODEL_UPPER=$(echo "$MODEL" | tr '[:lower:]' '[:upper:]')
 echo "================================================================================"

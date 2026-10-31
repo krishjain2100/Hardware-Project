@@ -6,12 +6,14 @@ This plan covers the two transformer tops and everything below them:
 
 ```text
 bert_encoder_top / gpt_decoder_top
-  -> embedding_layer (token + position ROM -> layernorm)
-  -> encoder_block / decoder_block      (one physical block, 2 logical layers)
+  -> embedding_layer (token + position ROMs)
+  -> transformer_block                  (one physical block, 2 logical layers)
+       -> ln_row_stage (the one LayerNorm: embedding rows, LN1, LN2)
+       -> packed X RAM (written by the embedding pass and LN2)
        -> mhsa_core -> 4 x attention_core (Q/K/V proj, QK^T, softmax, AV) -> W_O
-       -> residual + layernorm (LN1)
+       -> residual + LN1
        -> ffn_core (W1 + b1 -> ReLU -> W2 + b2)
-       -> residual + layernorm (LN2)
+       -> residual + LN2
   -> classifier_head (BERT) / lm_head + argmax (GPT)
 ```
 
@@ -21,8 +23,9 @@ Both models use `SEQ_LEN=32`, `D_MODEL=64`, `NUM_HEADS=4`, `D_K=D_V=16`,
 
 This document is limited to **obvious, low-risk changes**. Each one is bit-exact
 or adds only a few cycles, and each can be tested on its own. Architectural work
-(merging heads, `K_PAR` for matmuls, streaming) is listed at the end and is out
-of scope for now.
+(merging heads, `K_PAR` for the other matmuls, streaming) is listed at the end and
+is out of scope for now. T13–T17 went further than quick wins, but each is bit-exact
+and was tested on its own.
 
 ## What the baseline says
 
@@ -57,8 +60,16 @@ and 210 DSP of that, so the **two transformers use roughly 90% of the LUTs and
 | **T8** | LM-head bias in a packed ROM and a pipelined argmax | `lm_head.sv` | Yes | about +2–4 per token | Removes 16 random-read ports on a 512×32 array, plus a long compare chain | ☑ measured |
 | **T9** | Serialize the classifier dot product | `classifier_head.sv` | Yes | about +8, once | Removes up to 128 multipliers used once per inference | ☑ measured (BERT) |
 | **T10** | Register the LayerNorm / softmax reductions (adder trees) | `layernorm.sv`, `softmax.sv` | Yes | +1–2 per call | Fmax: removes 64-input and 32-input single-cycle reductions | ☑ measured |
-| **T11** | Share one X input RAM across the 4 heads | `mhsa_core.sv`, `attention_core.sv` | Yes | 0 | −1.5 BRAM per model (<1%); BRAM is not the limit, so no throughput change | ☐ |
+| **T11** | Share one X input RAM across the 4 heads | `mhsa_core.sv`, `attention_core.sv` | Yes | 0 | −1.5 BRAM per model (<1%); BRAM is not the limit, so no throughput change | ☑ done as part of T17 |
 | **T12** | Multi-cycle softmax divider (3 cycles, 8 quotient bits per cycle) | `softmax.sv` | Yes | +2 per softmax call | Measured: both models meet 100 MHz post-synthesis (102.3 MHz), LUT −12% | ☑ measured |
+| **T13** | FFN reduces two activations per cycle (`K_PAR = 2`) | `ffn_core.sv`, `packed_row_ram_2r.sv` | Yes | BERT −33,788, GPT −20,440 | Measured: BERT 1.53× and GPT 1.39× fewer cycles for +1.5% LUT, same clock and BRAM | ☑ measured |
+| **T14** | Remove unused signals, tied-off ports, dead branches and duplicate input registers | `attention_core`, `mhsa_core`, `transformer_block`, `layernorm`, `softmax`, `classifier_head`, `lm_head`, both tops | Yes | 0 | Measured: BERT −451 LUT, −3,690 FF; GPT −812 LUT, −3,813 FF | ☑ measured |
+| **T15** | One LayerNorm shared by the embedding, LN1 and LN2 | `ln_row_stage`, `layernorm`, `transformer_block`, `embedding_layer`, both tops | Yes | 0 | Measured: BERT LUT −28.0%, GPT −29.0%; −128 DSP; about −6.5k FF | ☑ measured |
+| **T16** | Write K straight into KT; delete `u_k` and `TRANSP_K` | `attention_core`, new `packed_row_ram_bwe` | Yes | BERT −1,088, GPT −5,440 | Measured: BERT −8 BRAM, −171 LUT; GPT −8 BRAM, +87 LUT; largest simple GPT cycle gain | ☑ measured |
+| **T17** | One packed X RAM; delete the byte reload, `BUF_A`/`BUF_B` and 4 × `u_x` (includes T11) | tops, `transformer_block`, `mhsa_core`, `attention_core`, `lm_head` | Yes | BERT −4,352, GPT −1,700 | Measured: BERT −6 BRAM, GPT −6 BRAM; removes most top−level FSM code | ☑ measured |
+| **T18** | `DIV_CYCLES = 8`: 3 quotient bits per cycle | `softmax.sv` | Yes | +4 per softmax call against `DIV_CYCLES = 4` | Measured: BERT 139.7 → 181.2 MHz, GPT 139.7 → 194.4 MHz, LUT about −8–9% | ☑ measured |
+| **T19** | Feed each score row straight into softmax; delete `u_score_ram` | `attention_core.sv`, `matmul_v2.sv` | Yes | BERT −603, GPT −140 | Measured: BERT BRAM 149 → 131, GPT 135.5 → 117.5 | ☑ measured |
+| **T20** | FFN biases in LUT memory | `ffn_core.sv` | Yes | 0 | Measured: BERT BRAM 131 → 116, GPT 117.5 → 102.5 | ☑ measured |
 | **T12b** | `DIV_CYCLES = 4`: 6 quotient bits per cycle instead of 8 | `softmax.sv` | Yes | +1 per softmax call | Measured: post-synthesis WNS +2.46 ns, LUT −4.4%; **routed: BERT 110.9 MHz, GPT 120.9 MHz** | ☑ measured (current default) |
 
 "Bit-exact" means the RTL must still produce the same BERT logits and GPT tokens
@@ -113,7 +124,20 @@ part (`xcu250-figd2104-2L-e`), 10 ns clock, `P=16` and weight files for every ro
 | +T9 classifier tree | BERT | 132,595 | 43,338 | 166 | 640 | −6.047 | 16.047 | 62.32 | 97,754 | 1.569 | −29.3% | −12 | −70.6% |
 | +Refactor (no functional change) | BERT | 132,591 | 43,468 | 166 | 640 | −6.074 | 16.074 | 62.21 | 97,754 | 1.571 | −29.3% | −12 | −70.6% |
 | +T12 divider | BERT | 116,619 | 46,231 | 166 | 640 | +0.227 | 9.773 | 102.32 | 97,820 | 0.956 | −37.8% | −12 | −70.6% |
-| **+T12b DIV_CYCLES=4 (final)** | BERT | 111,495 | 46,354 | 166 | 640 | +2.463 | 7.537 | 132.68 | 97,853 | 0.738 | **−40.6%** | −12 | **−70.6%** |
+| +T12b DIV_CYCLES=4 | BERT | 111,495 | 46,354 | 166 | 640 | +2.463 | 7.537 | 132.68 | 97,853 | 0.738 | **−40.6%** | −12 | **−70.6%** |
+| +Snapshot: `mhsa_core` fix, `matmul.sv` and zero skip removed | BERT | 108,727 | 41,896 | 164 | 640 | +3.030 | 6.970 | 143.47 | 97,848 | 0.682 | −42.0% | −14 | −70.6% |
+| Same snapshot at `TRANSFORMER_P=8` (compared, not kept) | BERT | 98,127 | 36,907 | 121 | 544 | +3.030 | 6.970 | 143.47 | 188,456 | 1.314 | −47.7% | −57 | −75.0% |
+| T13 attempt: FFN `K_PAR=2`, weights mapped to LUTs (replaced) | BERT | 127,570 | 42,687 | 149 | 640 | +3.030 | 6.970 | 143.47 | 64,060 | 0.446 | −32.0% | −29 | −70.6% |
+| +T13 FFN `K_PAR=2`, weights in BRAM | BERT | 110,373 | 42,164 | 164 | 640 | +3.030 | 6.970 | 143.47 | 64,060 | 0.446 | −41.2% | −14 | −70.6% |
+| +T14 dead code and duplicate registers removed | BERT | 109,922 | 38,474 | 164 | 640 | +2.810 | 7.190 | 139.08 | 64,060 | 0.461 | −41.4% | −14 | −70.6% |
+| +T15 one shared LayerNorm | BERT | 79,191 | 31,959 | 163 | 512 | +2.842 | 7.158 | 139.70 | 64,060 | 0.459 | −57.8% | −15 | −76.5% |
+| +T16 K written straight into KT | BERT | 79,020 | 31,900 | 155 | 512 | +2.842 | 7.158 | 139.70 | 62,972 | 0.451 | −57.9% | −23 | −76.5% |
+| +T17 one packed X RAM | BERT | 79,201 | 31,727 | 149 | 512 | +2.842 | 7.158 | 139.70 | 58,620 | 0.420 | −57.8% | −29 | −76.5% |
+| T18 sweep: `DIV_CYCLES=6` | BERT | 76,144 | 31,953 | 149 | 512 | +4.194 | 5.806 | 172.24 | 58,686 | 0.341 | −59.4% | −29 | −76.5% |
+| +T18 `DIV_CYCLES=8` (kept) | BERT | 73,178 | 32,054 | 149 | 512 | +4.482 | 5.518 | 181.23 | 58,752 | 0.324 | −61.0% | −29 | −76.5% |
+| T19 score RAM removed (on `DIV_CYCLES=6`) | BERT | 75,268 | 31,491 | 131 | 512 | +4.194 | 5.806 | 172.24 | 58,083 | 0.337 | −59.9% | −47 | −76.5% |
+| T20 FFN biases in LUTs (on `DIV_CYCLES=6`) | BERT | 76,299 | 32,557 | 116 | 512 | +4.194 | 5.806 | 172.24 | 58,083 | 0.337 | −59.3% | −62 | −76.5% |
+| **+T19 and T20 on `DIV_CYCLES=8` (current)** | BERT | 73,334 | 32,658 | 116 | 512 | +4.482 | 5.518 | 181.23 | 58,149 | 0.321 | −60.9% | −62 | −76.5% |
 | T4 LUTRAM (reverted; on T2ff) | BERT | 138,370 | 47,040 | 93 | 640 | −12.906 | 22.906 | 43.66 | 97,753 | 2.239 | −26.2% | −85 | −70.6% |
 | T0 baseline | GPT | 284,092 | 51,828 | 164.5 | 2,176 | −24.148 | 34.148 | 29.28 | 72,390 | 2.472 | — | — | — |
 | T1 softmax div | GPT | 225,221 | 51,096 | 164.5 | 2,176 | −24.258 | 34.258 | 29.19 | 72,390 | 2.480 | −20.7% | 0 | 0 |
@@ -124,7 +148,20 @@ part (`xcu250-figd2104-2L-e`), 10 ns clock, `P=16` and weight files for every ro
 | +T2ff q pipeline | GPT | 129,405 | 44,477 | 152.5 | 448 | −6.046 | 16.046 | 62.32 | 72,465 | 1.163 | −54.4% | −12 | −79.4% |
 | +Refactor (no functional change) | GPT | 130,271 | 44,610 | 152.5 | 448 | −6.074 | 16.074 | 62.21 | 72,465 | 1.165 | −54.1% | −12 | −79.4% |
 | +T12 divider | GPT | 113,978 | 47,365 | 152.5 | 448 | +0.227 | 9.773 | 102.32 | 72,505 | 0.709 | −59.9% | −12 | −79.4% |
-| **+T12b DIV_CYCLES=4 (final)** | GPT | 108,901 | 47,493 | 152.5 | 448 | +2.463 | 7.537 | 132.68 | 72,525 | 0.547 | **−61.7%** | −12 | **−79.4%** |
+| +T12b DIV_CYCLES=4 | GPT | 108,901 | 47,493 | 152.5 | 448 | +2.463 | 7.537 | 132.68 | 72,525 | 0.547 | **−61.7%** | −12 | **−79.4%** |
+| +Snapshot: `mhsa_core` fix, `matmul.sv` and zero skip removed | GPT | 106,376 | 43,100 | 150.5 | 448 | +3.030 | 6.970 | 143.47 | 72,527 | 0.506 | −62.6% | −14 | −79.4% |
+| Same snapshot at `TRANSFORMER_P=8` (compared, not kept) | GPT | 95,542 | 36,908 | 107.5 | 448 | +3.030 | 6.970 | 143.47 | 132,547 | 0.924 | −66.4% | −57 | −79.4% |
+| T13 attempt: FFN `K_PAR=2`, weights mapped to LUTs (replaced) | GPT | 118,398 | 43,688 | 135.5 | 448 | +3.030 | 6.970 | 143.47 | 52,087 | 0.363 | −58.3% | −29 | −79.4% |
+| +T13 FFN `K_PAR=2`, weights in BRAM | GPT | 108,017 | 43,365 | 150.5 | 448 | +3.030 | 6.970 | 143.47 | 52,087 | 0.363 | −62.0% | −14 | −79.4% |
+| +T14 dead code and duplicate registers removed | GPT | 107,205 | 39,552 | 150.5 | 448 | +2.842 | 7.158 | 139.70 | 52,087 | 0.373 | −62.3% | −14 | −79.4% |
+| +T15 one shared LayerNorm | GPT | 76,135 | 33,068 | 149.5 | 320 | +2.842 | 7.158 | 139.70 | 52,087 | 0.373 | −73.2% | −15 | −85.3% |
+| +T16 K written straight into KT | GPT | 76,222 | 32,988 | 141.5 | 320 | +2.842 | 7.158 | 139.70 | 46,647 | 0.334 | −73.2% | −23 | −85.3% |
+| +T17 one packed X RAM | GPT | 76,900 | 33,318 | 135.5 | 320 | +2.842 | 7.158 | 139.70 | 44,947 | 0.322 | −72.9% | −29 | −85.3% |
+| T18 sweep: `DIV_CYCLES=6` | GPT | 72,759 | 33,517 | 135.5 | 320 | +4.854 | 5.146 | 194.33 | 44,987 | 0.232 | −74.4% | −29 | −85.3% |
+| +T18 `DIV_CYCLES=8` (kept) | GPT | 69,853 | 33,646 | 135.5 | 320 | +4.855 | 5.145 | 194.36 | 45,027 | 0.232 | −75.4% | −29 | −85.3% |
+| T19 score RAM removed (on `DIV_CYCLES=6`) | GPT | 72,009 | 33,558 | 117.5 | 320 | +4.854 | 5.146 | 194.33 | 44,847 | 0.231 | −74.7% | −47 | −85.3% |
+| T20 FFN biases in LUTs (on `DIV_CYCLES=6`) | GPT | 73,042 | 34,625 | 102.5 | 320 | +4.854 | 5.146 | 194.33 | 44,847 | 0.231 | −74.3% | −62 | −85.3% |
+| **+T19 and T20 on `DIV_CYCLES=8` (current)** | GPT | 70,126 | 34,745 | 102.5 | 320 | +4.855 | 5.145 | 194.36 | 44,887 | 0.231 | −75.3% | −62 | −85.3% |
 | T4 LUTRAM (reverted; on T2ff) | GPT | 133,896 | 48,944 | 79.5 | 448 | −6.046 | 16.046 | 62.32 | 72,465 | 1.163 | −52.9% | −85 | −79.4% |
 
 Measured on `vivado.cse.iitd.ac.in`, Vivado 2022.1, `xcu250-figd2104-2L-e`, 10 ns,
@@ -462,6 +499,261 @@ meet 100 MHz**: BERT +0.982 ns (110.9 MHz) and GPT +1.726 ns (120.9 MHz), with h
 routing errors. BERT's routed worst path is the `layer_id` fan-out to the LayerNorms (97%
 routing); GPT's is still a divider stage.
 
+## T13: two-way FFN reduction (`K_PAR = 2`)
+
+> [!TIP]
+> **Measured: BERT 1.53× and GPT 1.39× fewer cycles for +1.5% LUTs.** Clock, BRAM and DSP
+> are unchanged, and every logit and token is still bit-exact.
+
+**Issue.** The FFN took 69% of BERT's cycles and 57% of GPT's, but only about 3% of the LUTs.
+
+**Change.** `ffn_core` now reduces two adjacent activations per cycle through `mac_tree_array`:
+
+- **Activations:** both sit in the same packed row, so one read supplies them.
+- **Weights:** W1 and W2 use both read ports of a block RAM, fetching rows `k` and `k+1` in one
+  cycle. The weight tables do not change, so exporters, the repack script and the standalone
+  flows are unaffected.
+- **Engine:** `matmul_v2` counts pairs, so `k_dim` and the layer base address are halved.
+
+**Why it's exact.** Each output lane still sums the same products into the same 32-bit
+accumulator, only two at a time. Bias and requantization are untouched.
+
+**Measured** (`benchmark_results/tx_T13ffnk2b_xcu250_2L_100mhz/`):
+
+| Model | LUT | BRAM | DSP | WNS (ns) | Cycles | Max copies | Max runs/s at Fmax |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| BERT | 108,727 → 110,373 (+1.5%) | 164 | 640 | +3.030 | 97,848 → **64,060 (−34.5%)** | 15 → 15 | 21,994 → **33,595 (+52.7%)** |
+| GPT | 106,376 → 108,017 (+1.5%) | 150.5 | 448 | +3.030 | 72,527 → **52,087 (−28.2%)** | 16 → 15 | 31,651 → **41,317 (+30.5%)** |
+
+GPT's run is 6 prompt tokens plus 5 generated, so its runs/s are not the tok/s used in earlier
+sections. GPT loses one copy because 108,017 LUTs fits 15.997 times on the device.
+
+**Lesson: a two-address ROM does not map to block RAM.** The first version used a plain ROM with
+two read addresses and `rom_style = "block"`. Vivado ignored the attribute and built both weight
+tables from logic (`dual_read_rom | mem | 2048x128 | LUT`), costing +18,843 LUTs in BERT and
++12,022 in GPT while saving 15 BRAM tiles. `packed_row_ram_2r` keeps a tied-off write port, which
+maps to block RAM as intended. Check the mapping report when adding a memory.
+
+## T14: remove dead code and duplicate registers
+
+**Change.**
+
+- **Unused signals:** `sm_busy`, `sm_out_valid`, `sm_out_mask`, `head_busy`, `head_out_mask`,
+  the block-level `*_out_mask` wires and GPT's `best_logit` wire.
+- **Tied-off ports:** `lm_head`'s `in_valid` and `in_data`.
+- **Dead code:** LayerNorm's `P != D` branches, since `P` always equalled `D`, and the unused
+  `post_proc` base address in LayerNorm and softmax.
+- **Duplicate registers:** the input copies `x_reg` (LayerNorm), `s_reg` and `mask_reg` (softmax)
+  and `x_cls_reg` (classifier). Their inputs now must stay stable from `start` until `done`, which
+  every caller already guarantees.
+
+**Verified.** Cycle-identical: BERT 64,060, GPT 52,087. All unit and block tests, both standalone
+tops and the unified flow pass bit-exact.
+
+**Measured** (`benchmark_results/tx_S0clean_xcu250_2L_100mhz/`), against T13:
+
+| Model | LUT | FF | BRAM | DSP | WNS (ns) |
+|---|---:|---:|---:|---:|---:|
+| BERT | 110,373 → 109,922 (−451) | 42,164 → 38,474 (−3,690) | 164 | 640 | +2.810 |
+| GPT | 108,017 → 107,205 (−812) | 43,365 → 39,552 (−3,813) | 150.5 | 448 | +2.842 |
+
+The FF saving is as expected. **Estimated Fmax fell about 3%** (143.5 → 139.1 MHz BERT, 139.7 MHz
+GPT), which this cleanup was not expected to do. The worst path is still the softmax divider with the same 18
+logic levels: its logic delay grew about 0.2 ns because Vivado mapped it slightly differently
+(6.815 → 7.035 ns in BERT). Routing was not run, so this is a post-synthesis estimate only.
+
+## T15: one shared LayerNorm
+
+**Issue.** The hierarchy report hides LayerNorm's real cost. BERT's "top-level" 12,475 LUTs are
+mostly LayerNorm variance logic that Vivado attributes to the top: the netlist's signal names show
+4,455 LUTs per instance, on top of the 12,333 reported under `u_ln`. So each instance is about 17k
+LUTs, and **three instances are about 47% of the design**, active for about 3% of the cycles. They
+never run at the same time, and all three use `MULT = 1`, `SHIFT = 8` in both models.
+
+**Change.** `transformer_block` holds one `ln_row_stage`, which selects the gamma/beta table and
+source for each pass. The embedding's row loop had the same timing as `ln_row_stage`, so
+`embedding_layer` shrinks from 236 lines to its two ROMs and a saturating add, read like a packed
+row RAM. `layernorm` becomes a pure datapath, and `LN1_*`/`LN2_*` requant parameters merge into
+`LN_MULT`/`LN_SHIFT`.
+
+**Verified.** Cycle-identical: BERT 64,060, GPT 52,087. All tests pass bit-exact, including the
+embedding golden through the shared stage.
+
+**Measured** (`benchmark_results/tx_S1shareln_xcu250_2L_100mhz/`), against T14:
+
+| Model | LUT | FF | BRAM | DSP | WNS (ns) | Max copies | Max runs/s at Fmax |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| BERT | 109,922 → **79,191 (−28.0%)** | 38,474 → 31,959 | 164 → 163 | 640 → 512 | +2.810 → +2.842 | 15 → 16 (BRAM) | 32,567 → 34,893 (+7.1%) |
+| GPT | 107,205 → **76,135 (−29.0%)** | 39,552 → 33,068 | 150.5 → 149.5 | 448 → 320 | +2.842 → +2.842 | 16 → 17 (BRAM) | 42,914 → 45,596 (+6.2%) |
+
+Vectorless power falls from 4.892 to 4.506 W (BERT) and from 4.909 to 4.469 W (GPT).
+
+**BRAM now limits copies** instead of LUTs, as predicted: LUTs alone would allow 21 BERT and
+22 GPT copies. So this step adds only 1–2 copies by itself. T16 and T17 lower BRAM, and the
+score RAM (−18) and the FFN biases (−7 to −15) are the next candidates.
+
+## T16: write K straight into KT
+
+**Issue.** K was written to one RAM, then copied byte by byte into its transpose KT during
+`TRANSP_K`, at 17 cycles per word. That cost BERT 544 cycles per layer. GPT paid 272 cycles per
+layer on every token, rewriting a whole 16-token group to change one position.
+
+**Change.** Each K output group is now written directly into KT as `PROJ_K` produces it, one byte
+per cycle, in the idle cycles between groups. `packed_row_ram_bwe` gives KT one write enable per
+lane, so a write touches only that token's lane. `u_k` and the `TRANSP_K` state are gone.
+
+**Why it's exact.** KT ends up holding the same values. Lanes a KV-cache step does not write keep
+their earlier contents, and any position after the current one is masked by causal attention.
+
+**Verified.** All tests pass bit-exact, and the cycle savings match the estimate exactly:
+
+| Model | Cycles before | Cycles after | Change |
+|---|---:|---:|---:|
+| BERT | 64,060 | **62,972** | −1,088 (−1.7%) |
+| GPT | 52,087 | **46,647** | −5,440 (−10.4%) |
+
+**Measured** (`benchmark_results/tx_S2ktdirect_xcu250_2L_100mhz/`), against T15:
+
+| Model | LUT | FF | BRAM | WNS (ns) | Max copies | Max runs/s at Fmax |
+|---|---:|---:|---:|---:|---:|---:|
+| BERT | 79,191 → 79,020 (−0.2%) | 31,900 | 163 → 155 | +2.842 → +2.842 | 16 → 17 (BRAM) | 34,893 → 37,715 (+8.1%) |
+| GPT | 76,135 → 76,222 (+0.1%) | 32,988 | 149.5 → 141.5 | +2.842 → +2.842 | 17 → 18 (BRAM) | 45,596 → 53,908 (+18.2%) |
+
+## T17: one packed X RAM
+
+**Issue.** Activations went from packed rows to single bytes and back to packed rows on every
+layer: the top read `BUF_A`/`BUF_B` and sent bytes one at a time to the block, which fed four
+per-head byte RAMs and re-gathered a packed copy for the residual. X existed 7 times (`BUF_A`,
+`BUF_B`, 4 × `u_x`, `u_res1_x_buf`), and each reload cost BERT 2,176 cycles.
+
+**Change.** `transformer_block` holds one packed X RAM (`u_x`):
+
+- **Writes:** the embedding pass and LN2 write it directly, so each layer's output is already the
+  next layer's input. `tb_encoder_block` can still load it through `x_we`/`x_waddr`/`x_wdata`.
+- **Reads:** all four heads share head 0's read address, then Residual 1 reads it through the
+  output address. A simulation-only assertion in `mhsa_core` checks the heads stay in lockstep.
+- **Heads:** the three identical lane registers for Q, A and X become one `a_lane_r`.
+- **Tops:** `BUF_A`, `BUF_B`, `ld_cnt`, `ld_row_ready` and every `*_LD` state are gone. `lm_head`
+  captures its input from the last layer's output, the way BERT already captured `cls_vec`.
+
+**Verified.** All tests pass bit-exact, the assertion never fired, and the savings match the
+estimate exactly:
+
+| Model | Cycles before | Cycles after | Change |
+|---|---:|---:|---:|
+| BERT | 62,972 | **58,620** | −4,352 (−6.9%) |
+| GPT | 46,647 | **44,947** | −1,700 (−3.6%) |
+
+Extra checks on this version, all correct: a second BERT inference and a second GPT generation
+without a reset, GPT in non-cached mode (`kv_cache_en = 0`, 534,475 cycles, every token matches the
+golden), and both models at other lane counts through `TRANSFORMER_P`:
+
+| `TRANSFORMER_P` | BERT cycles | GPT cycles |
+|---:|---:|---:|
+| 16 | 58,620 | 44,947 |
+| 8 | 115,116 | 86,947 |
+| 4 | 228,108 | 170,947 |
+
+GPT's steady token spacing is now **5,525 cycles**, down from 8,317 at T12b. 
+**Measured** (`benchmark_results/tx_S4xram_xcu250_2L_100mhz/`), against T16:
+
+| Model | LUT | FF | BRAM | WNS (ns) | Max copies | Max runs/s at Fmax |
+|---|---:|---:|---:|---:|---:|---:|
+| BERT | 79,020 → 79,201 (+0.2%) | 31,900 → 31,727 | 155 → 149 | +2.842 → +2.842 | 17 → 18 (BRAM) | 37,715 → 42,898 (+13.7%) |
+| GPT | 76,222 → 76,900 (+0.9%) | 32,988 → 33,318 | 141.5 → 135.5 | +2.842 → +2.842 | 18 → 19 (BRAM) | 53,908 → 59,056 (+9.5%) |
+
+## T18: more divider cycles
+
+**Issue.** After T17 the softmax divider alone limited the clock, with 2 ns more delay than any other block.
+
+**Change.** A larger `DIV_CYCLES`, so each cycle does fewer long-division steps. The result is unchanged: this is the same exact restoring division.
+
+**Measured** on T17, post-synthesis:
+
+| `DIV_CYCLES` | Steps per cycle | BERT LUT | BERT Fmax (MHz) | GPT LUT | GPT Fmax (MHz) | BERT cycles | GPT cycles |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 6 | 79,201 | 139.7 | 76,900 | 139.7 | 58,620 | 44,947 |
+| 6 | 4 | 76,144 | 172.2 | 72,759 | 194.3 | 58,686 | 44,987 |
+| **8** | **3** | **73,178** | **181.2** | **69,853** | **194.4** | 58,752 | 45,027 |
+
+The cycle counts at 6 are from simulation; those at 8 are projected from the same +2 per softmax call. Both models stay bit-exact at 6.
+
+**8 is kept:** it matches or beats 6 on the clock and uses about 3k fewer LUTs, because each lane has fewer divide steps to build. **The worst path has moved out of the divider** to the softmax max tree (`sm_in_scores` → `max_reg`, 5.0–5.4 ns). All of these are post-synthesis estimates; routing has not been run.
+
+## T19: feed scores straight into softmax
+
+**Issue.** `SCORES` wrote every row to a 4.5-tile score RAM per head, then a separate stage read each row back into the softmax. Nothing needed the stored rows afterwards.
+
+**Change.** Each score group goes directly into the softmax input as `matmul_v2` produces it, and the softmax starts on the row's last group. The next row can start meanwhile; only its last group waits (through `a_ready`) if the softmax is still busy. `u_score_ram` and the separate stage are gone, and `tb_attention` now checks raw scores at the matmul output.
+
+**Measured** on `DIV_CYCLES = 6`, against the T18 sweep at the same setting:
+
+| Model | BRAM | LUT | FF | WNS (ns) | Cycles |
+|---|---:|---:|---:|---:|---:|
+| BERT | 149 → **131** | 76,144 → 75,268 | 31,953 → 31,491 | +4.194 → +4.194 | 58,686 → 58,083 |
+| GPT | 135.5 → **117.5** | 72,759 → 72,009 | 33,517 → 33,558 | +4.854 → +4.854 | 44,987 → 44,847 |
+
+## T20: FFN biases in LUT memory
+
+**Issue.** The FFN biases are 512 bits wide and at most 32 rows deep, which used 15 BRAM tiles for values that fit 12 bits (BERT) and 9 bits (GPT).
+
+**Change.** `MEMORY_STYLE("distributed")` on `u_b1` and `u_b2`. The tables do not change. This is the narrow part of the reverted T4, kept now because BRAM limits copies.
+
+**Measured** on `DIV_CYCLES = 6`, against T19. Cycle-identical and bit-exact:
+
+| Model | BRAM | LUT | FF | WNS (ns) |
+|---|---:|---:|---:|---:|
+| BERT | 131 → **116** | 75,268 → 76,299 (+1,031) | 31,491 → 32,557 (+1,066) | +4.194 → +4.194 |
+| GPT | 117.5 → **102.5** | 72,009 → 73,042 (+1,033) | 33,558 → 34,625 (+1,067) | +4.854 → +4.854 |
+
+## Where T13–T20 leave the design
+
+**Current design:** every T13–T20 change, with `DIV_CYCLES = 8`. Against the snapshot before T13, on the same part, clock and flow (post-synthesis, not routed):
+
+| Model | LUT | FF | BRAM | DSP | Est. Fmax (MHz) | Cycles | Est. latency (ms) | Power (W) | Max copies | Max runs/s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BERT | 108,727 → **73,334** (−32.6%) | 41,896 → 32,658 | 164 → **116** | 640 → 512 | 143.5 → **181.2** | 97,848 → **58,149** (−40.6%) | 0.682 → **0.321** | 4.875 → 4.325 | 15 → 23 | 21,994 → **71,681** (3.26×) |
+| GPT | 106,376 → **70,126** (−34.1%) | 43,100 → 34,745 | 150.5 → **102.5** | 448 → 320 | 143.5 → **194.4** | 72,527 → **44,887** (−38.1%) | 0.505 → **0.231** | 4.889 → 4.202 | 16 → 24 | 31,651 → **103,921** (3.28×) |
+
+GPT's steady token spacing is **5,519 cycles** (8,317 at T12b), or 35,217 tokens/s for one copy at estimated Fmax.
+
+**Verified on this exact RTL.** All unit, block and top-level tests pass bit-exact, plus MLP and LeNet. A second inference without a reset gives identical results in both models. Other lane counts pass through `TRANSFORMER_P`:
+
+| `TRANSFORMER_P` | BERT cycles | GPT cycles |
+|---:|---:|---:|
+| 16 | 58,149 | 44,887 |
+| 8 | 114,199 | 86,767 |
+| 4 | 226,671 | 170,527 |
+
+**Not verified on this RTL:** full-model `TRANSFORMER_P = 2` and GPT's non-cached mode, both stopped early to save time. Non-cached mode last passed at T17, before T19 changed how rows reach the softmax, so causal masking over many rows is untested here. The unified top always uses the cache. The attention and encoder block tests do pass at `P = 2`.
+
+### Remaining bottlenecks
+
+**Clock.** Worst post-synthesis path ending in each block:
+
+| Block | BERT delay (ns) | GPT delay (ns) |
+|---|---:|---:|
+| Softmax max tree (`sm_in_scores` → `max_reg`) | 5.363 | 4.990 |
+| LayerNorm | 4.788 | 4.788 |
+| LM head | n/a | 4.696 |
+| Attention `matmul` | 3.877 | 3.877 |
+| FFN | 3.625 | 3.625 |
+| `W_O` `matmul` | 3.380 | 3.380 |
+
+Paths are now close together, so further clock gains need several fixes at once. Routing, not yet run on this design, may set a different limit: the last routed BERT run was limited by `layer_id` fan-out.
+
+**Cycles.** Worked out from the block and FSM logs:
+
+| Stage | BERT (58,149) | GPT per token (5,519) |
+|---|---:|---:|
+| FFN | about 33,800 (58%) | 2,048 (37%) |
+| Q/K/V projections | about 10,300 (18%) | 384 (7%) |
+| `W_O` | about 8,400 (14%) | 512 (9%) |
+| LM head | n/a | 2,060 (37%) |
+| Everything else | about 5,600 (10%) | about 515 (9%) |
+
+**Copies.** Limits are now close together, so no single resource dominates: BERT LUT 23, BRAM 23, DSP 24, FF 105; GPT LUT 24, BRAM 26, DSP 38, FF 99.
+
 ---
 
 ## Checked and not worth doing
@@ -480,7 +772,7 @@ routing); GPT's is still a divider stage.
   the same A stream.
 - Reciprocal-multiply softmax (one `1/sum` per row). This is not bit-exact and needs
   a golden update.
-- `K_PAR` reduction parallelism for the FFN and projection matmuls, which dominate
-  layer-0 cycles.
+- `K_PAR` for the other matmuls, now that T13 has done the FFN. `W_O` is the easiest next one:
+  the same two-read trick, about −4,200 BERT and −2,500 GPT cycles (estimate).
 - Overlap LN1/LN2 row processing with the producer (streaming) instead of running
   them as separate passes.

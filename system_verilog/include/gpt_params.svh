@@ -47,9 +47,9 @@
 `define GPT_WO_MULT           17'sd1 // Output projection W_O multiplier
 `define GPT_WO_SHIFT          6'd5   // Output projection W_O shift (cancels S_w = 32)
 
-// LayerNorm 1 & Residual 1:
-`define GPT_LN1_MULT          17'sd1 // LayerNorm 1 post_proc multiplier
-`define GPT_LN1_SHIFT         6'd8   // Cancels Q8.8 rsqrt, leaving Q3.4 gamma scale 16.0 (dynamic range [-48, 48])
+// LayerNorm (one instance, shared by the embedding, LN1 and LN2):
+`define GPT_LN_MULT           17'sd1 // LayerNorm post_proc multiplier
+`define GPT_LN_SHIFT          6'd8   // Cancels Q8.8 rsqrt, leaving Q3.4 gamma scale 16.0 (dynamic range [-48, 48])
 `define GPT_LN_EPSILON        1      // Variance stabilization epsilon
 
 // Feed-Forward Network (FFN):
@@ -58,9 +58,6 @@
 `define GPT_FC2_MULT          17'sd1 // W2 linear projection multiplier
 `define GPT_FC2_SHIFT         6'd5   // W2 linear projection shift (cancels S_w = 32)
 
-// LayerNorm 2 & Residual 2:
-`define GPT_LN2_MULT          17'sd1 // LayerNorm 2 post_proc multiplier
-`define GPT_LN2_SHIFT         6'd8   // Cancels Q8.8 rsqrt, leaving Q3.4 gamma scale 16.0
 
 // Final Language Model Head (LM_HEAD):
 `define GPT_LM_HEAD_MULT      17'sd1 // LM Head projection multiplier

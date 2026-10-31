@@ -22,14 +22,12 @@ module tb_encoder_block #(
     parameter int                 SCALE_SHIFT  = 7,
     parameter logic signed [16:0] WO_MULT      = 17'sd1,
     parameter logic        [5:0]  WO_SHIFT     = 6'd3,
-    parameter logic signed [16:0] LN1_MULT     = 17'sd1,
-    parameter logic        [5:0]  LN1_SHIFT    = 6'd8,
+    parameter logic signed [16:0] LN_MULT      = 17'sd1,
+    parameter logic        [5:0]  LN_SHIFT     = 6'd8,
     parameter logic signed [16:0] FC1_MULT     = 17'sd1,
     parameter logic        [5:0]  FC1_SHIFT    = 6'd3,
     parameter logic signed [16:0] FC2_MULT     = 17'sd1,
     parameter logic        [5:0]  FC2_SHIFT    = 6'd3,
-    parameter logic signed [16:0] LN2_MULT     = 17'sd1,
-    parameter logic        [5:0]  LN2_SHIFT    = 6'd8,
     // File parameters
     parameter WQ_FILE               = "",
     parameter WK_FILE               = "",
@@ -54,7 +52,7 @@ module tb_encoder_block #(
     logic start;
     logic x_we;
     logic [15:0] x_waddr;
-    logic signed [7:0] x_wdata;
+    logic [P-1:0][7:0] x_wdata;
 
     logic                      out_valid;
     logic [15:0]               out_row;
@@ -79,14 +77,12 @@ module tb_encoder_block #(
         .SCALE_SHIFT(SCALE_SHIFT),
         .WO_MULT(WO_MULT),
         .WO_SHIFT(WO_SHIFT),
-        .LN1_MULT(LN1_MULT),
-        .LN1_SHIFT(LN1_SHIFT),
+        .LN_MULT(LN_MULT),
+        .LN_SHIFT(LN_SHIFT),
         .FC1_MULT(FC1_MULT),
         .FC1_SHIFT(FC1_SHIFT),
         .FC2_MULT(FC2_MULT),
         .FC2_SHIFT(FC2_SHIFT),
-        .LN2_MULT(LN2_MULT),
-        .LN2_SHIFT(LN2_SHIFT),
         .WQ_FILE(WQ_FILE),
         .WK_FILE(WK_FILE),
         .WV_FILE(WV_FILE),
@@ -116,6 +112,7 @@ module tb_encoder_block #(
     );
 
     localparam int TOTAL_ELEMENTS = SEQ_LEN * D_MODEL;
+    localparam int DM_GROUPS      = (D_MODEL + P - 1) / P;
     logic signed [7:0] x_mem    [0:TOTAL_ELEMENTS-1];
     logic signed [7:0] y_golden [0:TOTAL_ELEMENTS-1];
 
@@ -165,12 +162,15 @@ module tb_encoder_block #(
                  SEQ_LEN, D_MODEL, D_FF, NUM_HEADS);
         $display("=================================================");
 
-        // Write input matrix X
-        for (int i = 0; i < TOTAL_ELEMENTS; i++) begin
-            @(negedge clk);
-            x_we    = 1'b1;
-            x_waddr = 16'(i);
-            x_wdata = x_mem[i];
+        // Write input matrix X, one P-lane group at a time
+        for (int r = 0; r < SEQ_LEN; r++) begin
+            for (int g = 0; g < DM_GROUPS; g++) begin
+                @(negedge clk);
+                x_we    = 1'b1;
+                x_waddr = 16'(r * DM_GROUPS + g);
+                for (int l = 0; l < P; l++)
+                    x_wdata[l] = (g * P + l < D_MODEL) ? x_mem[r * D_MODEL + g * P + l] : 8'd0;
+            end
         end
         @(negedge clk);
         x_we = 1'b0;

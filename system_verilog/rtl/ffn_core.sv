@@ -13,6 +13,9 @@
 //      Y_unbiased = H · W2^(layer_id)
 //      Y_biased   = Y_unbiased + b2^(layer_id)
 //      Y_ffn      = post_proc(Y_biased, FC2_MULT, FC2_SHIFT)
+//
+// Each cycle reduces K_PAR = 2 adjacent activations: both sit in one packed
+// activation row, and two read ports fetch their weight rows k and k+1.
 // ============================================================================
 `timescale 1ns / 1ps
 
@@ -68,6 +71,10 @@ module ffn_core #(
     localparam int B1_DEPTH     = NUM_LAYERS * DFF_GROUPS;
     localparam int B2_DEPTH     = NUM_LAYERS * DM_GROUPS;
     localparam int AW           = 16;
+    localparam int K_PAR        = 2;
+
+    initial if (D_MODEL % K_PAR != 0 || D_FF % K_PAR != 0 || P < K_PAR)
+        $fatal(1, "ffn_core: D_MODEL and D_FF must be even and P at least 2");
 
     // ─── FSM States ─────────────────────────────────────────────────────────
     typedef enum logic [1:0] {
@@ -94,37 +101,44 @@ module ffn_core #(
     );
 
     // ─── Weights and Biases ROMs ────────────────────────────────────────────
-    logic [P-1:0][7:0] w1_rdata, w2_rdata;
-    logic [AW-1:0]     w_raddr;
+    logic [P-1:0][7:0] w1_rdata_a, w1_rdata_b, w2_rdata_a, w2_rdata_b;
+    logic [AW-1:0]     w_raddr_a, w_raddr_b;
 
-    packed_row_rom #(
-        .ELEMENT_WIDTH(8), .ELEMENTS_PER_ROW(P),
+    // Read-only: the tied-off write port keeps these in block RAM. As a plain
+    // two-address ROM, Vivado built them from LUTs (+19k LUTs in BERT).
+    packed_row_ram_2r #(
+        .ELEMENT_WIDTH(8), .P(P),
         .NUM_ROWS(W1_DEPTH), .ADDR_WIDTH(AW), .INIT_FILE(W1_FILE)
     ) u_w1 (
-        .clk, .row_addr(w_raddr), .row_data(w1_rdata)
+        .clk, .we(1'b0), .row_in('0),
+        .row_addr(w_raddr_a), .row_out(w1_rdata_a),
+        .row_addr_b(w_raddr_b), .row_out_b(w1_rdata_b)
     );
 
-    packed_row_rom #(
-        .ELEMENT_WIDTH(8), .ELEMENTS_PER_ROW(P),
+    packed_row_ram_2r #(
+        .ELEMENT_WIDTH(8), .P(P),
         .NUM_ROWS(W2_DEPTH), .ADDR_WIDTH(AW), .INIT_FILE(W2_FILE)
     ) u_w2 (
-        .clk, .row_addr(w_raddr), .row_data(w2_rdata)
+        .clk, .we(1'b0), .row_in('0),
+        .row_addr(w_raddr_a), .row_out(w2_rdata_a),
+        .row_addr_b(w_raddr_b), .row_out_b(w2_rdata_b)
     );
 
-    // Biases: 32-bit packed rows indexed by layer_id
+    // Biases: 32-bit packed rows indexed by layer_id. Very wide and shallow, so LUTs
+    // hold them for far less than whole block RAM tiles.
     logic signed [P-1:0][31:0] b1_rdata, b2_rdata;
     logic [AW-1:0]             b1_raddr, b2_raddr;
 
     packed_row_ram #(
         .ELEMENT_WIDTH(32), .P(P), .NUM_ROWS(B1_DEPTH),
-        .ADDR_WIDTH(AW), .INIT_FILE(B1_FILE)
+        .ADDR_WIDTH(AW), .INIT_FILE(B1_FILE), .MEMORY_STYLE("distributed")
     ) u_b1 (
         .clk, .we(1'b0), .row_addr(b1_raddr), .row_in('0), .row_out(b1_rdata)
     );
 
     packed_row_ram #(
         .ELEMENT_WIDTH(32), .P(P), .NUM_ROWS(B2_DEPTH),
-        .ADDR_WIDTH(AW), .INIT_FILE(B2_FILE)
+        .ADDR_WIDTH(AW), .INIT_FILE(B2_FILE), .MEMORY_STYLE("distributed")
     ) u_b2 (
         .clk, .we(1'b0), .row_addr(b2_raddr), .row_in('0), .row_out(b2_rdata)
     );
@@ -149,9 +163,9 @@ module ffn_core #(
     // ─── Shared matmul_v2 Engine ────────────────────────────────────────────
     logic         mm_start, mm_busy, mm_done;
     logic [15:0]  mm_m, mm_k_dim, mm_n;
-    logic signed [7:0] mm_a_data;
+    logic [K_PAR-1:0][7:0] mm_a_data;
     logic [AW-1:0] mm_b_base, mm_b_addr;
-    logic [P-1:0][7:0] mm_b_data;
+    logic [K_PAR*P-1:0][7:0] mm_b_data;
     logic         mm_c_valid;
     logic [15:0]  mm_c_row, mm_c_base;
     logic [P-1:0] mm_c_mask;
@@ -160,13 +174,13 @@ module ffn_core #(
 
     always_comb begin
         if ((layer_id == 1'b1) && (NUM_LAYERS > 1)) begin
-            mm_b_base = (state == FC1_STAGE) ? AW'(W1_SLICE) : AW'(W2_SLICE);
+            mm_b_base = (state == FC1_STAGE) ? AW'(W1_SLICE / K_PAR) : AW'(W2_SLICE / K_PAR);
         end else begin
             mm_b_base = '0;
         end
     end
 
-    matmul_v2 #(.P(P), .AW(AW), .BW(AW)) u_matmul (
+    matmul_v2 #(.P(P), .AW(AW), .BW(AW), .K_PAR(K_PAR)) u_matmul (
         .clk, .reset, .start(mm_start),
         .m_dim(mm_m), .k_dim(mm_k_dim), .n_dim(mm_n),
         .a_addr(), .a_data(mm_a_data),
@@ -180,7 +194,8 @@ module ffn_core #(
 
     // Matrix Dimension Mux
     assign mm_m     = num_rows;
-    assign mm_k_dim = (state == FC1_STAGE) ? 16'(D_MODEL) : 16'(D_FF);
+    // The engine counts pairs of terms, so its k and weight addresses are halved
+    assign mm_k_dim = (state == FC1_STAGE) ? 16'(D_MODEL / K_PAR) : 16'(D_FF / K_PAR);
     assign mm_n     = (state == FC1_STAGE) ? 16'(D_FF) : 16'(D_MODEL);
 
     // Input A Muxing. After FC1 the X_mid buffer serves the block's residual add.
@@ -188,26 +203,27 @@ module ffn_core #(
     logic [15:0]   x_col_idx;
     logic [LP-1:0] x_lane_r;
     assign x_col_idx    = mm_a_col;
-    assign x_pack_raddr = (state == FC1_STAGE) ? AW'(mm_a_row * DM_GROUPS + (x_col_idx >> LP)) : pp_out_base;
+    assign x_pack_raddr = (state == FC1_STAGE) ? AW'(mm_a_row * DM_GROUPS + ((K_PAR * x_col_idx) >> LP)) : pp_out_base;
     assign out_x_rdata  = x_pack_rdata;
-    always_ff @(posedge clk) x_lane_r <= x_col_idx[LP-1:0];
+    always_ff @(posedge clk) x_lane_r <= LP'(K_PAR * x_col_idx);
 
     logic [15:0]   h_col_idx;
     logic [LP-1:0] h_lane_r;
     assign h_col_idx    = mm_a_col;
-    assign h_pack_raddr = (state == FC2_STAGE) ? AW'(mm_a_row * DFF_GROUPS + (h_col_idx >> LP)) : '0;
-    always_ff @(posedge clk) h_lane_r <= h_col_idx[LP-1:0];
+    assign h_pack_raddr = (state == FC2_STAGE) ? AW'(mm_a_row * DFF_GROUPS + ((K_PAR * h_col_idx) >> LP)) : '0;
+    always_ff @(posedge clk) h_lane_r <= LP'(K_PAR * h_col_idx);
 
     always_comb begin
         if (state == FC1_STAGE)
-            mm_a_data = x_pack_rdata[x_lane_r];
+            mm_a_data = {x_pack_rdata[x_lane_r | LP'(1)], x_pack_rdata[x_lane_r]};
         else
-            mm_a_data = h_pack_rdata[h_lane_r];
+            mm_a_data = {h_pack_rdata[h_lane_r | LP'(1)], h_pack_rdata[h_lane_r]};
     end
 
     // Weight B Muxing
-    assign w_raddr   = mm_b_addr;
-    assign mm_b_data = (state == FC1_STAGE) ? w1_rdata : w2_rdata;
+    assign w_raddr_a = AW'(K_PAR * mm_b_addr);
+    assign w_raddr_b = AW'(K_PAR * mm_b_addr + 1);
+    assign mm_b_data = (state == FC1_STAGE) ? {w1_rdata_b, w1_rdata_a} : {w2_rdata_b, w2_rdata_a};
 
     // ─── Bias Addition Pipeline ─────────────────────────────────────────────
     assign b1_raddr = (((layer_id == 1'b1) && (NUM_LAYERS > 1)) ? AW'(DFF_GROUPS) : '0) + AW'(mm_c_base >> LP);

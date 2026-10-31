@@ -30,7 +30,7 @@ module classifier_head #(
     input  logic                      start,
 
     // ── Input: [CLS] token vector ───────────────────────────────────────────
-    input  logic signed [D_MODEL-1:0][7:0] in_data,   // sampled on start
+    input  logic signed [D_MODEL-1:0][7:0] in_data,   // stable from start until done
 
     // ── Output: Logits & Prediction ─────────────────────────────────────────
     output logic signed [31:0]        logit_neg,
@@ -65,13 +65,6 @@ module classifier_head #(
     end
     assign b_neg = b_mem[0];
     assign b_pos = b_mem[1];
-
-    // ─── Input X_CLS Storage ────────────────────────────────────────────────
-    logic signed [D_MODEL-1:0][7:0] x_cls_reg;
-
-    always_ff @(posedge clk) begin
-        if (start) x_cls_reg <= in_data;
-    end
 
     // ─── FSM & Pipelined Multiply-Accumulate ─────────────────────────────────
     typedef enum logic [2:0] {
@@ -153,8 +146,8 @@ module classifier_head #(
                 MULT_STAGE: begin
                     // Parallel multiply: INT8 x INT8 -> INT16
                     for (int i = 0; i < D_MODEL; i++) begin
-                        prod_neg[i] <= $signed(x_cls_reg[i]) * $signed(w_neg[i]);
-                        prod_pos[i] <= $signed(x_cls_reg[i]) * $signed(w_pos[i]);
+                        prod_neg[i] <= $signed(in_data[i]) * $signed(w_neg[i]);
+                        prod_pos[i] <= $signed(in_data[i]) * $signed(w_pos[i]);
                     end
                     state <= ACCUM_STAGE;
                 end

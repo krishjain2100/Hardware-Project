@@ -32,9 +32,8 @@ module tb_mhsa #(
 
     logic reset;
     logic start;
-    logic x_we;
-    logic [15:0] x_waddr;
-    logic signed [7:0] x_wdata;
+    logic [15:0] x_raddr;
+    logic [P-1:0][7:0] x_rdata;
 
     logic                      out_valid;
     logic [15:0]               out_addr;
@@ -69,9 +68,8 @@ module tb_mhsa #(
         .clk(clk),
         .reset(reset),
         .start(start),
-        .x_we(x_we),
-        .x_waddr(x_waddr),
-        .x_wdata(x_wdata),
+        .x_raddr(x_raddr),
+        .x_rdata(x_rdata),
         .out_valid(out_valid),
         .out_addr(out_addr),
         .out_mask(out_mask),
@@ -82,9 +80,12 @@ module tb_mhsa #(
 
     // Flat memories for loading X and Golden reference
     localparam int TOTAL_ELEMENTS = SEQ_LEN * D_MODEL;
-    localparam int SCORE_RAW_W    = $clog2(D_K * 16384 + 1) + 1;  // matches attention_core
     logic signed [7:0] x_mem      [0:TOTAL_ELEMENTS-1];
     logic signed [7:0] y_golden   [0:TOTAL_ELEMENTS-1];
+
+    // The block's X RAM: packed rows with a one-cycle read
+    logic [P-1:0][7:0] x_ram [0:SEQ_LEN*DM_GROUPS_TB-1];
+    always_ff @(posedge clk) x_rdata <= x_ram[x_raddr];
 
     // Capture outputs from RTL
     logic signed [7:0] y_out [0:SEQ_LEN-1][0:D_MODEL-1];
@@ -109,9 +110,6 @@ module tb_mhsa #(
         total_checked = 0;
         reset = 1'b1;
         start = 1'b0;
-        x_we  = 1'b0;
-        x_waddr = '0;
-        x_wdata = '0;
 
         // Load files
         if (X_FILE != "") begin
@@ -134,15 +132,14 @@ module tb_mhsa #(
                  SEQ_LEN, D_MODEL, NUM_HEADS, D_K);
         $display("=================================================");
 
-        // Write input matrix X
-        for (int i = 0; i < TOTAL_ELEMENTS; i++) begin
-            @(negedge clk);
-            x_we    = 1'b1;
-            x_waddr = 16'(i);
-            x_wdata = x_mem[i];
-        end
-        @(negedge clk);
-        x_we = 1'b0;
+        // Pack input matrix X into the RAM
+        for (int r = 0; r < SEQ_LEN; r++)
+            for (int g = 0; g < DM_GROUPS_TB; g++) begin
+                logic [P-1:0][7:0] x_row;
+                for (int l = 0; l < P; l++)
+                    x_row[l] = (g * P + l < D_MODEL) ? x_mem[r * D_MODEL + g * P + l] : 8'd0;
+                x_ram[r * DM_GROUPS_TB + g] = x_row;
+            end
 
         // Launch MHSA
         @(negedge clk);
@@ -178,14 +175,14 @@ module tb_mhsa #(
             $signed(dut.gen_heads[0].u_head.u_q.myBram.memory[0][63:56]));
 
         $display("RTL K0 row 0: %0d %0d %0d %0d %0d %0d %0d %0d",
-            $signed(dut.gen_heads[0].u_head.u_k.myBram.memory[0][7:0]),
-            $signed(dut.gen_heads[0].u_head.u_k.myBram.memory[0][15:8]),
-            $signed(dut.gen_heads[0].u_head.u_k.myBram.memory[0][23:16]),
-            $signed(dut.gen_heads[0].u_head.u_k.myBram.memory[0][31:24]),
-            $signed(dut.gen_heads[0].u_head.u_k.myBram.memory[0][39:32]),
-            $signed(dut.gen_heads[0].u_head.u_k.myBram.memory[0][47:40]),
-            $signed(dut.gen_heads[0].u_head.u_k.myBram.memory[0][55:48]),
-            $signed(dut.gen_heads[0].u_head.u_k.myBram.memory[0][63:56]));
+            $signed(dut.gen_heads[0].u_head.u_kt.memory[0][7:0]),
+            $signed(dut.gen_heads[0].u_head.u_kt.memory[1][7:0]),
+            $signed(dut.gen_heads[0].u_head.u_kt.memory[2][7:0]),
+            $signed(dut.gen_heads[0].u_head.u_kt.memory[3][7:0]),
+            $signed(dut.gen_heads[0].u_head.u_kt.memory[4][7:0]),
+            $signed(dut.gen_heads[0].u_head.u_kt.memory[5][7:0]),
+            $signed(dut.gen_heads[0].u_head.u_kt.memory[6][7:0]),
+            $signed(dut.gen_heads[0].u_head.u_kt.memory[7][7:0]));
 
         $display("RTL V0 row 0: %0d %0d %0d %0d %0d %0d %0d %0d",
             $signed(dut.gen_heads[0].u_head.u_v.myBram.memory[0][7:0]),
@@ -196,10 +193,6 @@ module tb_mhsa #(
             $signed(dut.gen_heads[0].u_head.u_v.myBram.memory[0][47:40]),
             $signed(dut.gen_heads[0].u_head.u_v.myBram.memory[0][55:48]),
             $signed(dut.gen_heads[0].u_head.u_v.myBram.memory[0][63:56]));
-
-        $display("RTL S0 raw scores in score_ram row 0:");
-        for (int i = 0; i < 16; i++) $write("%0d ", $signed(dut.gen_heads[0].u_head.u_score_ram.myBram.memory[0][i*SCORE_RAW_W +: SCORE_RAW_W]));
-        $write("\n");
 
         $display("RTL A0 all 16 elements row 0:");
         for (int i = 0; i < 16; i++) $write("%0d ", $signed(dut.gen_heads[0].u_head.u_a.myBram.memory[0][i*8 +: 8]));

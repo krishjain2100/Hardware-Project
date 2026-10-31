@@ -15,31 +15,28 @@
 `timescale 1ns / 1ps
 
 module layernorm #(
-    parameter int D          = 64,     // Hidden dimension d
-    parameter int P          = D,      // Parallel lanes (the transformer uses P = D)
-    parameter int NUM_LAYERS = 2,      // Number of logical layers sharing gamma/beta ROM
+    parameter int D          = 64,     // Hidden dimension d; all lanes run in parallel
     parameter int EPSILON    = 1,      // Epsilon added to variance
     parameter int ROM_DEPTH  = 1024,   // Reciprocal square root ROM depth
     // Requantization parameters for post_proc:
     // SHIFT=8 cancels the Q8.8 (2^8 = 256) scale factor of rsqrt, leaving the
     // Q3.4 scale (16.0) of gamma on the normalized output.
     parameter logic signed [16:0] MULT  = 17'sd1,
-    parameter logic        [5:0]  SHIFT = 6'd8,
-    // Optional weight files for gamma and beta
-    parameter GAMMA_FILE     = "",
-    parameter BETA_FILE      = ""
+    parameter logic        [5:0]  SHIFT = 6'd8
 )(
     input  logic                      clk,
     input  logic                      reset,
     input  logic                      start,
-    input  logic                      layer_id = 1'b0,
 
-    // Token input vector: D signed INT8 elements
-    input  logic signed [P-1:0][7:0]  in_data,
+    // Token input vector: D signed INT8 elements, stable from start until done
+    input  logic signed [D-1:0][7:0]  in_data,
+    // Learned Q3.4 scale and Q20.12 bias, sampled on start
+    input  logic signed [D-1:0][7:0]  in_gamma,
+    input  logic signed [D-1:0][31:0] in_beta,
 
     // Normalized INT8 output vector
     output logic                      out_valid,
-    output logic signed [P-1:0][7:0]  out_data,
+    output logic signed [D-1:0][7:0]  out_data,
 
     output logic                      busy,
     output logic                      done
@@ -57,36 +54,6 @@ module layernorm #(
 
     initial if (EPSILON < 1) $fatal(1, "layernorm: EPSILON must be >= 1");
 
-    // ─── Learnable parameters ROM / Registers (supports NUM_LAYERS slices) ───
-    // Distributed: each lane reads only NUM_LAYERS entries, and a registered read
-    // would otherwise be inferred as one block ROM per lane.
-    (* rom_style = "distributed" *) logic signed [7:0]  gamma_mem [0:NUM_LAYERS*P-1];
-    (* rom_style = "distributed" *) logic signed [31:0] beta_mem  [0:NUM_LAYERS*P-1];
-
-    initial begin
-        for (int l = 0; l < NUM_LAYERS; l++) begin
-            for (int i = 0; i < P; i++) begin
-                gamma_mem[l * P + i] = 8'sd16;  // Default Q3.4 identity scaling (1.0 = 16)
-                beta_mem[l * P + i]  = 32'sd0;  // Default zero bias (Q20.12)
-            end
-        end
-        if (GAMMA_FILE != "") $readmemh(GAMMA_FILE, gamma_mem, 0, NUM_LAYERS * P - 1);
-        if (BETA_FILE != "")  $readmemh(BETA_FILE,  beta_mem,  0, NUM_LAYERS * P - 1);
-    end
-
-    // Selected weights for active layer
-    logic active_layer;
-    assign active_layer = ((layer_id == 1'b1) && (NUM_LAYERS > 1)) ? 1'b1 : 1'b0;
-
-    logic signed [P-1:0][7:0]  gamma_active;
-    logic signed [P-1:0][31:0] beta_active;
-    always_comb begin
-        for (int i = 0; i < P; i++) begin
-            gamma_active[i] = gamma_mem[(active_layer * P) + i];
-            beta_active[i]  = beta_mem[(active_layer * P) + i];
-        end
-    end
-
     // ─── Reciprocal Square Root ROM ──────────────────────────────────────────
     logic [ROM_AW-1:0] rsqrt_addr;
     logic [15:0]       rsqrt_val;
@@ -103,32 +70,29 @@ module layernorm #(
 
     // ─── post_proc Requantization Pipeline ───────────────────────────────────
     logic                      pp_in_valid;
-    logic [15:0]               pp_in_base;
-    logic signed [P-1:0][31:0] pp_in_data;
+    logic signed [D-1:0][31:0] pp_in_data;
     logic                      pp_out_valid;
-    logic [15:0]               pp_out_base;
-    logic signed [P-1:0][7:0]  pp_out_q;
-    logic                      pp_busy;
+    logic signed [D-1:0][7:0]  pp_out_q;
 
     post_proc #(
-        .P(P),
-        .NW(16),
+        .P(D),
+        .NW(1),
         .MULT_IS_ONE(MULT == 17'sd1)
     ) u_post_proc (
         .clk(clk),
         .reset(reset),
         .in_group_valid(pp_in_valid),
-        .in_group_base(pp_in_base),
+        .in_group_base('0),
         .in_group_mask('1),
         .in_group_data(pp_in_data),
         .mult(MULT),
         .shift(SHIFT),
         .out_group_valid(pp_out_valid),
-        .out_group_base(pp_out_base),
+        .out_group_base(),
         .out_group_mask(),
         .out_group_raw(),
         .out_group_q(pp_out_q),
-        .busy(pp_busy)
+        .busy()
     );
 
     // ─── FSM & Datapath Registers ────────────────────────────────────────────
@@ -144,12 +108,11 @@ module layernorm #(
 
     state_t state;
 
-    logic signed [P-1:0][7:0]  x_reg;
-    logic signed [P-1:0][7:0]  gamma_reg;
-    logic signed [P-1:0][31:0] beta_reg;
+    logic signed [D-1:0][7:0]  gamma_reg;
+    logic signed [D-1:0][31:0] beta_reg;
 
     logic signed [31:0] mean_val;
-    logic signed [P-1:0][DIFF_W-1:0] diff_reg;
+    logic signed [D-1:0][DIFF_W-1:0] diff_reg;
     logic [1:0] rsqrt_shift;
 
     // Row reductions are pairwise trees (log2(D) levels) rather than D-long
@@ -157,27 +120,24 @@ module layernorm #(
     localparam int MSUM_W = 8 + ((D > 1) ? $clog2(D) : 1) + 1;
 
     // Sum of the active inputs (for the mean)
-    logic [P-1:0][7:0]        x_masked;
     logic signed [MSUM_W-1:0] tree_xsum;
-    always_comb
-        for (int i = 0; i < P; i++) x_masked[i] = (i < D) ? x_reg[i] : 8'd0;
-    tree_sum #(.N(P), .IN_W(8), .OUT_W(MSUM_W), .SIGNED(1'b1)) u_xsum (
-        .in(x_masked), .sum(tree_xsum)
+    tree_sum #(.N(D), .IN_W(8), .OUT_W(MSUM_W), .SIGNED(1'b1)) u_xsum (
+        .in(in_data), .sum(tree_xsum)
     );
 
     // Centered differences and the sum of their squares (for the variance)
-    logic signed [P-1:0][DIFF_W-1:0]  lane_d;
-    logic        [P-1:0][2*DIFF_W-1:0] lane_sq;
+    logic signed [D-1:0][DIFF_W-1:0]  lane_d;
+    logic        [D-1:0][2*DIFF_W-1:0] lane_sq;
     logic [VSUM_W-1:0]                tree_vsum;
     always_comb begin
-        for (int i = 0; i < P; i++) begin
+        for (int i = 0; i < D; i++) begin
             logic signed [2*DIFF_W-1:0] sq;
-            lane_d[i]  = (i < D) ? DIFF_W'($signed(x_reg[i]) - mean_val) : '0;
+            lane_d[i]  = DIFF_W'($signed(in_data[i]) - mean_val);
             sq         = $signed(lane_d[i]) * $signed(lane_d[i]);
             lane_sq[i] = unsigned'(sq);
         end
     end
-    tree_sum #(.N(P), .IN_W(2*DIFF_W), .OUT_W(VSUM_W), .SIGNED(1'b0)) u_vsum (
+    tree_sum #(.N(D), .IN_W(2*DIFF_W), .OUT_W(VSUM_W), .SIGNED(1'b0)) u_vsum (
         .in(lane_sq), .sum(tree_vsum)
     );
 
@@ -190,7 +150,6 @@ module layernorm #(
             done         <= 1'b0;
             busy         <= 1'b0;
             pp_in_valid  <= 1'b0;
-            pp_in_base   <= '0;
             pp_in_data   <= '0;
             rsqrt_addr   <= '0;
             rsqrt_shift  <= '0;
@@ -206,9 +165,8 @@ module layernorm #(
                 IDLE: begin
                     if (start) begin
                         busy      <= 1'b1;
-                        x_reg     <= in_data;
-                        gamma_reg <= gamma_active;
-                        beta_reg  <= beta_active;
+                        gamma_reg <= in_gamma;
+                        beta_reg  <= in_beta;
                         state     <= CALC_MEAN;
                     end else begin
                         busy      <= 1'b0;
@@ -259,9 +217,8 @@ module layernorm #(
                     // Multiplies centered token vector by Q8.8 rsqrt (adjusted by rsqrt_shift),
                     // then applies Q3.4 gamma and Q20.12 beta
                     pp_in_valid <= 1'b1;
-                    pp_in_base  <= 16'd0;
 
-                    for (int i = 0; i < P; i++) begin
+                    for (int i = 0; i < D; i++) begin
                         // Only bits [31:0] are kept, so the scale and bias
                         // can wrap at 32 bits without changing the result.
                         logic signed [NORM_W-1:0] norm_step;

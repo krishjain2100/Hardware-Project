@@ -2,8 +2,8 @@
 // tb_embedding.sv
 //
 // Self-checking testbench for embedding_layer.sv (the embedding the tops use).
-// Feeds an array of token IDs, runs on-chip token & positional ROM lookups,
-// element-wise vector addition, and LayerNorm.
+// Feeds an array of token IDs, runs on-chip token & positional ROM lookups and
+// element-wise vector addition, then ln_row_stage's LayerNorm as the block does.
 // Compares the output matrix X bit-exact against golden reference.
 // ============================================================================
 `timescale 1ns / 1ps
@@ -32,12 +32,13 @@ module tb_embedding #(
 
     logic out_valid;
     logic [15:0] out_row;
-    logic [15:0] out_base_col;
-    logic [P-1:0] out_mask;
+    logic [15:0] out_grp;
     logic signed [P-1:0][7:0]  out_data;
-    logic busy;
     logic done;
+    logic running = 1'b0;
     logic [VOCAB_AW-1:0] token_ids [0:SEQ_LEN-1];
+    logic [15:0] rd_addr;
+    logic signed [P-1:0][7:0] rd_data;
 
     embedding_layer #(
         .VOCAB_SIZE(VOCAB_SIZE),
@@ -45,25 +46,45 @@ module tb_embedding #(
         .D_MODEL(D_MODEL),
         .P(P),
         .VOCAB_AW(VOCAB_AW),
-        .LN_MULT(LN_MULT),
-        .LN_SHIFT(LN_SHIFT),
         .TOKEN_EMBED_FILE(TOKEN_ROM_FILE),
-        .POS_EMBED_FILE(POS_ROM_FILE),
-        .LN_GAMMA_FILE(LN_GAMMA_FILE),
-        .LN_BETA_FILE(LN_BETA_FILE)
+        .POS_EMBED_FILE(POS_ROM_FILE)
     ) dut (
         .clk(clk),
-        .reset(reset),
-        .start(start),
         .token_ids(token_ids),
-        .out_valid(out_valid),
-        .out_row(out_row),
-        .out_base_col(out_base_col),
-        .out_mask(out_mask),
-        .out_data(out_data),
-        .busy(busy),
-        .embed_done(done)
+        .rd_addr(rd_addr),
+        .rd_data(rd_data)
     );
+
+    ln_row_stage #(
+        .D_MODEL(D_MODEL),
+        .P(P),
+        .NUM_LAYERS(1),
+        .MULT(LN_MULT),
+        .SHIFT(LN_SHIFT),
+        .EMBED_GAMMA_FILE(LN_GAMMA_FILE),
+        .EMBED_BETA_FILE(LN_BETA_FILE)
+    ) u_ln (
+        .clk(clk),
+        .reset(reset),
+        .clear(start),
+        .en(running),
+        .sel_embed(1'b1),
+        .sel_ln2(1'b0),
+        .layer_id(1'b0),
+        .num_rows(16'(SEQ_LEN)),
+        .rd_addr(rd_addr),
+        .rd_data(rd_data),
+        .wr_en(out_valid),
+        .wr_row(out_row),
+        .wr_grp(out_grp),
+        .wr_data(out_data),
+        .finish(done)
+    );
+
+    always_ff @(posedge clk) begin
+        if (start)     running <= 1'b1;
+        else if (done) running <= 1'b0;
+    end
 
     localparam int TOTAL_ELEMENTS = SEQ_LEN * D_MODEL;
     logic [15:0] token_ids_mem [0:SEQ_LEN-1];
@@ -78,8 +99,8 @@ module tb_embedding #(
         if (out_valid) begin
             valid_groups++;
             for (int lane = 0; lane < P; lane++) begin
-                if (out_mask[lane] && (out_base_col + lane < D_MODEL)) begin
-                    x_out[out_row][out_base_col + lane] <= out_data[lane];
+                if (out_grp * P + lane < D_MODEL) begin
+                    x_out[out_row][out_grp * P + lane] <= out_data[lane];
                 end
             end
         end
@@ -110,7 +131,7 @@ module tb_embedding #(
                  VOCAB_SIZE, SEQ_LEN, D_MODEL, P);
         $display("=================================================");
 
-        // embedding_layer latches the token_ids array on start
+        // token_ids stays stable for the whole run
         for (int i = 0; i < SEQ_LEN; i++)
             token_ids[i] = (VOCAB_AW)'(token_ids_mem[i]);
 
@@ -129,6 +150,7 @@ module tb_embedding #(
         if (!done) begin
             $fatal(1, "[FAIL] Timeout waiting for embedding done! (%0d cycles)", cyc_cnt);
         end
+        @(posedge clk);   // done is high with the last output group
 
         $display("embedding finished in %0d cycles with %0d output groups emitted.",
                  cyc_cnt, valid_groups);

@@ -40,9 +40,9 @@ See [`GPT_README.md`](GPT_README.md) for full architectural specifications, caus
 `rtl/gpt_decoder_top.sv` implements an end-to-end INT8 GPT Autoregressive Decoder:
 
 ```text
-Prompt Token IDs -> embedding_layer (single_token_en / full seq) -> BUF_A
- -> transformer_block, CAUSAL=1 (Layer 0, layer-folded + KV-cache append) -> BUF_B
- -> transformer_block, CAUSAL=1 (Layer 1, layer-folded + KV-cache append) -> BUF_A
+Prompt Token IDs -> embedding_layer (single_token_en / full seq) -> LayerNorm -> X RAM
+ -> transformer_block, CAUSAL=1 (Layer 0, layer-folded + KV-cache append) -> X RAM
+ -> transformer_block, CAUSAL=1 (Layer 1, layer-folded + KV-cache append)
  -> lm_head (1x64 . 64x512 projection + streaming argmax) -> next_token_id
  -> append to token_id_mem[cur_pos + 1], loop until MAX_GEN_LEN or EOS
 ```
@@ -61,9 +61,9 @@ See [`BERT_README.md`](BERT_README.md) for full architectural specifications, ma
 `rtl/bert_encoder_top.sv` implements an end-to-end INT8 BERT Transformer classifier:
 
 ```text
-32 Token IDs -> embedding_layer (Token+Pos ROM + LayerNorm) -> BUF_A
- -> transformer_block, CAUSAL=0 (Layer 0, full 32 tokens) -> BUF_B
- -> transformer_block, CAUSAL=0 (Layer 1, [CLS] row 0 optimization: 91.4% cycle reduction) -> BUF_A[0]
+32 Token IDs -> embedding_layer (Token+Pos ROM) -> LayerNorm -> X RAM
+ -> transformer_block, CAUSAL=0 (Layer 0, full 32 tokens) -> X RAM
+ -> transformer_block, CAUSAL=0 (Layer 1, [CLS] row 0 optimization: 88.8% cycle reduction) -> cls_vec
  -> classifier_head (dual INT32 dot products) -> {logit_neg, logit_pos, prediction}
 ```
 

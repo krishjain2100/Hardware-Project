@@ -53,9 +53,9 @@
 `define BERT_WO_MULT          17'sd35  // Output projection W_O dyadic multiplier
 `define BERT_WO_SHIFT         6'd14    // Output projection W_O shift
 
-// First LayerNorm & Residual 1:
-`define BERT_LN1_MULT         17'sd1   // LayerNorm 1 post_proc multiplier
-`define BERT_LN1_SHIFT        6'd8     // Cancels rsqrt Q8.8 scaling (2^8 = 256), leaving Q3.4 gamma scale 16.0
+// LayerNorm (one instance, shared by the embedding, LN1 and LN2):
+`define BERT_LN_MULT          17'sd1   // LayerNorm post_proc multiplier
+`define BERT_LN_SHIFT         6'd8     // Cancels rsqrt Q8.8 scaling (2^8 = 256), leaving Q3.4 gamma scale 16.0
 `define BERT_LN_EPSILON       1        // Variance stabilization epsilon
 
 // Feed-Forward Network (FFN):
@@ -64,9 +64,6 @@
 `define BERT_FC2_MULT         17'sd35  // W2 linear projection dyadic multiplier
 `define BERT_FC2_SHIFT        6'd14    // W2 linear projection shift
 
-// Second LayerNorm & Residual 2:
-`define BERT_LN2_MULT         17'sd1   // LayerNorm 2 post_proc multiplier
-`define BERT_LN2_SHIFT        6'd8     // Cancels rsqrt Q8.8 scaling (2^8 = 256), leaving Q3.4 gamma scale 16.0
 
 // ─── 5. Default Hex Memory ROM Tables ───────────────────────────────────────
 `define BERT_MEM_DIR               "mem/bert"

@@ -1,19 +1,21 @@
 // ============================================================================
 // ln_row_stage.sv
 //
-// One LayerNorm pass over a packed row buffer, as used twice per transformer
-// block (LN1 after attention, LN2 after the FFN). For each of num_rows rows:
-//   1. gather   : read the row's DM_GROUPS packed groups from the source RAM
+// The transformer's one LayerNorm and the sequencer that runs it row by row.
+// It serves three passes that never overlap: the embedding rows, LN1 after
+// attention and LN2 after the FFN. For each of num_rows rows:
+//   1. gather   : read the row's DM_GROUPS packed groups from the source
 //   2. normalize: run layernorm over the full D_MODEL-wide row
 //   3. scatter  : emit the normalized row one P-lane group per cycle (wr_*)
 //
 // Handshake with the parent FSM:
-//   clear  - pulse on the edge the parent enters its stage; resets the row and
+//   clear  - pulse on the edge the parent enters a pass; resets the row and
 //            group counters.
-//   en     - high while the parent is in its stage; the sequencer only steps
-//            while en is high.
+//   en     - high during a pass; the sequencer only steps while en is high.
 //   finish - combinational; high in the cycle that emits the last group of
-//            the last row, so the parent leaves its stage on that same edge.
+//            the last row, so the parent leaves its pass on that same edge.
+//   sel_embed, sel_ln2, layer_id - pick the pass's gamma/beta table (LN1 when
+//            neither select is high); stable during the pass.
 // ============================================================================
 `timescale 1ns / 1ps
 
@@ -24,17 +26,23 @@ module ln_row_stage #(
     parameter int AW         = 16,
     parameter logic signed [16:0] MULT  = 17'sd1,
     parameter logic        [5:0]  SHIFT = 6'd8,
-    parameter GAMMA_FILE     = "",
-    parameter BETA_FILE      = ""
+    parameter LN1_GAMMA_FILE   = "",
+    parameter LN1_BETA_FILE    = "",
+    parameter LN2_GAMMA_FILE   = "",
+    parameter LN2_BETA_FILE    = "",
+    parameter EMBED_GAMMA_FILE = "",
+    parameter EMBED_BETA_FILE  = ""
 )(
     input  logic                     clk,
     input  logic                     reset,
     input  logic                     clear,
     input  logic                     en,
+    input  logic                     sel_embed,
+    input  logic                     sel_ln2,
     input  logic                     layer_id,
     input  logic [15:0]              num_rows,
 
-    // source row buffer (synchronous read, one cycle latency)
+    // source rows (synchronous read, one cycle latency)
     output logic [AW-1:0]            rd_addr,
     input  logic [P-1:0][7:0]        rd_data,
 
@@ -61,6 +69,56 @@ module ln_row_stage #(
     logic [15:0] row_cnt, grp_cnt, wr_cnt;
     logic signed [D_MODEL-1:0][7:0] row_buf;
 
+    // ─── Learned gamma/beta tables, one set per pass ─────────────────────────
+    // Distributed: each lane reads only a few entries, and a registered read
+    // would otherwise be inferred as one block ROM per lane.
+    (* rom_style = "distributed" *) logic signed [7:0]  ln1_gamma   [0:NUM_LAYERS*D_MODEL-1];
+    (* rom_style = "distributed" *) logic signed [31:0] ln1_beta    [0:NUM_LAYERS*D_MODEL-1];
+    (* rom_style = "distributed" *) logic signed [7:0]  ln2_gamma   [0:NUM_LAYERS*D_MODEL-1];
+    (* rom_style = "distributed" *) logic signed [31:0] ln2_beta    [0:NUM_LAYERS*D_MODEL-1];
+    (* rom_style = "distributed" *) logic signed [7:0]  embed_gamma [0:D_MODEL-1];
+    (* rom_style = "distributed" *) logic signed [31:0] embed_beta  [0:D_MODEL-1];
+
+    initial begin
+        // Defaults: Q3.4 identity scaling (1.0 = 16) and zero bias (Q20.12)
+        for (int i = 0; i < NUM_LAYERS * D_MODEL; i++) begin
+            ln1_gamma[i] = 8'sd16;
+            ln1_beta[i]  = 32'sd0;
+            ln2_gamma[i] = 8'sd16;
+            ln2_beta[i]  = 32'sd0;
+        end
+        for (int i = 0; i < D_MODEL; i++) begin
+            embed_gamma[i] = 8'sd16;
+            embed_beta[i]  = 32'sd0;
+        end
+        if (LN1_GAMMA_FILE != "")   $readmemh(LN1_GAMMA_FILE,   ln1_gamma,   0, NUM_LAYERS * D_MODEL - 1);
+        if (LN1_BETA_FILE != "")    $readmemh(LN1_BETA_FILE,    ln1_beta,    0, NUM_LAYERS * D_MODEL - 1);
+        if (LN2_GAMMA_FILE != "")   $readmemh(LN2_GAMMA_FILE,   ln2_gamma,   0, NUM_LAYERS * D_MODEL - 1);
+        if (LN2_BETA_FILE != "")    $readmemh(LN2_BETA_FILE,    ln2_beta,    0, NUM_LAYERS * D_MODEL - 1);
+        if (EMBED_GAMMA_FILE != "") $readmemh(EMBED_GAMMA_FILE, embed_gamma, 0, D_MODEL - 1);
+        if (EMBED_BETA_FILE != "")  $readmemh(EMBED_BETA_FILE,  embed_beta,  0, D_MODEL - 1);
+    end
+
+    logic layer;
+    assign layer = layer_id && (NUM_LAYERS > 1);
+
+    logic signed [D_MODEL-1:0][7:0]  ln_gamma;
+    logic signed [D_MODEL-1:0][31:0] ln_beta;
+    always_comb begin
+        for (int i = 0; i < D_MODEL; i++) begin
+            if (sel_embed) begin
+                ln_gamma[i] = embed_gamma[i];
+                ln_beta[i]  = embed_beta[i];
+            end else if (sel_ln2) begin
+                ln_gamma[i] = ln2_gamma[(layer * D_MODEL) + i];
+                ln_beta[i]  = ln2_beta[(layer * D_MODEL) + i];
+            end else begin
+                ln_gamma[i] = ln1_gamma[(layer * D_MODEL) + i];
+                ln_beta[i]  = ln1_beta[(layer * D_MODEL) + i];
+            end
+        end
+    end
+
     // ─── LayerNorm over one full row ─────────────────────────────────────────
     logic                            ln_start;
     logic                            ln_out_valid;
@@ -68,16 +126,13 @@ module ln_row_stage #(
 
     layernorm #(
         .D(D_MODEL),
-        .P(D_MODEL),
-        .NUM_LAYERS(NUM_LAYERS),
         .MULT(MULT),
-        .SHIFT(SHIFT),
-        .GAMMA_FILE(GAMMA_FILE),
-        .BETA_FILE(BETA_FILE)
+        .SHIFT(SHIFT)
     ) u_ln (
         .clk, .reset, .start(ln_start),
-        .layer_id(layer_id),
         .in_data(row_buf),
+        .in_gamma(ln_gamma),
+        .in_beta(ln_beta),
         .out_valid(ln_out_valid),
         .out_data(ln_out_data),
         .busy(),
@@ -111,7 +166,7 @@ module ln_row_stage #(
                         rd_addr <= AW'(row_cnt * DM_GROUPS + grp_cnt);
                         sub     <= RD_WAIT;
                     end
-                    RD_WAIT: sub <= RD_CAPTURE;   // synchronous RAM latency
+                    RD_WAIT: sub <= RD_CAPTURE;   // synchronous read latency
                     RD_CAPTURE: begin
                         for (int l = 0; l < P; l++)
                             row_buf[grp_cnt * P + l] <= rd_data[l];

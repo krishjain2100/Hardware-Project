@@ -53,22 +53,22 @@ All model and hardware dimensions are power-of-two values chosen so that every l
 
 ---
 
-## 3. Top-Level Datapath & Ping-Pong Memory Architecture
+## 3. Top-Level Datapath & Memory Architecture
 
-The top-level wrapper ([`bert_encoder_top.sv`](rtl/bert_encoder_top.sv)) folds 2 logical encoder layers onto a single physical [`transformer_block.sv`](rtl/transformer_block.sv) using ping-pong activation buffers:
+The top-level wrapper ([`bert_encoder_top.sv`](rtl/bert_encoder_top.sv)) folds 2 logical encoder layers onto a single physical [`transformer_block.sv`](rtl/transformer_block.sv). The block's packed X RAM holds the current layer's input, and each layer's output is written straight back into it:
 
 ```
-[Token IDs] -> embedding_layer -> BUF_A (32x64)
-                                    |
-            +-----------------------+
+[Token IDs] -> embedding_layer -> shared LayerNorm -> X RAM (32x64)
+                                                        |
+            +-------------------------------------------+
             |
             v
-     transformer_block (Layer 0, full 32 tokens) -> BUF_B (32x64)
+     transformer_block (Layer 0, full 32 tokens) -> X RAM (32x64)
                                                  |
             +------------------------------------+
             |
             v
-     transformer_block (Layer 1, [CLS] row 0 only) -> BUF_A[0] (1x64)
+     transformer_block (Layer 1, [CLS] row 0 only) -> cls_vec (1x64)
                                                   |
             +-------------------------------------+
             |
@@ -78,10 +78,10 @@ The top-level wrapper ([`bert_encoder_top.sv`](rtl/bert_encoder_top.sv)) folds 2
 
 ### FSM State Machine:
 1. **`S_IDLE`**: Awaits `ap_start`.
-2. **`S_EMBED`**: Runs [`embedding_layer.sv`](rtl/embedding_layer.sv), writing initial $32 \times 64$ activations into `BUF_A`.
-3. **`S_ENC_L0_LD` $\to$ `S_ENC_L0`**: Streams `BUF_A` into `transformer_block` with `layer_id = 0` and `is_last_layer = 0`. Computes all 32 tokens and writes results into `BUF_B`.
-4. **`S_ENC_L1_LD` $\to$ `S_ENC_L1`**: Streams `BUF_B` into `transformer_block` with `layer_id = 1` and `is_last_layer = 1`. Computes keys/values for all 32 tokens, but only computes Queries, Softmax, FFN, and LayerNorms for **Row 0 (`[CLS]`)**.
-5. **`S_CLASSIFY`**: Passes Row 0 from `BUF_A` (`cls_vec`) into [`classifier_head.sv`](rtl/classifier_head.sv).
+2. **`S_EMBED`**: Reads [`embedding_layer.sv`](rtl/embedding_layer.sv) through the block's shared LayerNorm, writing the initial $32 \times 64$ activations into the X RAM.
+3. **`S_ENC_L0`**: Runs `transformer_block` with `layer_id = 0` and `is_last_layer = 0`. Computes all 32 tokens and writes the results into the X RAM.
+4. **`S_ENC_L1`**: Runs `transformer_block` with `layer_id = 1` and `is_last_layer = 1`. Computes keys/values for all 32 tokens, but only computes Queries, Softmax, FFN, and LayerNorms for **Row 0 (`[CLS]`)**, which is captured into `cls_vec`.
+5. **`S_CLASSIFY`**: Passes `cls_vec` into [`classifier_head.sv`](rtl/classifier_head.sv).
 6. **`S_DONE`**: Asserts `ap_done`, holding `prediction`, `logit_pos`, and `logit_neg`.
 
 ---
@@ -92,14 +92,14 @@ The top-level wrapper ([`bert_encoder_top.sv`](rtl/bert_encoder_top.sv)) folds 2
 * **ROM Lookups:**
   * `TOKEN_EMBED_ROM`: $2048 \times 64$ INT8 table initialized with `$readmemh("token_embed.mem", ...)`.
   * `POS_EMBED_ROM`: $32 \times 64$ INT8 table initialized with `$readmemh("pos_embed.mem", ...)`.
-* **Processing:** For each position $i \in [0, 31]$, reads `token_vec` and `pos_vec`, performs saturating signed addition (`token_vec[j] + pos_vec[j]`), and processes the row through an instantiated [`layernorm.sv`](rtl/layernorm.sv) ($D=64$) to output the normalized initial matrix $X$.
+* **Processing:** Read like a packed row RAM. For a position and group it returns the saturating sum `token_vec[j] + pos_vec[j]`. `transformer_block` reads it row by row through its shared LayerNorm ($D=64$) to produce the normalized $32 \times 64$ matrix $X$.
 
 ### 4.2 Reusable Physical Transformer Block ([`transformer_block.sv`](rtl/transformer_block.sv), `CAUSAL=0`)
 Contains the full BERT-style encoder datapath:
 * **Multi-Head Self-Attention ([`mhsa_core.sv`](rtl/mhsa_core.sv)):** 4 parallel [`attention_core.sv`](rtl/attention_core.sv) heads computing $Q, K, V$, scaled dot-product attention scores ($S = Q K^T \ggg 2$), LUT-based [`softmax.sv`](rtl/softmax.sv), and value projection ($O = A V$), followed by output projection $W_O$.
-* **Residual Connection 1 & LayerNorm 1 ([`layernorm.sv`](rtl/layernorm.sv)):** Element-wise addition $X + \text{Attn}(X)$ saturated to INT8 and normalized.
+* **Residual Connection 1 & LayerNorm 1 ([`ln_row_stage.sv`](rtl/ln_row_stage.sv)):** Element-wise addition $X + \text{Attn}(X)$ saturated to INT8 and normalized by the shared [`layernorm.sv`](rtl/layernorm.sv).
 * **Feed-Forward Network ([`ffn_core.sv`](rtl/ffn_core.sv)):** Two-stage MLP with intermediate dimension $d_{ff} = 256$, utilizing [`packedRelu.sv`](rtl/packedRelu.sv).
-* **Residual Connection 2 & LayerNorm 2 ([`layernorm.sv`](rtl/layernorm.sv)):** Final addition $X_{\text{mid}} + \text{FFN}(X_{\text{mid}})$ and normalization.
+* **Residual Connection 2 & LayerNorm 2 ([`ln_row_stage.sv`](rtl/ln_row_stage.sv)):** Final addition $X_{\text{mid}} + \text{FFN}(X_{\text{mid}})$ and normalization by the same shared LayerNorm.
 
 ### 4.3 Classification Head ([`classifier_head.sv`](rtl/classifier_head.sv))
 * **Input:** Final $1 \times 64$ INT8 vector for `[CLS]` token (Row 0 of Layer 1).
@@ -126,19 +126,17 @@ Because sentiment classification only depends on the final representation of the
 ================================================================================
    SST-2 INFERENCE SUMMARY & BENCHMARK REPORT
 ================================================================================
-Phase 1: Embedding Layer Execution:            867 cycles
-Phase 2: Layer 0 Input Buffer Load:           2048 cycles
-Phase 3: Layer 0 Encoder Block (Full 32):    84956 cycles
-Phase 4: Layer 1 Input Buffer Load:           2048 cycles
-Phase 5: Layer 1 Encoder Block ([CLS] Opt):   7301 cycles
-Phase 6: Classifier Head Execution:              5 cycles
+Phase 1: Embedding Layer Execution:            899 cycles
+Phase 2: Layer 0 Encoder Block (Full 32):    51499 cycles
+Phase 3: Layer 1 Encoder Block ([CLS] Opt):   5743 cycles
+Phase 4: Classifier Head Execution:              6 cycles
 --------------------------------------------------------------------------------
-TOTAL INFERENCE LATENCY:                     97232 cycles
+TOTAL INFERENCE LATENCY:                     58154 cycles
 ================================================================================
 >>> [CLS] OPTIMIZATION BENCHMARK VERIFICATION <<<
-  Layer 0 Compute (32 tokens): 84956 cycles
-  Layer 1 Compute ([CLS] only): 7301 cycles
-  Cycles Saved on Layer 1:      77655 cycles (91.4% reduction!)
+  Layer 0 Compute (32 tokens): 51499 cycles
+  Layer 1 Compute ([CLS] only): 5743 cycles
+  Cycles Saved on Layer 1:      45756 cycles (88.8% reduction!)
   [VERIFIED] Layer 1 executed significantly faster than Layer 0 due to [CLS] skip!
 --------------------------------------------------------------------------------
 FINAL SENTIMENT PREDICTION:
@@ -147,7 +145,27 @@ FINAL SENTIMENT PREDICTION:
   Predicted Class:     1 -> POSITIVE SENTIMENT (1)
 ================================================================================
 ```
-The `[CLS]` optimization achieves a **91.4% cycle reduction** on Layer 1, cutting total inference time by nearly half.
+The `[CLS]` optimization achieves a **88.8% cycle reduction** on Layer 1, cutting total inference time by nearly half.
+
+### Final Results
+
+| Resource | Used | % of `xcu250` |
+|---|---:|---:|
+| LUT | 73,334 | 4.24% |
+| FF | 32,658 | 0.94% |
+| BRAM tiles | 116 | 4.32% |
+| DSP | 512 | 4.17% |
+
+| Metric | At 100 MHz | At estimated Fmax (181.2 MHz) |
+|---|---:|---:|
+| Cycles per inference | 58,149 | 58,149 |
+| Latency | 0.581 ms | 0.321 ms |
+| Throughput, one copy | 1,720 inferences/s | 3,117 inferences/s |
+| Throughput, 23 copies | 39,554 inferences/s | 71,681 inferences/s |
+
+Vectorless power estimate: 4.325 W for one copy. Multi-copy figures are resource-limit projections, not routed multi-copy measurements.
+
+Post-synthesis on `xcu250-figd2104-2L-e`, Vivado 2022.1, 10 ns clock, `P = 16`. Timing is met with WNS +4.482 ns, an estimated Fmax of **181.2 MHz**. This has not been place-and-routed, so routed Fmax will be lower. Step-by-step history is in [`Transformer_Optimizations.md`](../Transformer_Optimizations.md).
 
 ---
 

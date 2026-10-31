@@ -50,10 +50,10 @@ module mhsa_core #(
     input  logic is_causal     = 1'b0,
     input  logic [15:0] cur_pos = 16'd0,
 
-    // ── Input: write X (SEQ_LEN × D_MODEL, signed int8) ───────────────────
-    input  logic        x_we,
-    input  logic [15:0] x_waddr,
-    input  logic signed [7:0] x_wdata,
+    // ── Input: X (SEQ_LEN × D_MODEL, signed int8) in packed rows, one-cycle read.
+    // The heads read it while they run; afterwards x_raddr follows out_addr.
+    output logic [15:0]       x_raddr,
+    input  logic [P-1:0][7:0] x_rdata,
 
     // ── Output: final projected encoder representation Y (SEQ_LEN × D_MODEL) ──
     output logic                      out_valid,
@@ -92,11 +92,10 @@ logic [NUM_HEADS-1:0] head_start;
 logic [NUM_HEADS-1:0] head_out_valid;
 logic [15:0]          head_out_row      [NUM_HEADS-1:0];
 logic [15:0]          head_out_base_col [NUM_HEADS-1:0];
-logic [P-1:0]         head_out_mask     [NUM_HEADS-1:0];
 logic signed [P-1:0][7:0]  head_out_data_q [NUM_HEADS-1:0];
-logic [NUM_HEADS-1:0] head_busy;
 logic [NUM_HEADS-1:0] head_done;
 logic [NUM_HEADS-1:0] head_done_latched;
+logic [15:0]          head_x_raddr      [NUM_HEADS-1:0];
 
 generate
     for (genvar h = 0; h < NUM_HEADS; h++) begin : gen_heads
@@ -126,19 +125,30 @@ generate
             .kv_cache_en(kv_cache_en),
             .is_causal(is_causal),
             .cur_pos(cur_pos),
-            .x_we(x_we && (state == IDLE)),
-            .x_waddr(x_waddr),
-            .x_wdata(x_wdata),
+            .x_raddr(head_x_raddr[h]),
+            .x_rdata(x_rdata),
             .out_valid(head_out_valid[h]),
             .out_row(head_out_row[h]),
             .out_base_col(head_out_base_col[h]),
-            .out_mask(head_out_mask[h]),
+            .out_mask(),
             .out_data_q(head_out_data_q[h]),
-            .busy(head_busy[h]),
+            .busy(),
             .done(head_done[h])
         );
     end
 endgenerate
+
+// All heads start together with identical dimensions, so they always request
+// the same X row and head 0's address serves them all.
+assign x_raddr = (state == ATTN_HEADS) ? head_x_raddr[0] : 16'(out_addr);
+
+// synthesis translate_off
+always @(posedge clk)
+    if (state == ATTN_HEADS)
+        for (int h = 1; h < NUM_HEADS; h++)
+            if (head_x_raddr[h] !== head_x_raddr[0])
+                $error("mhsa_core: head %0d reads X row %0d, head 0 reads %0d", h, head_x_raddr[h], head_x_raddr[0]);
+// synthesis translate_on
 
 // ─── Concatenation Buffer (stores concatenated heads O_concat) ────────────────
 logic [AW-1:0] concat_raddr;

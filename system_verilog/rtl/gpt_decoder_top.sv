@@ -36,14 +36,12 @@ module gpt_decoder_top #(
     parameter int                 SCALE_SHIFT  = `GPT_SCALE_SHIFT,
     parameter logic signed [16:0] WO_MULT      = `GPT_WO_MULT,
     parameter logic        [5:0]  WO_SHIFT     = `GPT_WO_SHIFT,
-    parameter logic signed [16:0] LN1_MULT     = `GPT_LN1_MULT,
-    parameter logic        [5:0]  LN1_SHIFT    = `GPT_LN1_SHIFT,
+    parameter logic signed [16:0] LN_MULT      = `GPT_LN_MULT,
+    parameter logic        [5:0]  LN_SHIFT     = `GPT_LN_SHIFT,
     parameter logic signed [16:0] FC1_MULT     = `GPT_FC1_MULT,
     parameter logic        [5:0]  FC1_SHIFT    = `GPT_FC1_SHIFT,
     parameter logic signed [16:0] FC2_MULT     = `GPT_FC2_MULT,
     parameter logic        [5:0]  FC2_SHIFT    = `GPT_FC2_SHIFT,
-    parameter logic signed [16:0] LN2_MULT     = `GPT_LN2_MULT,
-    parameter logic        [5:0]  LN2_SHIFT    = `GPT_LN2_SHIFT,
     // Memory hex files
     parameter TOKEN_EMBED_FILE    = `GPT_TOKEN_EMBED_FILE,
     parameter POS_EMBED_FILE      = `GPT_POS_EMBED_FILE,
@@ -89,25 +87,16 @@ module gpt_decoder_top #(
     output logic                      ap_done
 );
 
-    localparam int TOTAL_ELEMENTS = SEQ_LEN * D_MODEL;
-    localparam int AW             = 16;
-    localparam int DM_GROUPS      = (D_MODEL + P - 1) / P;
-    localparam int BUF_DEPTH      = SEQ_LEN * DM_GROUPS;
-    localparam int BUF_AW         = (BUF_DEPTH > 1) ? $clog2(BUF_DEPTH) : 1;
-
     typedef enum logic [3:0] {
         S_IDLE        = 4'd0,
         S_INIT_POS    = 4'd1,
         S_EMBED       = 4'd2,
-        S_DEC_L0_LD   = 4'd3,
-        S_DEC_L0      = 4'd4,
-        S_DEC_L1_LD   = 4'd5,
-        S_DEC_L1      = 4'd6,
-        S_LM_HEAD_LD  = 4'd7,
-        S_LM_HEAD     = 4'd8,
-        S_STEP_TOKEN  = 4'd9,
-        S_ADVANCE_POS = 4'd10,
-        S_DONE        = 4'd11
+        S_DEC_L0      = 4'd3,
+        S_DEC_L1      = 4'd4,
+        S_LM_HEAD     = 4'd5,
+        S_STEP_TOKEN  = 4'd6,
+        S_ADVANCE_POS = 4'd7,
+        S_DONE        = 4'd8
     } top_state_t;
 
     top_state_t state;
@@ -124,33 +113,10 @@ module gpt_decoder_top #(
 
     assign cur_pos_out = cur_pos;
 
-    // ─── Ping-Pong Activation Buffers (BUF_A & BUF_B) ───────────────────────
-    logic                      buf_a_we, buf_b_we;
-    logic [BUF_AW-1:0]         buf_a_addr, buf_b_addr;
-    logic signed [P-1:0][7:0]  buf_a_row_in, buf_b_row_in;
-    logic signed [P-1:0][7:0]  buf_a_row_out, buf_b_row_out;
-
-    packed_row_ram #(
-        .ELEMENT_WIDTH(8), .P(P), .NUM_ROWS(BUF_DEPTH), .ADDR_WIDTH(BUF_AW)
-    ) u_buf_a (
-        .clk(clk), .we(buf_a_we), .row_addr(buf_a_addr),
-        .row_in(buf_a_row_in), .row_out(buf_a_row_out)
-    );
-
-    packed_row_ram #(
-        .ELEMENT_WIDTH(8), .P(P), .NUM_ROWS(BUF_DEPTH), .ADDR_WIDTH(BUF_AW)
-    ) u_buf_b (
-        .clk(clk), .we(buf_b_we), .row_addr(buf_b_addr),
-        .row_in(buf_b_row_in), .row_out(buf_b_row_out)
-    );
-
-    // ─── Module 1: Embedding Layer ──────────────────────────────────────────
-    logic                      embed_start, embed_busy, embed_done;
-    logic                      embed_single_token;
-    logic                      embed_out_valid;
-    logic [15:0]               embed_out_row, embed_out_base_col;
-    logic [P-1:0]              embed_out_mask;
-    logic signed [P-1:0][7:0]  embed_out_data;
+    // ─── Module 1: Embedding ROMs ───────────────────────────────────────────
+    logic                      embed_start;
+    logic [15:0]               embed_rd_addr;
+    logic signed [P-1:0][7:0]  embed_rd_data;
 
     embedding_layer #(
         .VOCAB_SIZE(VOCAB_SIZE),
@@ -158,38 +124,23 @@ module gpt_decoder_top #(
         .D_MODEL(D_MODEL),
         .P(P),
         .VOCAB_AW(VOCAB_AW),
-        .LN_MULT(LN1_MULT),
-        .LN_SHIFT(LN1_SHIFT),
         .TOKEN_EMBED_FILE(TOKEN_EMBED_FILE),
-        .POS_EMBED_FILE(POS_EMBED_FILE),
-        .LN_GAMMA_FILE(EMBED_LN_GAMMA_FILE),
-        .LN_BETA_FILE(EMBED_LN_BETA_FILE)
+        .POS_EMBED_FILE(POS_EMBED_FILE)
     ) u_embed (
         .clk(clk),
-        .reset(reset),
-        .start(embed_start),
-        .single_token_en(embed_single_token),
+        .single_token_en(kv_cache_en),
         .cur_pos(cur_pos),
         .token_ids(gen_token_ids),
-        .out_valid(embed_out_valid),
-        .out_row(embed_out_row),
-        .out_base_col(embed_out_base_col),
-        .out_mask(embed_out_mask),
-        .out_data(embed_out_data),
-        .busy(embed_busy),
-        .embed_done(embed_done)
+        .rd_addr(embed_rd_addr),
+        .rd_data(embed_rd_data)
     );
 
     // ─── Module 2: Single Reused Physical Decoder Block ─────────────────────
     logic                      dec_start, dec_busy, dec_done;
     logic                      dec_layer_id;
-    logic                      dec_x_we;
-    logic [15:0]               dec_x_waddr;
-    logic signed [7:0]         dec_x_wdata;
 
     logic                      dec_out_valid;
     logic [15:0]               dec_out_row, dec_out_base_col;
-    logic [P-1:0]              dec_out_mask;
     logic signed [P-1:0][7:0]  dec_out_data_q;
 
     transformer_block #(
@@ -207,14 +158,12 @@ module gpt_decoder_top #(
         .SCALE_SHIFT(SCALE_SHIFT),
         .WO_MULT(WO_MULT),
         .WO_SHIFT(WO_SHIFT),
-        .LN1_MULT(LN1_MULT),
-        .LN1_SHIFT(LN1_SHIFT),
+        .LN_MULT(LN_MULT),
+        .LN_SHIFT(LN_SHIFT),
         .FC1_MULT(FC1_MULT),
         .FC1_SHIFT(FC1_SHIFT),
         .FC2_MULT(FC2_MULT),
         .FC2_SHIFT(FC2_SHIFT),
-        .LN2_MULT(LN2_MULT),
-        .LN2_SHIFT(LN2_SHIFT),
         .WQ_FILE(WQ_FILE),
         .WK_FILE(WK_FILE),
         .WV_FILE(WV_FILE),
@@ -226,22 +175,24 @@ module gpt_decoder_top #(
         .W2_FILE(W2_FILE),
         .B2_FILE(B2_FILE),
         .LN2_GAMMA_FILE(LN2_GAMMA_FILE),
-        .LN2_BETA_FILE(LN2_BETA_FILE)
+        .LN2_BETA_FILE(LN2_BETA_FILE),
+        .EMBED_LN_GAMMA_FILE(EMBED_LN_GAMMA_FILE),
+        .EMBED_LN_BETA_FILE(EMBED_LN_BETA_FILE)
     ) u_decoder (
         .clk(clk),
         .reset(reset),
         .start(dec_start),
+        .embed_start(embed_start),
+        .embed_rd_addr(embed_rd_addr),
+        .embed_rd_data(embed_rd_data),
         .layer_id(dec_layer_id),
         .is_last_layer(1'b0),
         .kv_cache_en(kv_cache_en),
         .cur_pos(cur_pos),
-        .x_we(dec_x_we),
-        .x_waddr(dec_x_waddr),
-        .x_wdata(dec_x_wdata),
         .out_valid(dec_out_valid),
         .out_row(dec_out_row),
         .out_base_col(dec_out_base_col),
-        .out_mask(dec_out_mask),
+        .out_mask(),
         .out_data_q(dec_out_data_q),
         .busy(dec_busy),
         .done(dec_done)
@@ -249,11 +200,7 @@ module gpt_decoder_top #(
 
     // ─── Module 3: Language Model Head (LM Head) ────────────────────────────
     logic                      lm_start, lm_busy, lm_done;
-    logic                      lm_x_we;
-    logic [15:0]               lm_x_waddr;
-    logic signed [7:0]         lm_x_wdata;
     logic [15:0]               next_token_id;
-    logic signed [31:0]        best_logit;
 
     assign last_gen_token = next_token_id;
 
@@ -267,58 +214,16 @@ module gpt_decoder_top #(
         .clk(clk),
         .reset(reset),
         .start(lm_start),
-        .in_valid(1'b0),
-        .in_data('0),
-        .x_we(lm_x_we),
-        .x_waddr(lm_x_waddr),
-        .x_wdata(lm_x_wdata),
+        // The last layer's row for this token is the head's input
+        .x_we((state == S_DEC_L1) && dec_out_valid && (dec_out_row == (kv_cache_en ? 16'd0 : cur_pos))),
+        .x_base(dec_out_base_col),
+        .x_wdata(dec_out_data_q),
         .next_token_id(next_token_id),
-        .best_logit(best_logit),
+        .best_logit(),
         .out_valid(),
         .busy(lm_busy),
         .done(lm_done)
     );
-
-    // ─── Loading Counters & Datapath Control ────────────────────────────────
-    logic [15:0] ld_cnt;
-    logic        ld_row_ready;
-    logic [15:0] active_elements;
-    assign active_elements = kv_cache_en ? 16'(D_MODEL) : 16'(TOTAL_ELEMENTS);
-
-    // Store one complete P-lane activation group per RAM word. Reads remain
-    // synchronous; ld_row_ready inserts the required read cycle before lanes
-    // are serialized into the decoder and LM-head scalar write interfaces.
-    always_comb begin
-        buf_a_we     = 1'b0;
-        buf_a_addr   = BUF_AW'(ld_cnt / P);
-        buf_a_row_in = '0;
-        buf_b_we     = 1'b0;
-        buf_b_addr   = BUF_AW'(ld_cnt / P);
-        buf_b_row_in = '0;
-
-        if (state == S_LM_HEAD_LD) begin
-            if (kv_cache_en)
-                buf_a_addr = BUF_AW'(ld_cnt / P);
-            else
-                buf_a_addr = BUF_AW'(((cur_pos * D_MODEL) + ld_cnt) / P);
-        end
-
-        if ((state == S_EMBED) && embed_out_valid) begin
-            buf_a_we     = 1'b1;
-            buf_a_addr   = BUF_AW'((embed_out_row * DM_GROUPS) + (embed_out_base_col / P));
-            buf_a_row_in = embed_out_data;
-        end else if ((state == S_DEC_L1) && dec_out_valid) begin
-            buf_a_we     = 1'b1;
-            buf_a_addr   = BUF_AW'((dec_out_row * DM_GROUPS) + (dec_out_base_col / P));
-            buf_a_row_in = dec_out_data_q;
-        end
-
-        if ((state == S_DEC_L0) && dec_out_valid) begin
-            buf_b_we     = 1'b1;
-            buf_b_addr   = BUF_AW'((dec_out_row * DM_GROUPS) + (dec_out_base_col / P));
-            buf_b_row_in = dec_out_data_q;
-        end
-    end
 
     // Cycle benchmark counter
     always_ff @(posedge clk) begin
@@ -337,25 +242,14 @@ module gpt_decoder_top #(
             max_gen_len_reg  <= 16'(SEQ_LEN);
             cur_pos          <= 16'd0;
             embed_start      <= 1'b0;
-            embed_single_token <= 1'b0;
             dec_start        <= 1'b0;
             dec_layer_id     <= 1'b0;
-            dec_x_we         <= 1'b0;
-            dec_x_waddr      <= '0;
-            dec_x_wdata      <= '0;
             lm_start         <= 1'b0;
-            lm_x_we          <= 1'b0;
-            lm_x_waddr       <= '0;
-            lm_x_wdata       <= '0;
-            ld_cnt           <= '0;
-            ld_row_ready     <= 1'b0;
             gen_tokens_count <= '0;
         end else begin
             embed_start <= 1'b0;
             dec_start   <= 1'b0;
-            dec_x_we    <= 1'b0;
             lm_start    <= 1'b0;
-            lm_x_we     <= 1'b0;
 
             case (state)
                 S_IDLE: begin
@@ -380,49 +274,23 @@ module gpt_decoder_top #(
                 end
 
                 S_INIT_POS, S_ADVANCE_POS: begin
-                    embed_single_token <= kv_cache_en;
                     embed_start        <= 1'b1;
                     state              <= S_EMBED;
                 end
 
                 S_EMBED: begin
-                    if (embed_done) begin
-                        ld_cnt <= '0;
-                        ld_row_ready <= 1'b0;
-                        state  <= S_DEC_L0_LD;
-                    end
-                end
-
-                S_DEC_L0_LD, S_DEC_L1_LD: begin
-                    // Layer 0 reads BUF_A, layer 1 reads BUF_B
-                    if (!ld_row_ready) begin
-                        ld_row_ready <= 1'b1;
-                    end else begin
-                        dec_x_we    <= 1'b1;
-                        dec_x_waddr <= ld_cnt;
-                        dec_x_wdata <= (state == S_DEC_L1_LD) ? buf_b_row_out[ld_cnt % P]
-                                                              : buf_a_row_out[ld_cnt % P];
-
-                        if (ld_cnt + 1 < active_elements) begin
-                            ld_cnt <= ld_cnt + 1'b1;
-                            if (((ld_cnt + 1) % P) == 0)
-                                ld_row_ready <= 1'b0;
-                        end else begin
-                            ld_cnt       <= '0;
-                            ld_row_ready <= 1'b0;
-                            dec_layer_id <= (state == S_DEC_L1_LD);
-                            dec_start    <= 1'b1;
-                            if (state == S_DEC_L1_LD) state <= S_DEC_L1;
-                            else                      state <= S_DEC_L0;
-                        end
+                    if (dec_done) begin
+                        dec_layer_id <= 1'b0;
+                        dec_start    <= 1'b1;
+                        state        <= S_DEC_L0;
                     end
                 end
 
                 S_DEC_L0: begin
                     if (dec_done && !dec_busy) begin
-                        ld_cnt <= '0;
-                        ld_row_ready <= 1'b0;
-                        state  <= S_DEC_L1_LD;
+                        dec_layer_id <= 1'b1;
+                        dec_start    <= 1'b1;
+                        state        <= S_DEC_L1;
                     end
                 end
 
@@ -433,30 +301,8 @@ module gpt_decoder_top #(
                             cur_pos <= cur_pos + 1'b1;
                             state   <= S_ADVANCE_POS;
                         end else begin
-                            ld_cnt <= '0;
-                            ld_row_ready <= 1'b0;
-                            state  <= S_LM_HEAD_LD;
-                        end
-                    end
-                end
-
-                S_LM_HEAD_LD: begin
-                    if (!ld_row_ready) begin
-                        ld_row_ready <= 1'b1;
-                    end else begin
-                        lm_x_we    <= 1'b1;
-                        lm_x_waddr <= ld_cnt;
-                        lm_x_wdata <= buf_a_row_out[ld_cnt % P];
-
-                        if (ld_cnt + 1 < 16'(D_MODEL)) begin
-                            ld_cnt <= ld_cnt + 1'b1;
-                            if (((ld_cnt + 1) % P) == 0)
-                                ld_row_ready <= 1'b0;
-                        end else begin
-                            ld_cnt       <= '0;
-                            ld_row_ready <= 1'b0;
-                            lm_start     <= 1'b1;
-                            state        <= S_LM_HEAD;
+                            lm_start <= 1'b1;
+                            state    <= S_LM_HEAD;
                         end
                     end
                 end
@@ -491,10 +337,7 @@ module gpt_decoder_top #(
                     end
                 end
 
-                default: begin
-                    state        <= S_IDLE;
-                    ld_row_ready <= 1'b0;
-                end
+                default: state <= S_IDLE;
             endcase
         end
     end

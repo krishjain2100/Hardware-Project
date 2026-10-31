@@ -24,14 +24,10 @@ module lm_head #(
     input  logic                      reset,
     input  logic                      start,
 
-    // Token representation input vector (D_MODEL signed INT8 elements)
-    input  logic                      in_valid,
-    input  logic signed [D_MODEL-1:0][7:0] in_data,
-
-    // Byte-write interface for loading X
+    // X, one P-lane group per write (x_base = index of the group's first element)
     input  logic                      x_we,
-    input  logic [15:0]               x_waddr,
-    input  logic signed [7:0]         x_wdata,
+    input  logic [15:0]               x_base,
+    input  logic signed [P-1:0][7:0]  x_wdata,
 
     // Output prediction
     output logic [15:0]               next_token_id,
@@ -44,16 +40,16 @@ module lm_head #(
     localparam int VOCAB_GROUPS = (VOCAB_SIZE + P - 1) / P;
     localparam int W_LM_DEPTH   = VOCAB_GROUPS * D_MODEL;
     localparam int AW           = 16;
+    localparam int LP           = (P > 1) ? $clog2(P) : 1;
 
     // ─── Input Token Vector Storage ─────────────────────────────────────────
     logic signed [7:0] x_reg [0:D_MODEL-1];
 
     always_ff @(posedge clk) begin
-        if (x_we && (x_waddr < D_MODEL)) begin
-            x_reg[x_waddr] <= x_wdata;
-        end else if (in_valid) begin
-            for (int i = 0; i < D_MODEL; i++) begin
-                x_reg[i] <= in_data[i];
+        if (x_we) begin
+            for (int l = 0; l < P; l++) begin
+                if ((x_base >> LP) * P + l < D_MODEL)
+                    x_reg[(x_base >> LP) * P + l] <= x_wdata[l];
             end
         end
     end
@@ -120,8 +116,6 @@ module lm_head #(
     // Groups always start at a multiple of P, so lane l reads entry
     // grp*P + l: each lane's bias is a small function of the group index
     // instead of a full VOCAB_SIZE-way mux on mm_c_base + l.
-    localparam int LP = (P > 1) ? $clog2(P) : 1;
-
     logic                      s1_valid;
     logic [15:0]               s1_base;
     logic [P-1:0]              s1_ok;
@@ -189,7 +183,7 @@ module lm_head #(
 
             case (state)
                 IDLE: begin
-                    if (start || in_valid) begin
+                    if (start) begin
                         state       <= COMPUTE;
                         mm_start    <= 1'b1;
                         busy        <= 1'b1;

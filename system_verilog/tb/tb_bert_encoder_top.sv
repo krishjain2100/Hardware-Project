@@ -7,7 +7,7 @@
 //   1. Initialization of on-chip ROMs via .mem files.
 //   2. Ingestion of a 32-token sequence (index 0 is [CLS]).
 //   3. Precise tracking of top-level FSM transitions:
-//        S_IDLE -> S_EMBED -> S_ENC_L0_LD -> S_ENC_L0 -> S_ENC_L1_LD -> S_ENC_L1 -> S_CLASSIFY -> S_DONE
+//        S_IDLE -> S_EMBED -> S_ENC_L0 -> S_ENC_L1 -> S_CLASSIFY -> S_DONE
 //   4. Cycle counting for Layer 0 vs Layer 1.
 //   5. Verifies that Layer 1 executes significantly fewer cycles than Layer 0
 //      due to the [CLS] last-layer optimization (skipping rows 1..N-1).
@@ -101,9 +101,7 @@ module tb_bert_encoder_top #(
     // ─── Cycle & Phase Tracking ─────────────────────────────────────────────
     int total_cycles;
     int embed_start_cyc, embed_cycles;
-    int l0_ld_start_cyc, l0_ld_cycles;
     int l0_start_cyc,    l0_cycles;
-    int l1_ld_start_cyc, l1_ld_cycles;
     int l1_start_cyc,    l1_cycles;
     int cls_start_cyc,   cls_cycles;
 
@@ -126,27 +124,17 @@ module tb_bert_encoder_top #(
                     end
                     3'd2: begin
                         embed_cycles = total_cycles - embed_start_cyc;
-                        $display("[Cycle %0d] FSM -> S_ENC_L0_LD: Loading BUF_A -> Layer 0 (%0d cycles)", total_cycles, embed_cycles);
-                        $display("  DEBUG BUF_A packed row 0 = %h", dut.u_buf_a.myBram.memory[0]);
-                        l0_ld_start_cyc = total_cycles;
-                    end
-                    3'd3: begin
-                        l0_ld_cycles = total_cycles - l0_ld_start_cyc;
-                        $display("[Cycle %0d] FSM -> S_ENC_L0: Running Physical Encoder Block (Layer 0, full 32 rows)...", total_cycles);
+                        $display("[Cycle %0d] FSM -> S_ENC_L0: Running Physical Encoder Block (Layer 0, full 32 rows; embedding took %0d cycles)...", total_cycles, embed_cycles);
+                        $display("  DEBUG X packed row 0 = %h", dut.u_encoder.u_x.myBram.memory[0]);
                         l0_start_cyc = total_cycles;
                     end
-                    3'd4: begin
+                    3'd3: begin
                         l0_cycles = total_cycles - l0_start_cyc;
-                        $display("[Cycle %0d] FSM -> S_ENC_L1_LD: Loading BUF_B -> Layer 1 (Layer 0 took %0d cycles)...", total_cycles, l0_cycles);
-                        $display("  DEBUG BUF_B packed row 0 = %h", dut.u_buf_b.myBram.memory[0]);
-                        l1_ld_start_cyc = total_cycles;
-                    end
-                    3'd5: begin
-                        l1_ld_cycles = total_cycles - l1_ld_start_cyc;
-                        $display("[Cycle %0d] FSM -> S_ENC_L1: Running Layer 1 with [CLS] LAST-LAYER OPTIMIZATION (Row 0 only)...", total_cycles);
+                        $display("[Cycle %0d] FSM -> S_ENC_L1: Running Layer 1 with [CLS] LAST-LAYER OPTIMIZATION (Row 0 only; Layer 0 took %0d cycles)...", total_cycles, l0_cycles);
+                        $display("  DEBUG X packed row 0 = %h", dut.u_encoder.u_x.myBram.memory[0]);
                         l1_start_cyc = total_cycles;
                     end
-                    3'd6: begin
+                    3'd4: begin
                         l1_cycles = total_cycles - l1_start_cyc;
                         $display("[Cycle %0d] FSM -> S_CLASSIFY: Terminal Classifier Head (Layer 1 took %0d cycles)...", total_cycles, l1_cycles);
                         $display("  DEBUG: cls_vec[0..7] = %0d, %0d, %0d, %0d, %0d, %0d, %0d, %0d",
@@ -161,7 +149,7 @@ module tb_bert_encoder_top #(
 `endif
                         cls_start_cyc = total_cycles;
                     end
-                    3'd7: begin
+                    3'd5: begin
                         cls_cycles = total_cycles - cls_start_cyc;
                         $display("[Cycle %0d] FSM -> S_DONE: Complete SST-2 Inference Finished!", total_cycles);
                     end
@@ -231,11 +219,9 @@ module tb_bert_encoder_top #(
         $display("   SST-2 INFERENCE SUMMARY & BENCHMARK REPORT");
         $display("================================================================================");
         $display("Phase 1: Embedding Layer Execution:         %6d cycles", embed_cycles);
-        $display("Phase 2: Layer 0 Input Buffer Load:         %6d cycles", l0_ld_cycles);
-        $display("Phase 3: Layer 0 Encoder Block (Full 32):   %6d cycles", l0_cycles);
-        $display("Phase 4: Layer 1 Input Buffer Load:         %6d cycles", l1_ld_cycles);
-        $display("Phase 5: Layer 1 Encoder Block ([CLS] Opt): %6d cycles", l1_cycles);
-        $display("Phase 6: Classifier Head Execution:         %6d cycles", cls_cycles);
+        $display("Phase 2: Layer 0 Encoder Block (Full 32):   %6d cycles", l0_cycles);
+        $display("Phase 3: Layer 1 Encoder Block ([CLS] Opt): %6d cycles", l1_cycles);
+        $display("Phase 4: Classifier Head Execution:         %6d cycles", cls_cycles);
         $display("--------------------------------------------------------------------------------");
         $display("TOTAL INFERENCE LATENCY:                    %6d cycles", total_cycles);
         $display("================================================================================");

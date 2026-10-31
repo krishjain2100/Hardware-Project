@@ -4,7 +4,8 @@ module packed_row_ram_2r #(
     parameter int ELEMENT_WIDTH = 8,
     parameter int P = 16,
     parameter int NUM_ROWS = 8,
-    parameter int ADDR_WIDTH = (NUM_ROWS > 1) ? $clog2(NUM_ROWS) : 1
+    parameter int ADDR_WIDTH = (NUM_ROWS > 1) ? $clog2(NUM_ROWS) : 1,
+    parameter INIT_FILE = ""
 )(
     input logic clk,
     input logic we,
@@ -21,6 +22,7 @@ module packed_row_ram_2r #(
 
     initial begin
         for (int i = 0; i < NUM_ROWS; i++) memory[i] = '0;
+        if (INIT_FILE != "") $readmemh(INIT_FILE, memory);
     end
 
     always_ff @(posedge clk) begin

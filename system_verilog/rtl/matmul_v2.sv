@@ -27,6 +27,8 @@ module matmul_v2 #(
     // presented to the A memory on this cycle.
     output logic a_issue,
     output logic a_advance_row,
+    // The output group being reduced is the row's last
+    output logic a_last_group,
     // A data for the current row can be requested; ISSUE waits while low
     input logic a_ready,
 
@@ -80,6 +82,7 @@ module matmul_v2 #(
     assign a_addr = a_rbase + j;
     assign a_col = j;
     assign a_issue = (state == ISSUE) && a_ready;
+    assign a_last_group = (cb + P >= n_r);
     assign a_advance_row = a_issue && is_last &&
                            (cb + P >= n_r) && (a_row != m_r - 1'b1);
     assign is_last = (j == k_r - 16'd1);
