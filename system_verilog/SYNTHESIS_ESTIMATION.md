@@ -27,7 +27,7 @@ Important examples in this repository:
 - `unified_accelerator_top` physically contains one each of `mlp_net`, `lenet`, `audioCNN`, `bert_encoder_top`, and `gpt_decoder_top`.
 - BERT has multiple **logical** encoder layers folded onto one physical `transformer_block` (`CAUSAL=0`); count that block once.
 - GPT has two **logical** decoder layers folded onto one physical `transformer_block` (`CAUSAL=1`); count that block once.
-- A `transformer_block` contains one `mhsa_core`, two `ln_row_stage` instances (each wrapping one `layernorm`), one `ffn_core`, two `sat_add_i8` residual adders, residual buffers, and control logic.
+- A `transformer_block` contains one `mhsa_core`, one shared `ln_row_stage` (wrapping one `layernorm`), one packed X RAM, one `ffn_core`, two `residual_add` instances, and control logic.
 
 Confirm the current hierarchy in RTL before using these counts. Do not infer instance counts only from model dimensions such as `NUM_LAYERS`.
 

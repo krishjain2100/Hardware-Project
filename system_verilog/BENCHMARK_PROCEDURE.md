@@ -1,5 +1,7 @@
 # Benchmark Procedure and Change Log
 
+> **Transformer sections are historical.** Names such as `encoder_block.sv`, `buf_a_flat_mem_reg`, `buf_b_flat_mem_reg` and `ZERO_SKIP`, and the cycle counts quoted with them, describe the RTL at that revision and no longer exist. Current transformer results are in [TRANSFORMER_BENCHMARK.md](TRANSFORMER_BENCHMARK.md).
+
 This document records how the baseline numbers in `BENCHMARKS.md` were obtained. It is intended to make the results reproducible and to distinguish measurement infrastructure/correctness fixes from accelerator optimizations.
 
 ## 1. Baseline source and scope
@@ -440,7 +442,7 @@ vivado -mode batch \
   -tclargs xcu250-figd2104-2L-e <top> <P> 10.0 <output-directory>
 ```
 
-Initial sweep tops are `lenet` and `audioCNN`, because their functional tests pass across the supported `P` values and their cycle tradeoffs are already measured. BERT and GPT pass bit-exactly at canonical `P=16`; other transformer `P` points are not full-system results until weights are repacked and each configuration passes its own regression.
+Initial sweep tops are `lenet` and `audioCNN`, because their functional tests pass across the supported `P` values and their cycle tradeoffs are already measured. BERT and GPT default to `TRANSFORMER_P=16`. The runner repacks tables for other values, and the full models pass at 4 and 8 as well; `TRANSFORMER_P=2` has passed only block tests.
 
 The historical original-plus-address-cast LeNet `P=16` point was:
 

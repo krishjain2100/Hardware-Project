@@ -2,6 +2,8 @@
 
 # Unified Accelerator Benchmark Ledger
 
+> **Transformer provenance:** BERT and GPT figures in this ledger are the corrected trained-weight baseline (T0), not the current design. `P` values other than 16 are now supported through `TRANSFORMER_P` and table repacking, so the `N/A` entries record the state at that time. Current results are in [TRANSFORMER_BENCHMARK.md](TRANSFORMER_BENCHMARK.md).
+
 This file tracks the original baseline and the corrected RTL state. Numbers are comparable only when the source state, Vivado version, FPGA part, clock constraint, synthesis strategy, memory images, and test vectors are identical.
 
 ## Fixed methodology

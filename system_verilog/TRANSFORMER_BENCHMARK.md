@@ -1,5 +1,7 @@
 # Transformer (BERT / GPT) Benchmark
 
+> **Current design: T13–T20 on top of T12b.** See [Current design](#current-design-t13t20). Sections T0–T12b and the routed results are measured history of earlier RTL, and they mention modules that no longer exist.
+
 This records every quick win from `Transformer_Optimizations.md` applied to the
 complete BERT and GPT tops. Every row is a direct synthesis of the full
 `bert_encoder_top` or `gpt_decoder_top`; no module-level extrapolation is used.
@@ -23,7 +25,7 @@ reverted; it has its own section at the end.
 
 ## Results at a glance
 
-Post-synthesis results for every step. Rows are cumulative; T4 was measured and then reverted. The final design is **T12b** for both models; the routed (place and route) results have their own section. The per-step sections below give the design, verification, per-module attribution, timing and capacity for each change.
+Post-synthesis results for every step. Rows are cumulative; T4 was measured and then reverted. The series ends at the **current design** for both models. Routed results are in the place-and-route section (T12b) and the current-design section; this table is post-synthesis. The per-step sections below give the design, verification, per-module attribution, timing and capacity for each change.
 
 ### BERT
 
@@ -39,7 +41,8 @@ Post-synthesis results for every step. Rows are cumulative; T4 was measured and 
 | T9 | 132,595 | 43,338 | 166 | 640 | -6.047 | 62.32 | Missed | 97,754 | 1.56866 | 5.294 | 13 | LUT |
 | Refactor | 132,591 | 43,468 | 166 | 640 | -6.074 | 62.21 | Missed | 97,754 | 1.57130 | 5.251 | 13 | LUT |
 | T12 | 116,619 | 46,231 | 166 | 640 | +0.227 | 102.32 | **Met** | 97,820 | 0.95599 | 4.921 | 14 | LUT |
-| **T12b (final)** | 111,495 | 46,354 | 166 | 640 | +2.463 | 132.68 | **Met** | 97,853 | 0.73752 | 4.815 | 15 | LUT |
+| T12b | 111,495 | 46,354 | 166 | 640 | +2.463 | 132.68 | **Met** | 97,853 | 0.73752 | 4.815 | 15 | LUT |
+| **T13–T20 (current)** | 73,334 | 32,658 | 116 | 512 | +4.482 | 181.23 | **Met** | 58,149 | 0.32086 | 4.325 | 23 | LUT/BRAM |
 | T4 (reverted; on T2ff) | 138,370 | 47,040 | 93 | 640 | -12.906 | 43.66 | Missed | 97,753 | 2.23913 | 5.171 | 12 | LUT |
 
 ### GPT
@@ -55,17 +58,20 @@ Post-synthesis results for every step. Rows are cumulative; T4 was measured and 
 | T2ff | 129,405 | 44,477 | 152.5 | 448 | -6.046 | 62.32 | Missed | 72,465 | 1.16277 | 5.323 | 13 | LUT |
 | Refactor | 130,271 | 44,610 | 152.5 | 448 | -6.074 | 62.21 | Missed | 72,465 | 1.16480 | 5.246 | 13 | LUT |
 | T12 | 113,978 | 47,365 | 152.5 | 448 | +0.227 | 102.32 | **Met** | 72,505 | 0.70859 | 4.927 | 15 | LUT |
-| **T12b (final)** | 108,901 | 47,493 | 152.5 | 448 | +2.463 | 132.68 | **Met** | 72,525 | 0.54662 | 4.819 | 15 | LUT |
+| T12b | 108,901 | 47,493 | 152.5 | 448 | +2.463 | 132.68 | **Met** | 72,525 | 0.54662 | 4.819 | 15 | LUT |
+| **T13–T20 (current)** | 70,126 | 34,745 | 102.5 | 320 | +4.855 | 194.36 | **Met** | 44,887 | 0.23095 | 4.202 | 24 | LUT |
 | T4 (reverted; on T2ff) | 133,896 | 48,944 | 79.5 | 448 | -6.046 | 62.32 | Missed | 72,465 | 1.16277 | 5.158 | 12 | LUT |
 
-### Cumulative change, T0 → final
+### Cumulative change from T0
 
 | Model (final step) | LUT | FF | BRAM | DSP | Est. Fmax | Est. latency | Cycles | Power | Max throughput |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | BERT (T12b) | -40.57% | -11.53% | 178 → 166 (-6.74%) | -70.59% | 28.9 → 132.7 MHz (+359.60%) | **-78.19%** | +0.24% | -2.114 W | 1,479 → **20,338** inf/s (13.76×) |
 | GPT (T12b) | -61.67% | -8.36% | 164.5 → 152.5 (-7.29%) | -79.41% | 29.3 → 132.7 MHz (+353.07%) | **-77.89%** | +0.19% | -2.387 W | 17,635 → **239,291** tok/s (13.57×) |
+| BERT (current) | -60.91% | -37.67% | 178 → 116 (-34.83%) | -76.47% | 28.9 → 181.2 MHz (+527.7%) | **-90.51%** | -40.43% | -2.604 W | 1,479 → **71,681** inf/s (48.47×) |
+| GPT (current) | -75.32% | -32.96% | 164.5 → 102.5 (-37.69%) | -85.29% | 29.3 → 194.4 MHz (+563.8%) | **-90.66%** | -37.99% | -3.004 W | 17,635 → **845,197** tok/s (47.93×) |
 
-**On a routed basis.** The table above uses the post-synthesis Fmax estimate (132.7 MHz). With the
+**On a routed basis (T12b).** The T12b rows above use the post-synthesis Fmax estimate (132.7 MHz). With the
 routed results from the place-and-route section instead (BERT 110.9 MHz, 109,273 LUT; GPT 120.9 MHz,
 106,965 LUT):
 
@@ -86,6 +92,9 @@ T0 itself was never routed; its column uses the T0 post-synthesis estimate.
 | T12 | One 8-step divider stage (26 levels, 9.6 ns), **met** | Same, **met** |
 | T12b | One 6-step divider stage (20 levels, 7.4 ns), **met with +2.46 ns** | Same |
 | T12b routed | `layer_id` fan-out to LayerNorm (1 level, 97% routing), **+0.98 ns** | Divider stage, **+1.73 ns** |
+| T13–T17 | Divider stage, **+3.03 ns**, then **+2.84 ns** from T14 | Same |
+| T13–T20 (current) | Softmax max tree (`sm_in_scores` → `max_reg`, 5.36 ns), **+4.48 ns** | Same path (4.99 ns), **+4.86 ns** |
+| T13–T20 routed | LayerNorm reciprocal-root ROM to DSP (16 levels, 59% routing), **+2.52 ns** | LayerNorm mean-to-variance (21 levels, 67% routing), **+2.50 ns** |
 
 ## Functional baseline
 
@@ -108,6 +117,7 @@ BERT, from the `tb_bert_encoder_top` trace:
 | T9, Refactor | 899 | 2,176 | 85,181 | 2,176 | 7,309 | 13 | 97,754 |
 | T12 | 899 | 2,176 | 85,245 | 2,176 | 7,311 | 13 | 97,820 |
 | T12b | 899 | 2,176 | 85,277 | 2,176 | 7,312 | 13 | 97,853 |
+| T13–T20 (current) | 899 | 0 | 51,499 | 0 | 5,743 | 8 | 58,149 |
 
 T5 + T10's +131 cycles are +32 in the embedding (one LayerNorm cycle per token), +96
 in layer 0 and +3 in layer 1. T9 adds one classifier cycle. T12 adds two cycles per
@@ -123,7 +133,7 @@ GPT steady-state generated token (`cur_pos=6`), from the `tb_gpt_decoder_top` FS
 | T12 | 31 | 68 | 3,009 | 68 | 3,009 | 68 | 2,060 | 2 | 8,315 |
 | T12b | 31 | 68 | 3,010 | 68 | 3,010 | 68 | 2,060 | 2 | 8,317 |
 
-Each prompt token costs 6,175 cycles at T0 (no LM head).
+Each prompt token costs 6,175 cycles at T0 (no LM head). In the current design the spacing is **5,519 cycles**, with no load stages.
 
 ## Baseline post-synthesis results (T0)
 
@@ -1060,9 +1070,31 @@ Throughput is complete runs per second, `Fmax / cycles`: one classification for 
 - `P = 8` makes sense only where BRAM or absolute area is the constraint (BRAM -26.22% BERT, -28.57% GPT).
 - These are post-synthesis numbers. Place and route was not run at `P = 8`.
 
+## Current design (T13–T20)
+
+Post-synthesis, snapshot `tx_T21final_xcu250_2L_100mhz`, `P = 16`, `DIV_CYCLES = 8`. Per-step results and designs are in [`Transformer_Optimizations.md`](../Transformer_Optimizations.md).
+
+| Model | LUT | FF | BRAM | DSP | Est. Fmax (MHz) | Cycles | Est. latency (ms) | Power (W) | Max copies | Max runs/s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BERT | 73,334 (4.24%) | 32,658 (0.94%) | 116 (4.32%) | 512 (4.17%) | 181.2 | 58,149 | 0.321 | 4.325 | 23 | 71,681 |
+| GPT | 70,126 (4.06%) | 34,745 (1.01%) | 102.5 (3.81%) | 320 (2.60%) | 194.4 | 44,887 | 0.231 | 4.202 | 24 | 103,921 |
+
+GPT's token spacing is 5,519 cycles and its first token arrives at cycle 22,807. Copy limits: BERT LUT 23, BRAM 23, DSP 24, FF 105; GPT LUT 24, BRAM 26, DSP 38, FF 99. Multi-copy figures are resource-limit projections.
+
+The `P = 8` comparison above was measured before T13. Current cycles at other lane counts are BERT 114,199 and GPT 86,767 at `TRANSFORMER_P = 8`, and BERT 226,671 and GPT 170,527 at `TRANSFORMER_P = 4`. These were not re-synthesized.
+
+**GPT place and route:** it meets 100 MHz with WNS +2.504 ns and hold +0.005 ns, for a **routed Fmax of 133.4 MHz**, with 68,640 LUT, 34,745 FF, 102.5 BRAM, 320 DSP and 3.940 W. That is 25 copies and 604,296 tokens/s projected, 2.60× routed T12b. All 10 worst paths are in the shared LayerNorm. Details are in [`GPT_PLACE_AND_ROUTE.md`](GPT_PLACE_AND_ROUTE.md).
+
+The table above is post-synthesis. GPT lost 2.351 ns to placement and routing, so its 194.4 MHz and 845,197 tokens/s were far too optimistic. BERT lost 1.966 ns in the same way.
+
+**BERT place and route:** it meets 100 MHz with WNS +2.516 ns and hold +0.009 ns, for a **routed Fmax of 133.6 MHz**, with 71,584 LUT, 32,659 FF, 116 BRAM, 512 DSP, 0 routing errors and 4.144 W. Its copy limits are BRAM 23, LUT 24, DSP 24 and FF 105, so 23 copies give 52,851 inferences/s projected, 3.11× routed T12b. The worst path is `rsqrt_addr_reg` → `pp_in_data_reg[38]` in the shared LayerNorm, 7.066 ns with 59.3% routing and -0.398 ns skew. Reports are in `benchmark_results/tx_T21final_impl_xcu250_2L_100mhz/bert_encoder_top/`.
+
+**Not verified on this RTL:** GPT's non-cached mode, and full-model `TRANSFORMER_P = 2` (block tests at `P = 2` pass).
+
 ## Next steps
 
-1. **BERT `layer_id` fan-out** (routed worst path): duplicate the register per LayerNorm, or register the selected gamma/beta once per layer. This should raise BERT's routed margin to about GPT's.
-2. **Row-based block inputs (refactor suggestion #3).** Removes the 2,176-cycle buffer load per BERT layer (4,352 cycles, 4.5%) and 3 × 68 cycles per GPT token. It changes the schedule, so it is an optimization step to benchmark.
-3. **Plan T6 (one shared divider per softmax)**: about −6.8k LUT per model (estimate), at +31 cycles per softmax row. T11 (shared X RAM) saves about 1.5 BRAM per model.
-4. **Causal-mask skipping** in the score and AV matmuls would save GPT cycles, but it is not trivial.
+1. **Register the LayerNorm's mean-to-variance path.** It limits routed GPT, and the reciprocal-root-to-DSP path limits routed BERT and is only 0.30 ns behind in GPT, so the two need fixing together.
+2. **`K_PAR = 2` on the LM head:** −1,024 cycles per GPT token (estimate).
+3. **`K_PAR = 2` on `W_O`:** BERT −4,224 cycles, GPT −256 per token (estimate).
+
+Further options and their tradeoffs are in [`ideas.md`](../ideas.md).

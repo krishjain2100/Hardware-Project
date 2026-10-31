@@ -10,7 +10,7 @@ This directory contains the synthesizable SystemVerilog implementation of the **
 
 | `model_sel` | Workload | Dataset / Domain | Architecture Highlights | Primary Output |
 | :---: | :--- | :--- | :--- | :--- |
-| `3'b000` | **MLP** | FashionMNIST | $784 \to 256 \to 128 \to 10$, ReLU activations, 16-way SIMD | 10 Logits & Argmax Class (`pred_class`) |
+| `3'b000` | **MLP** | FashionMNIST | $784 \to 256 \to 128 \to 10$, ReLU activations, `P` lanes | 10 Logits & Argmax Class (`pred_class`) |
 | `3'b001` | **CNN (Image)** | LeNet-5 (Images) | Conv2D $\to$ MaxPool $\to$ Conv2D $\to$ MaxPool $\to$ Dense layers | 10 Logits & Argmax Class (`pred_class`) |
 | `3'b010` | **CNN (Audio)** | DS-CNN-S | $49 \times 10$ MFCC $\to$ Conv $\to$ 4 depthwise separable blocks $\to$ global average pool | 12 Logits & Argmax Class (`pred_class`) |
 | `3'b011` | **BERT** | SST-2 Sentiment | Bidirectional Transformer Encoder ($N=32, d=64, 4$ heads), QKV MatMul, Softmax, FFN | Binary Sentiment Logits & Class ($0=\text{Neg}, 1=\text{Pos}$) |
@@ -21,6 +21,12 @@ This directory contains the synthesizable SystemVerilog implementation of the **
 ## 2. Top-Level Port Architecture
 
 The accelerator exposes a standard memory-mapped host interface with a configurable packed input bus. The default has 8 lanes of signed INT8 data (64 bits, `P=8`).
+
+Two parameters set the lanes. `P` sets the input bus plus MLP, LeNet and AudioCNN (default 8). `TRANSFORMER_P` sets the lanes inside BERT and GPT (default 16, the better point in [the transformer benchmark](TRANSFORMER_BENCHMARK.md)). BERT and GPT inputs still arrive over the `P`-lane bus. The runner reads both from the environment and repacks each model's tables into `mem/{mlp,lenet,bert,gpt}_unified`:
+
+```bash
+P=16 TRANSFORMER_P=8 ./system_verilog/run_unified_accelerator.sh bert
+```
 
 ```
                          +-----------------------------------------------+
@@ -35,8 +41,8 @@ The accelerator exposes a standard memory-mapped host interface with a configura
   param_0, param_1 ------>                                               |
                          |   Demux               Submodules       Mux    |
   in_addr [15:0] -------->    |----> MLP Net        --------|      |----> out_logits [P-1:0][31:0]
-  in_data [15:0][7:0] --->    |----> LeNet CNN      --------|      |----> pred_class [15:0]
-  in_mask [15:0] -------->    |----> Audio CNN      --------|      |----> gen_token_ids [31:0][15:0]
+  in_data [P-1:0][7:0] -->    |----> LeNet CNN      --------|      |----> pred_class [15:0]
+  in_mask [P-1:0] ------->    |----> Audio CNN      --------|      |----> gen_token_ids [31:0][15:0]
   in_we ----------------->    |----> BERT SST-2     --------|      |----> gen_tokens_count [15:0]
                          |    |----> GPT Decoder    --------|      |----> total_cycles [63:0]
                          +-----------------------------------------------+
@@ -74,14 +80,14 @@ The accelerator exposes a standard memory-mapped host interface with a configura
 
 ### 3.1 FashionMNIST MLP (`model_sel = 3'b000`)
 - **Input Dimensions:** 784 pixels ($28 \times 28$).
-- **Bus Transfers:** 49 rows $\times$ 16 bytes = 784 bytes.
-- **Write Sequence:** Host drives `in_addr = 0..48`, `in_data = img[r]`, `in_we = 1`.
+- **Bus Transfers:** `ceil(784/P)` rows of `P` bytes; 98 rows at the default `P=8`.
+- **Write Sequence:** Host drives `in_addr = 0..rows-1`, `in_data = img[r]`, `in_we = 1`.
 - **Trigger:** Host pulses `start = 1`.
 
 ### 3.2 LeNet-5 Image CNN (`model_sel = 3'b001`)
 - **Input Dimensions:** 1024 pixels ($32 \times 32 \times 1$).
-- **Bus Transfers:** 64 rows $\times$ 16 bytes = 1024 bytes.
-- **Write Sequence:** Host drives `in_addr = 0..63`, `in_data = img[r]`, `in_we = 1`.
+- **Bus Transfers:** `ceil(1024/P)` rows of `P` bytes; 128 rows at the default `P=8`.
+- **Write Sequence:** Host drives `in_addr = 0..rows-1`, `in_data = img[r]`, `in_we = 1`.
 - **Trigger:** Host pulses `start = 1` with `input_ready = 1`. LeNet can accept another image while earlier images compute, up to its reusable slot limit.
 
 ### 3.3 Audio DS-CNN-S (`model_sel = 3'b010`)
@@ -97,29 +103,29 @@ The focused wrapper regression at `P=8` sent three inputs through each CNN with 
 
 ### 3.4 BERT SST-2 Sentiment (`model_sel = 3'b011`)
 - **Input Dimensions:** 32 sequence token IDs.
-- **Bus Transfers:** 32 transfers writing `token_id[10:0]` into `in_data[1:0]` (16-bit word).
-- **Write Sequence:** Host drives `in_addr = 0..31`, `in_data[0] = tok[7:0]`, `in_data[1] = tok[15:8]`, `in_we = 1`.
+- **Bus Transfers:** 64 bytes, two per token, so `ceil(64/P)` rows; 8 rows at the default `P=8`.
+- **Write Sequence:** Byte `in_addr*P + lane` goes to token `byte/2`: even bytes hold `tok[7:0]`, odd bytes hold `tok[10:8]`. Drive `in_we = 1` with `in_mask` set for the bytes to write.
 - **Trigger:** Host pulses `start = 1`.
 
 ### 3.5 TinyStories GPT Generative Decoder (`model_sel = 3'b100`)
 - **Input Dimensions:** Variable prompt length $T_{\text{prompt}} \le 32$.
 - **Parameters:** `param_0 = prompt_len`, `param_1 = max_tokens`.
-- **Write Sequence:** Host loads prompt token IDs into addresses `0..prompt_len-1`.
+- **Write Sequence:** Same byte layout as BERT, with `tok[8:0]`, for tokens `0..prompt_len-1`.
 - **Trigger:** Host pulses `start = 1`. The hardware iteratively runs autoregressive decode steps with KV-caching until `max_tokens` is reached or an `<eos>` token is sampled.
 
 ---
 
 ## 4. Verification and Benchmark Results
 
-The following ledger is historical. Its AudioCNN row was measured before the DS-CNN-S replacement; the direct DS-CNN-S regression is documented in [AUDIO_README.md](AUDIO_README.md):
+Measured through `run_unified_accelerator.sh` on 2026-10-31 at the defaults (`P=8`, `TRANSFORMER_P=16`). AudioCNN did not run because its trained export, `mem/audio/dscnn_s/weights.npz`, is missing here; run `run_train_audio_weights.sh` first. Its last direct regression is documented in [AUDIO_README.md](AUDIO_README.md).
 
 | Model | Target Dataset | Status | Latency (Clock Cycles) | Golden Hardware Output |
 | :--- | :--- | :---: | :---: | :--- |
-| **MLP** | FashionMNIST | **PASS** | 14,761 cycles | Class `9` (Ankle boot), Logit: `+8658` |
-| **LeNet-5** | Image Dataset | **PASS** | 40,878 cycles | Class `3`, Logits: `[3584, -1, -3586, 3587, ...]` |
-| **Retired AudioCNN** | 40×100 log-mel | Historical PASS | 117,648 cycles | Class `0`, Logits: `[320, -402, 6, -235, ...]` |
-| **BERT** | SST-2 Sentiment | **PASS** | 97,361 cycles | Class `0` (Negative), Logits: `[27, -39]` |
-| **GPT** | TinyStories LM | **PASS** | 72,292 cycles | Generated 5 tokens: `[9, 40, 53, 66, 26]` ("a little girl named lily") |
+| **MLP** | FashionMNIST | **PASS** | 29,481 cycles | Class `9` (Ankle boot), Logit: `+8658` |
+| **LeNet-5** | Image Dataset | **PASS** | 10,324 cycles | Class `3`, Logits: `[3584, -1, -3586, 3587, ...]` |
+| **Audio DS-CNN-S** | Speech Commands V1 | Not run | n/a | Trained export missing |
+| **BERT** | SST-2 Sentiment | **PASS** | 58,149 cycles | Class `1` (Positive), Logits: `[-41670, 31127]` |
+| **GPT** | TinyStories LM | **PASS** | 44,887 cycles | Generated 5 tokens: `[9, 40, 53, 66, 26]` ("a little girl named lily") |
 
 ---
 
@@ -174,9 +180,9 @@ The runner script [`run_unified_accelerator.sh`](run_unified_accelerator.sh) sup
 | Workload | Raw Input Type | Preprocessor Command | Generated Output |
 | :--- | :--- | :--- | :--- |
 | **Audio CNN** | 16 kHz Mono WAV | `python3 system_verilog/preProcess/preprocess_audio.py <audio.wav> --output <out.hex>` | 62 rows at P=8 for a 49×10 signed INT8 MFCC input |
-| **GPT LM** | Text Prompt String | `python3 system_verilog/python/verify_tinystories.py --prompt "your text here" --num_tokens 5` | Tokenized prompt IDs (`mem/gpt/prompt_tokens.mem`) |
-| **BERT** | Sentence String | `python3 system_verilog/python/test_sst2.py --text "your text here"` | 32 token IDs (`mem/bert/input_tokens.mem`) |
-| **MLP / LeNet** | Image / NumPy | `python3 system_verilog/python/weight_gen/export_mlp_tables.py` | 16-byte packed hex words |
+| **GPT LM** | Text Prompt String | `python3 system_verilog/python/verify_tinystories.py --prompt "your text here" --gen-tokens 5` | Tokenized prompt IDs (`mem/gpt/prompt_tokens.mem`) |
+| **BERT** | Sentence String | `python3 system_verilog/preProcess/preprocess_text.py --text "your text here" --out-dir system_verilog/mem/bert` | 32 token IDs (`mem/bert/input_tokens.mem`) |
+| **MLP / LeNet** | Image / NumPy | `python3 system_verilog/python/weight_gen/export_mlp_tables.py` | Packed hex words, repacked for `P` by the runner |
 
 ### 6.3 Hardware Bus Protocol (RTL / Testbench Integration)
 

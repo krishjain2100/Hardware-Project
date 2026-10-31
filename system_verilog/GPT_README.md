@@ -1,6 +1,6 @@
 # INT8 TinyStories GPT Autoregressive Decoder Accelerator with KV-Cache
 
-This directory contains the complete, pure synthesizable SystemVerilog RTL implementation of an **INT8 GPT Autoregressive Decoder Accelerator** designed for the **TinyStories language generation task** (`VOCAB_SIZE = 512`, `SEQ_LEN = 32`, `D_MODEL = 64`, `NUM_HEADS = 4`, `D_FF = 256`, `NUM_LAYERS = 2`, `P = 16`).
+This directory contains the complete, pure synthesizable SystemVerilog RTL implementation of an **INT8 GPT Autoregressive Decoder Accelerator** designed for the **TinyStories language generation task** (`VOCAB_SIZE = 512`, `SEQ_LEN = 32`, `D_MODEL = 64`, `NUM_HEADS = 4`, `D_FF = 256`, `NUM_LAYERS = 2`, `P = 16` by default).
 
 The architecture implements **causal self-attention masking** ($i \le \text{cur\_pos}$) and a **hardware KV-Cache** (`kv_cache_en`) that computes only the newest token on each step. The entire design is 100% vendor-independent SystemVerilog RTL with zero proprietary IP blocks, verifiable locally using Icarus Verilog (`iverilog`) and PyTorch.
 
@@ -48,7 +48,8 @@ All model and hardware dimensions are power-of-two values chosen so that layer n
 | **Head Dimension** | $d_k, d_v$ | `16` | $\sqrt{d_k} = \sqrt{16} = 4 \implies$ exact `>>> 2` arithmetic right shift. |
 | **FFN Expansion** | $d_{ff}$ | `256` | $4 \times d$ hidden expansion with saturating ReLU activation. |
 | **Decoder Layers** | $L$ | `2` | 2 logical layers folded onto **1 physical `transformer_block`** (`CAUSAL=1`). |
-| **Vector Parallelism** | $P$ | `16` | SIMD execution lanes (16 parallel MACs and byte lanes). |
+| **Vector Parallelism** | $P$ | `16` | SIMD lanes. Default for `TRANSFORMER_P`; tested at 4, 8 and 16 in the full model. |
+| **FFN Reduction** | `K_PAR` | `2` | The FFN consumes two activations per cycle using both BRAM read ports. |
 | **Special Tokens** | — | `0..3` | `0`: `<pad>`, `1`: `<unk>`, `2`: `<bos>`, `3`: `<eos>` |
 
 ### Data Representation & Precision
@@ -106,7 +107,7 @@ graph TD
     DEC_L1 <-->|Read / Append K, V| KV_Cache
 
     DEC_L1 -->|cur_pos vector| LM[lm_head: 1x64 . 64x512 Projection]
-    LM --> ArgMax[Parallel Streaming Argmax]
+    LM --> ArgMax[Registered Tree Argmax]
     ArgMax -->|next_token_id| Append[Append to token_id_mem at cur_pos + 1]
     Append -->|Increment cur_pos| EMB
 ```
@@ -134,7 +135,7 @@ When `kv_cache_en = 1`:
 * **Projection Dimensions**: Matrix multiplication operates with $m\_dim = 1$ for `PROJ_Q`, `PROJ_K`, and `PROJ_V`.
 * **Value ($V$) Cache Write**: The new token's $V$ vector is written directly into slot `cur_pos`:
   ```verilog
-  pp_in_base = AW'(layer_offset_v + (mm_c_base >> LP) * SEQ_LEN + cur_pos);
+  pp_in_base = AW'(layer_offset_v + (mm_c_base >> LP) * SEQ_LEN + (kv_cache_en ? cur_pos : mm_c_row));
   ```
 * **Key ($K$) Cache Write**: Written straight into its transpose $K^T$, in the lane of token `cur_pos`. Tokens $0 \dots \text{cur\_pos}-1$ remain cached in BRAM.
 
@@ -149,15 +150,15 @@ There is no separate transpose step, so no transpose cycles.
 ### 5.4 Causal Masking in Hardware Softmax
 The attention scores evaluate up to all 32 columns, but future tokens are masked out before the exponential LUT:
 ```verilog
-sm_in_mask[i] <= (i < SEQ_LEN) && (!is_causal || (i <= cur_pos));
+sm_in_mask[i] <= (i < SEQ_LEN) && (!is_causal || (i <= (single_row ? cur_pos : mm_c_row)));
 ```
 
 ### 5.5 Single-Row Execution Across Core Modules
 When `kv_cache_en = 1`, all subsequent modules operate on $m\_dim = 1$:
 * `u_matmul_wo` in [`mhsa_core.sv`](rtl/mhsa_core.sv): $1 \times 64 \cdot 64 \times 64$
-* LayerNorm 1 in [`transformer_block.sv`](rtl/transformer_block.sv): 1 row ($D=64$)
+* LN1 through the shared LayerNorm in [`ln_row_stage.sv`](rtl/ln_row_stage.sv): 1 row ($D=64$)
 * `u_ffn` in [`ffn_core.sv`](rtl/ffn_core.sv): $1 \times 64 \cdot 64 \times 256 \to 1 \times 256 \cdot 256 \times 64$
-* LayerNorm 2 in [`transformer_block.sv`](rtl/transformer_block.sv): 1 row ($D=64$)
+* LN2 through the same shared LayerNorm: 1 row ($D=64$)
 
 ---
 
@@ -165,16 +166,16 @@ When `kv_cache_en = 1`, all subsequent modules operate on $m\_dim = 1$:
 
 | Module | File | Function & Microarchitectural Details |
 | :--- | :--- | :--- |
-| **`gpt_decoder_top`** | [`rtl/gpt_decoder_top.sv`](rtl/gpt_decoder_top.sv) | Top-level controller managing prompt prefill, autoregressive loop, ping-pong RAMs, token ID memory, and simulation cycle counting. |
-| **`transformer_block`** | [`rtl/transformer_block.sv`](rtl/transformer_block.sv) | Transformer block (shared with BERT; `CAUSAL=1` here) folding Layer 0 & 1 onto one physical instance. Instantiates MHSA, FFN, and dual integer LayerNorms with residual adders. |
+| **`gpt_decoder_top`** | [`rtl/gpt_decoder_top.sv`](rtl/gpt_decoder_top.sv) | Top-level controller managing prompt prefill, autoregressive loop, token ID memory, and simulation cycle counting. |
+| **`transformer_block`** | [`rtl/transformer_block.sv`](rtl/transformer_block.sv) | Transformer block (shared with BERT; `CAUSAL=1` here) folding Layer 0 & 1 onto one physical instance. Instantiates MHSA, FFN, the packed X RAM, one shared LayerNorm stage and two residual adders. |
 | **`mhsa_core`** | [`rtl/mhsa_core.sv`](rtl/mhsa_core.sv) | Multi-Head Self-Attention wrapper that dispatches 4 heads through `attention_core`, followed by $W_O$ output projection. |
 | **`attention_core`** | [`rtl/attention_core.sv`](rtl/attention_core.sv) | Scaled dot-product attention engine with folded KV-cache BRAMs, causal softmax masking, direct $K^T$ writes, and attention-value multiplication. |
-| **`ffn_core`** | [`rtl/ffn_core.sv`](rtl/ffn_core.sv) | Two-layer feed-forward network ($64 \to 256 \to 64$) with signed saturating ReLU activation and $P=16$ SIMD lanes. |
+| **`ffn_core`** | [`rtl/ffn_core.sv`](rtl/ffn_core.sv) | Two-layer feed-forward network ($64 \to 256 \to 64$) with signed saturating ReLU activation, `K_PAR = 2` and biases in LUT memory. |
 | **`embedding_layer`** | [`rtl/embedding_layer.sv`](rtl/embedding_layer.sv) | Dual ROM lookup (Token + Positional embeddings) and saturating addition, read like a packed row RAM. Features `single_token_en` for single-token decode. |
-| **`lm_head`** | [`rtl/lm_head.sv`](rtl/lm_head.sv) | Vocabulary projection ($1 \times 64 \cdot 64 \times 512$) via `matmul_v2.sv`, clocked activation alignment, and streaming 1-cycle argmax across all 512 classes. |
+| **`lm_head`** | [`rtl/lm_head.sv`](rtl/lm_head.sv) | Vocabulary projection ($1 \times 64 \cdot 64 \times 512$) via `matmul_v2.sv`, a group-indexed bias read, and a registered tree argmax across all 512 classes. |
 | **`layernorm`** | [`rtl/layernorm.sv`](rtl/layernorm.sv), [`rtl/ln_row_stage.sv`](rtl/ln_row_stage.sv) | Fixed-point integer LayerNorm computing mean, variance, reciprocal square root via `rsqrt_rom`, and affine scale/shift. One instance serves the embedding, LN1 and LN2. |
-| **`softmax`** | [`rtl/softmax.sv`](rtl/softmax.sv) | 32-element fixed-point softmax with max-subtraction, negative exponential ROM lookup (`exp_rom`), causal masking, and fixed-point normalization. |
-| **`matmul_v2`** | [`rtl/matmul_v2.sv`](rtl/matmul_v2.sv) | Parameterized $P$-lane matrix multiplication engine ($P=16$) with packed RAM/ROM interfaces and accumulator register stages. |
+| **`softmax`** | [`rtl/softmax.sv`](rtl/softmax.sv) | 32-element fixed-point softmax with max-subtraction, negative exponential ROM lookup (`exp_rom`), causal masking, an exact 8-cycle restoring divider (`DIV_CYCLES = 8`), and fixed-point normalization. |
+| **`matmul_v2`** | [`rtl/matmul_v2.sv`](rtl/matmul_v2.sv) | Parameterized $P$-lane matrix multiplication engine with `K_PAR`, packed RAM/ROM interfaces and accumulator register stages. |
 | **`post_proc`** | [`rtl/post_proc.sv`](rtl/post_proc.sv) | Requantization unit applying signed multiplier, rounding bias, arithmetic right shift, and $[-128, 127]$ saturation clamping. |
 
 ---
@@ -185,24 +186,24 @@ Measured with `kv_cache_en = 1`, 6 prompt tokens + 5 generated tokens.
 
 | Resource | Used | % of `xcu250` |
 |---|---:|---:|
-| LUT | 70,126 | 4.06% |
+| LUT | 68,640 | 3.97% |
 | FF | 34,745 | 1.01% |
 | BRAM tiles | 102.5 | 3.81% |
 | DSP | 320 | 2.6% |
 
-| Metric | At 100 MHz | At estimated Fmax (194.4 MHz) |
+| Metric | At 100 MHz | At routed Fmax (133.4 MHz) |
 |---|---:|---:|
 | Cycles, whole run | 44,887 | 44,887 |
 | Cycles per generated token | 5,519 | 5,519 |
-| First-token latency (22,807 cycles) | 0.228 ms | 0.117 ms |
-| Whole-run latency | 0.449 ms | 0.231 ms |
-| Throughput, one copy, steady decode | 18,119 tokens/s | 35,217 tokens/s |
-| Throughput, one copy, whole run including prompt | 11,139 new tokens/s | 21,650 new tokens/s |
-| Throughput, 24 copies, steady decode | 434,861 tokens/s | 845,197 tokens/s |
+| First-token latency (22,807 cycles) | 0.228 ms | 0.171 ms |
+| Whole-run latency | 0.449 ms | 0.336 ms |
+| Throughput, one copy, steady decode | 18,119 tokens/s | 24,172 tokens/s |
+| Throughput, one copy, whole run including prompt | 11,139 new tokens/s | 14,860 new tokens/s |
+| Throughput, 25 copies, steady decode | 452,981 tokens/s | 604,296 tokens/s |
 
-Vectorless power estimate: 4.202 W for one copy. Multi-copy figures are resource-limit projections, not routed multi-copy measurements.
+Routed power estimate: 3.940 W for one copy, with default switching activity. Multi-copy figures are resource-limit projections, not routed multi-copy measurements.
 
-Post-synthesis on `xcu250-figd2104-2L-e`, Vivado 2022.1, 10 ns clock, `P = 16`. Timing is met with WNS +4.855 ns, an estimated Fmax of **194.4 MHz**. This has not been place-and-routed, so routed Fmax will be lower. Step-by-step history is in [`Transformer_Optimizations.md`](../Transformer_Optimizations.md).
+Placed and routed out of context on `xcu250-figd2104-2L-e`, Vivado 2022.1, 10 ns clock, `P = 16`. Timing is met with WNS +2.504 ns and hold +0.005 ns, a routed Fmax of **133.4 MHz**, limited by the shared LayerNorm's mean-to-variance path. Post-synthesis, before routing, the estimate was 194.4 MHz with 70,126 LUTs. Full report: [`GPT_PLACE_AND_ROUTE.md`](GPT_PLACE_AND_ROUTE.md). Step-by-step history is in [`Transformer_Optimizations.md`](../Transformer_Optimizations.md).
 
 ---
 
@@ -212,7 +213,7 @@ Post-synthesis on `xcu250-figd2104-2L-e`, Vivado 2022.1, 10 ns clock, `P = 16`. 
 * **Dataset**: Real children's story corpus ([`data/tinystories/TinyStories-subset.txt`](data/tinystories/TinyStories-subset.txt)).
 * **Training Script**: [`python/weight_gen/train_tinystories.py`](python/weight_gen/train_tinystories.py) trains with AdamW, Cosine Annealing learning rate schedule, and gradient clipping.
 * **Calibrated INT8 Quantization**:
-  * **Dynamic Range Preservation**: LayerNorm right-shift is calibrated to `4` (`GPT_LN_SHIFT = 4`, `GPT_LN2_SHIFT = 4`), scaling normalized activations to $S_x = 16.0$ ($\sigma \approx 16.0$, dynamic range $[-48, +48]$). This prevents the activation collapse to $[-2, +2]$ that occurs with uncalibrated post-processing.
+  * **Dynamic Range Preservation**: `GPT_LN_SHIFT = 8` cancels the Q8.8 reciprocal square root and gamma is Q3.4, scaling normalized activations to $S_x = 16.0$ ($\sigma \approx 16.0$, dynamic range $[-48, +48]$). This prevents the activation collapse to $[-2, +2]$ that occurs with uncalibrated post-processing.
   * **Smooth Softmax Exponentials**: [`rtl/exp_rom.sv`](rtl/exp_rom.sv) uses a fractional step size `STEP_SIZE = 0.125` ($1/8$), ensuring attention score differences $\Delta \ge 6$ do not prematurely collapse to zero.
   * **Scale Matching**: Weights are scaled by $S_w = 32.0$ (cancelled by projection shifts `>>> 5`), and biases are strictly scaled by $S_b = S_x \times S_w = 512.0$.
   * **Special Token Suppression**: Special tokens (`<pad>`, `<unk>`, `<bos>`) are masked out in `b_lm.mem` ($b_{\text{LM}} = -200000$).
@@ -241,7 +242,7 @@ Pos    | Expected (PyTorch) | Hardware (KV-Cache) | Decoded Word | Status
 10     | 26                 | 26                  | "lily"       | PASS    
 ==================================================================
 [SUCCESS] TEST PASSED: All generated tokens match Python golden reference bit-for-bit!
-Total Hardware Cycles: 72,290 cycles (100 MHz ~ 0.72 ms)
+Total Hardware Cycles: 44,887 cycles (100 MHz ~ 0.45 ms)
 ```
 
 ### 8.3 Additional Verified English Continuations
@@ -267,11 +268,12 @@ system_verilog/
 │   ├── attention_core.sv          # Attention core with KV-cache BRAMs and causal softmax
 │   ├── ffn_core.sv                # Feed-forward network (W1 -> ReLU -> W2)
 │   ├── embedding_layer.sv         # Token & positional embedding ROMs and saturating addition
-│   ├── lm_head.sv                 # LM head projection & parallel streaming argmax
+│   ├── lm_head.sv                 # LM head projection & registered tree argmax
 │   ├── ln_row_stage.sv            # The one LayerNorm, its gamma/beta tables and row sequencer
 │   ├── layernorm.sv               # Integer LayerNorm datapath with Q8.8 rsqrt LUT
 │   ├── softmax.sv                 # Fixed-point causal softmax with exp_rom LUT
 │   ├── matmul_v2.sv               # P-lane matrix multiplier with packed ROM/RAM interfaces
+│   ├── packed_row_ram_bwe.sv      # Packed RAM with per-lane write enables, used for K^T
 │   └── post_proc.sv               # Rounding, scaling, and INT8 clamping
 ├── tb/
 │   └── tb_gpt_decoder_top.sv      # SystemVerilog verification testbench

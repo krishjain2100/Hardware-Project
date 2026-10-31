@@ -25,6 +25,7 @@ The script accepts optional command-line overrides for parameters:
 ```bash
 ./run_bert_top.sh [VOCAB_SIZE] [SEQ_LEN] [D_MODEL] [NUM_HEADS] [D_FF] [P]
 # Default: ./run_bert_top.sh 2048 32 64 4 256 16
+# Any P other than 16 needs repacked tables, which run_unified_accelerator.sh builds via TRANSFORMER_P.
 ```
 
 ---
@@ -43,7 +44,8 @@ All model and hardware dimensions are power-of-two values chosen so that every l
 | **FFN Expansion** | $d_{ff}$ | `256` | $4 \times d$ expansion with saturating ReLU activation. |
 | **Encoder Layers** | $L$ | `2` | 2 logical layers folded onto **1 physical `transformer_block`** (`CAUSAL=0`). |
 | **Number of Classes**| $C$ | `2` | Binary sentiment: 0 = Negative, 1 = Positive. |
-| **SIMD Parallelism** | $P$ | `16` | Hardware execution lanes (16 parallel MACs / byte-lanes). |
+| **SIMD Parallelism** | $P$ | `16` | Hardware lanes. Default for `TRANSFORMER_P`; tested at 4, 8 and 16 in the full model. |
+| **FFN Reduction** | `K_PAR` | `2` | The FFN consumes two activations per cycle using both BRAM read ports. |
 
 ### Data Representation
 * **Activations & Weights:** Signed 8-bit integers (`logic signed [7:0]`, range $[-128, 127]$).
@@ -96,9 +98,9 @@ The top-level wrapper ([`bert_encoder_top.sv`](rtl/bert_encoder_top.sv)) folds 2
 
 ### 4.2 Reusable Physical Transformer Block ([`transformer_block.sv`](rtl/transformer_block.sv), `CAUSAL=0`)
 Contains the full BERT-style encoder datapath:
-* **Multi-Head Self-Attention ([`mhsa_core.sv`](rtl/mhsa_core.sv)):** 4 parallel [`attention_core.sv`](rtl/attention_core.sv) heads computing $Q, K, V$, scaled dot-product attention scores ($S = Q K^T \ggg 2$), LUT-based [`softmax.sv`](rtl/softmax.sv), and value projection ($O = A V$), followed by output projection $W_O$.
+* **Multi-Head Self-Attention ([`mhsa_core.sv`](rtl/mhsa_core.sv)):** 4 parallel [`attention_core.sv`](rtl/attention_core.sv) heads computing $Q, K, V$, scaled dot-product attention scores ($S = Q K^T \ggg 2$), [`softmax.sv`](rtl/softmax.sv) with an exponential LUT and an 8-cycle exact divider (`DIV_CYCLES = 8`), and value projection ($O = A V$), followed by output projection $W_O$.
 * **Residual Connection 1 & LayerNorm 1 ([`ln_row_stage.sv`](rtl/ln_row_stage.sv)):** Element-wise addition $X + \text{Attn}(X)$ saturated to INT8 and normalized by the shared [`layernorm.sv`](rtl/layernorm.sv).
-* **Feed-Forward Network ([`ffn_core.sv`](rtl/ffn_core.sv)):** Two-stage MLP with intermediate dimension $d_{ff} = 256$, utilizing [`packedRelu.sv`](rtl/packedRelu.sv).
+* **Feed-Forward Network ([`ffn_core.sv`](rtl/ffn_core.sv)):** Two-stage MLP with intermediate dimension $d_{ff} = 256$, utilizing [`packedRelu.sv`](rtl/packedRelu.sv), with `K_PAR = 2`.
 * **Residual Connection 2 & LayerNorm 2 ([`ln_row_stage.sv`](rtl/ln_row_stage.sv)):** Final addition $X_{\text{mid}} + \text{FFN}(X_{\text{mid}})$ and normalization by the same shared LayerNorm.
 
 ### 4.3 Classification Head ([`classifier_head.sv`](rtl/classifier_head.sv))
@@ -107,7 +109,7 @@ Contains the full BERT-style encoder datapath:
 * **Computation:**
   $$\text{logit\_neg} = \sum_{j=0}^{63} \left(X_{\text{CLS}}[j] \times W_{\text{cls}}[j, 0]\right) + B_{\text{cls}}[0]$$
   $$\text{logit\_pos} = \sum_{j=0}^{63} \left(X_{\text{CLS}}[j] \times W_{\text{cls}}[j, 1]\right) + B_{\text{cls}}[1]$$
-* **Decision:** Single-cycle comparator:
+* **Decision:** Comparator on the registered logits:
   ```systemverilog
   assign prediction = (logit_pos > logit_neg) ? 1'b1 : 1'b0;
   ```
@@ -140,46 +142,46 @@ TOTAL INFERENCE LATENCY:                     58154 cycles
   [VERIFIED] Layer 1 executed significantly faster than Layer 0 due to [CLS] skip!
 --------------------------------------------------------------------------------
 FINAL SENTIMENT PREDICTION:
-  Logit Neg (Class 0): -6
-  Logit Pos (Class 1): 152
+  Logit Neg (Class 0): -41670
+  Logit Pos (Class 1): 31127
   Predicted Class:     1 -> POSITIVE SENTIMENT (1)
 ================================================================================
 ```
-The `[CLS]` optimization achieves a **88.8% cycle reduction** on Layer 1, cutting total inference time by nearly half.
+The `[CLS]` optimization achieves an **88.8% cycle reduction** on Layer 1, cutting total inference time by nearly half. This output uses the stored tokens for `"a great movie for the whole family ."`. The testbench total includes the 5 cycles before the design starts; the design's own `total_cycles` is 58,149, the figure used below.
 
 ### Final Results
 
 | Resource | Used | % of `xcu250` |
 |---|---:|---:|
-| LUT | 73,334 | 4.24% |
-| FF | 32,658 | 0.94% |
+| LUT | 71,584 | 4.14% |
+| FF | 32,659 | 0.94% |
 | BRAM tiles | 116 | 4.32% |
 | DSP | 512 | 4.17% |
 
-| Metric | At 100 MHz | At estimated Fmax (181.2 MHz) |
+| Metric | At 100 MHz | At routed Fmax (133.6 MHz) |
 |---|---:|---:|
 | Cycles per inference | 58,149 | 58,149 |
-| Latency | 0.581 ms | 0.321 ms |
-| Throughput, one copy | 1,720 inferences/s | 3,117 inferences/s |
-| Throughput, 23 copies | 39,554 inferences/s | 71,681 inferences/s |
+| Latency | 0.581 ms | 0.435 ms |
+| Throughput, one copy | 1,720 inferences/s | 2,298 inferences/s |
+| Throughput, 23 copies | 39,554 inferences/s | 52,851 inferences/s |
 
-Vectorless power estimate: 4.325 W for one copy. Multi-copy figures are resource-limit projections, not routed multi-copy measurements.
+Routed power estimate: 4.144 W for one copy, with default switching activity. Multi-copy figures are resource-limit projections, not routed multi-copy measurements.
 
-Post-synthesis on `xcu250-figd2104-2L-e`, Vivado 2022.1, 10 ns clock, `P = 16`. Timing is met with WNS +4.482 ns, an estimated Fmax of **181.2 MHz**. This has not been place-and-routed, so routed Fmax will be lower. Step-by-step history is in [`Transformer_Optimizations.md`](../Transformer_Optimizations.md).
+Placed and routed out of context on `xcu250-figd2104-2L-e`, Vivado 2022.1, 10 ns clock, `P = 16`, with 0 routing errors. Timing is met with WNS +2.516 ns and hold +0.009 ns, a routed Fmax of **133.6 MHz**, limited by the shared LayerNorm's `rsqrt_addr_reg` → `pp_in_data_reg` DSP path. Post-synthesis, before routing, the estimate was 181.2 MHz with 73,334 LUTs. Details are in [`TRANSFORMER_BENCHMARK.md`](TRANSFORMER_BENCHMARK.md), and step-by-step history is in [`Transformer_Optimizations.md`](../Transformer_Optimizations.md).
 
 ---
 
-## 7. PyTorch Model Training & Hardware-Aligned Weight Export
+## 6. PyTorch Model Training & Hardware-Aligned Weight Export
 
 The repository contains an in-tree PyTorch training pipeline directly aligned with our synthesizable hardware RTL:
 * **Script:** [`python/weight_gen/train_bert.py`](python/weight_gen/train_bert.py)
-* **Launcher:** [`train_sst2.sh`](train_sst2.sh)
+* **Launcher:** [`train_bert.sh`](train_bert.sh)
 
-### 7.1 Running Model Training
+### 6.1 Running Model Training
 To train the model on the official GLUE SST-2 dataset (downloads automatically to `data/SST-2`):
 ```bash
 cd system_verilog
-./train_sst2.sh --epochs 2 --outdir /tmp/sst2_top
+./train_bert.sh --epochs 2 --outdir /tmp/sst2_top
 ```
 Optional flags:
 * `--epochs N`: Number of training epochs (default: 3).
@@ -187,26 +189,26 @@ Optional flags:
 * `--max-train-samples K`: Limit training samples for rapid testing (e.g., `--max-train-samples 10000`).
 * `--export-only`: Skip retraining and re-export weights from an existing checkpoint (`best_sst2_model.pt`).
 
-### 7.2 Hardware Weight Quantization & Packaging
-Upon training completion, `train_sst2.py` automatically:
+### 6.2 Hardware Weight Quantization & Packaging
+Upon training completion, `train_bert.py` automatically:
 1. Quantizes all float weights to signed INT8 $[-127, 127]$ and biases to INT32.
 2. Packages weights into row-packed format (`token_embed.mem`, `pos_embed.mem`) and group-major format (`top_wq.mem`, `top_wk.mem`, `top_wv.mem`, `top_wo.mem`, `top_w1.mem`, `top_w2.mem`).
 3. Computes bit-exact integer golden reference outputs (`expected_cls_vec.mem`, `expected_logits.mem`) for the active test sentence.
 
-### 7.3 Simulating Trained Weights in RTL
+### 6.3 Simulating Trained Weights in RTL
 To simulate the trained weights in SystemVerilog:
 ```bash
-./run_sst2_top.sh --trained
+./run_bert_top.sh --trained
 ```
 Example simulation output using trained weights on `"a great movie for the whole family ."`:
 ```text
 FINAL SENTIMENT PREDICTION:
-  Logit Neg (Class 0): -2330
-  Logit Pos (Class 1): 1056
+  Logit Neg (Class 0): -41670
+  Logit Pos (Class 1): 31127
   Predicted Class:     1 -> POSITIVE SENTIMENT (1)
 --------------------------------------------------------------------------------
   [VERIFIED] All 64 [CLS] features and both final logits bit-exact with Python golden model!
 ================================================================================
->>> PASS: FULL SST-2 TRANSFORMER TOP SIMULATION SUCCESSFUL! <<<
+>>> PASS: FULL BERT TRANSFORMER TOP SIMULATION SUCCESSFUL! <<<
 ```
 

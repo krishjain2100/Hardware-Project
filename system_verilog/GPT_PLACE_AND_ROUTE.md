@@ -1,5 +1,174 @@
 # GPT Place and Route Results
 
+Every number in the current section comes from the placed and routed `gpt_decoder_top`. Post-synthesis results and simulation cycle counts are in [`TRANSFORMER_BENCHMARK.md`](TRANSFORMER_BENCHMARK.md).
+
+> [!IMPORTANT]
+> **The current GPT design meets 100 MHz after place and route.**
+>
+> | Setup WNS | Routed Fmax | Hold WHS | Routing errors | LUT | FF | BRAM | DSP | Power (estimate) |
+> |---:|---:|---:|---:|---:|---:|---:|---:|---:|
+> | **+2.504 ns** | **133.4 MHz** | +0.005 ns | **0** | 68,640 | 34,745 | 102.5 | 320 | 3.940 W |
+
+## Current design (T13–T20)
+
+### Run
+
+| Item | Value |
+|---|---|
+| Design | `gpt_decoder_top`, `P = 16`, `DIV_CYCLES = 8`, trained tables in `mem/gpt/` |
+| FPGA | `xcu250-figd2104-2L-e` |
+| Tool | Vivado 2022.1, batch mode, on `vivado.cse.iitd.ac.in` |
+| Clock constraint | 10.000 ns (100 MHz) |
+| Script | [`vivado/benchmark_module_impl.tcl`](vivado/benchmark_module_impl.tcl) |
+| Steps | `opt_design`, `place_design`, `phys_opt_design`, `route_design` |
+| Date | 31 October 2026 |
+| Local reports (gitignored) | `benchmark_results/tx_T21final_impl_xcu250_2L_100mhz/gpt_decoder_top/` |
+
+The server's RTL, includes, Tcl scripts and 36 weight tables were checked by hash against the tested copy before the run. The run is out of context, with the clock driven by a declared global buffer, because the top has more ports than the package has pins.
+
+### Timing
+
+| Metric | Value |
+|---|---:|
+| Setup WNS | **+2.504 ns** |
+| Critical path (`10 - WNS`) | 7.496 ns |
+| Routed Fmax (`1000 / critical path`) | **133.4 MHz** |
+| Setup TNS | 0.000 ns |
+| Setup failing endpoints | 0 of 82,894 |
+| Hold WHS | +0.005 ns |
+| Hold failing endpoints | 0 of 82,894 |
+| Pulse width WPWS | +4.458 ns |
+| Post-synthesis WNS | +4.855 ns (194.4 MHz) |
+| Setup WNS after placement | +3.107 ns |
+| Lost in placement | 1.748 ns |
+| Lost between placement and final routing | 0.603 ns |
+
+Placement and routing cost 2.351 ns in total, against 0.737 ns in the T12b run, so the post-synthesis 194.4 MHz was far too optimistic.
+
+**The shared LayerNorm now limits the clock.** All 10 worst setup paths are inside it.
+
+| Item | Worst path | Next path group |
+|---|---|---|
+| Slack | +2.504 ns | +2.807 ns |
+| Source | `u_decoder/u_ln/u_ln/mean_val_reg[2]` | `u_decoder/u_ln/u_ln/rsqrt_addr_reg` (a ROM clock pin) |
+| Destination | `u_decoder/u_ln/u_ln/vsum_reg_reg[21]` | `u_decoder/u_ln/u_ln/pp_in_data_reg[28]` (DSP) |
+| Data-path delay | 7.258 ns | 6.939 ns |
+| Logic | 2.422 ns (33.4%) | 2.593 ns (37.4%) |
+| Routing | 4.836 ns (66.6%) | 4.346 ns (62.6%) |
+| Logic levels | 21 (CARRY8 = 9, LUT = 12) | 13 |
+| Clock path skew | -0.228 ns | -0.233 ns |
+
+The worst path is the mean-to-variance step, one of the five paths with slacks of 2.504, 2.537, 2.618, 2.624 and 2.686 ns. The other five share +2.807 ns. The report lists only the top 10 paths, so the routed delays of softmax, the LM head and the matmuls are not known.
+
+The worst hold path has +0.005 ns, from `exp_rom_addr_reg[20][4]` to `gen_exp_rom[20].u_exp_lut/exp_out_reg` in head 0's softmax. A small positive hold slack is normal after routing.
+
+### Routing
+
+| Metric | Value |
+|---|---:|
+| Routable nets | 117,391 |
+| Fully routed nets | 117,391 |
+| Nets with routing errors | 0 |
+| Node overlaps | 0 |
+| Global vertical routing utilization | 0.69% |
+| Global horizontal routing utilization | 0.84% |
+| Critical warnings in the log | 0 |
+
+### Utilization
+
+| Resource | Used | Device | % of device |
+|---|---:|---:|---:|
+| CLB LUTs | 68,640 | 1,728,000 | 3.97 |
+| LUT as logic | 67,940 | 1,728,000 | 3.93 |
+| LUT as memory | 700 | 791,040 | 0.09 |
+| CLB registers | 34,745 | 3,456,000 | 1.01 |
+| CLBs | 14,843 | 216,000 | 6.87 |
+| CARRY8 | 8,281 | 216,000 | 3.83 |
+| F7 muxes | 336 | 864,000 | 0.04 |
+| F8 muxes | 150 | 432,000 | 0.03 |
+| BRAM tiles | 102.5 | 2,688 | 3.81 |
+| RAMB36 | 100 | 2,688 | 3.72 |
+| RAMB18 | 5 | 5,376 | 0.09 |
+| DSPs | 320 | 12,288 | 2.60 |
+
+The design has 486 unique control sets.
+
+### Throughput
+
+At 133.4 MHz and 44,887 cycles for 5 new tokens after a 6-token prompt.
+
+| Metric | One copy | 25 copies |
+|---|---:|---:|
+| First-token latency (22,807 cycles) | 0.171 ms | n/a |
+| Whole-run latency | 0.336 ms | n/a |
+| Steady decode (5,519 cycles per token) | 24,172 tokens/s | 604,296 tokens/s |
+| Whole runs | 2,972 runs/s | 74,300 runs/s |
+
+Copy limits from the routed resources are LUT 25, BRAM 26, DSP 38 and FF 99. The 25-copy figures are a projection: only one copy was routed.
+
+Steady decode is 2.60× the routed T12b figure of 232,506 tokens/s.
+
+### Power
+
+These are Vivado's routed estimates (confidence level Medium), with default switching activity and no simulation activity file. They are not board measurements.
+
+| Total on-chip | Dynamic | Device static | Junction temperature |
+|---:|---:|---:|---:|
+| **3.940 W** | 0.977 W | 2.963 W | 27.1 °C |
+
+| Component | Power (W) |
+|---|---:|
+| CLB logic | 0.380 |
+| Signals | 0.263 |
+| Block RAM | 0.195 |
+| Clocks | 0.070 |
+| DSPs | 0.068 |
+
+| Instance | Dynamic power (W) |
+|---|---:|
+| `u_decoder` (whole block) | 0.838 |
+| `u_decoder/u_mhsa` | 0.526 |
+| each attention head in `u_mhsa` | 0.122 to 0.123 |
+| `u_decoder/u_ln` | 0.197 |
+| `u_decoder/u_ffn` | 0.090 |
+| `u_lm_head` | 0.041 |
+| `u_embed` | 0.014 |
+
+### Tool runtime
+
+| Step | Elapsed |
+|---|---:|
+| `opt_design` | 1 min 22 s |
+| `place_design` | 7 min 52 s |
+| `phys_opt_design` | 19 s |
+| `route_design` | 5 min 27 s |
+| Whole run, including synthesis and reports | 26 min 29 s |
+
+### Limits
+
+- The ports are unconstrained, so only register-to-register paths are timed. I/O timing is not checked.
+- This is one copy of `gpt_decoder_top` alone, not `unified_accelerator_top`.
+- Nothing has been run on a board.
+
+### Reproduce
+
+From the repository root, with Vivado 2022.1:
+
+```bash
+out=benchmark_results/tx_T21final_impl_xcu250_2L_100mhz/gpt_decoder_top
+mkdir -p $out
+TRANSFORMER_ROM_DIR=<folder holding the P = 16 GPT tables> \
+vivado -mode batch -log $out/vivado.log -journal $out/vivado.jou \
+  -source system_verilog/vivado/benchmark_module_impl.tcl \
+  -tclargs xcu250-figd2104-2L-e gpt_decoder_top 16 10.0 $out
+```
+
+---
+
+## Historical: T12b RTL
+
+The rest of this file is the earlier routed run. `u_ln1`, `u_ln2`, `u_buf_a`, `u_buf_b` and `DIV_CYCLES = 4` no longer exist in the RTL.
+
 Every number here comes from the placed and routed `gpt_decoder_top`. Synthesis estimates and simulation
 cycle counts are in [`TRANSFORMER_BENCHMARK.md`](TRANSFORMER_BENCHMARK.md).
 
@@ -10,11 +179,11 @@ cycle counts are in [`TRANSFORMER_BENCHMARK.md`](TRANSFORMER_BENCHMARK.md).
 > |---:|---:|---:|---:|---:|---:|---:|---:|---:|
 > | **+1.726 ns** | **120.9 MHz** | +0.010 ns | **0** | 106,965 | 47,493 | 152.5 | 448 | 4.533 W |
 
-## Run
+### Run
 
 | Item | Value |
 |---|---|
-| Design | `gpt_decoder_top`, `P = 16`, final RTL (`DIV_CYCLES = 4`), trained tables in `mem/gpt/` |
+| Design | `gpt_decoder_top`, `P = 16`, T12b RTL (`DIV_CYCLES = 4`), trained tables in `mem/gpt/` |
 | FPGA | `xcu250-figd2104-2L-e` |
 | Tool | Vivado 2022.1, batch mode, on `vivado.cse.iitd.ac.in` |
 | Clock constraint | 10.000 ns (100 MHz) |
@@ -26,7 +195,7 @@ cycle counts are in [`TRANSFORMER_BENCHMARK.md`](TRANSFORMER_BENCHMARK.md).
 The run is out of context, because the top has 757 ports and the package has 676 pins. The clock port is
 declared as driven by a global clock buffer (`HD.CLK_SRC`), so clock routing and skew are modelled.
 
-## Timing
+### Timing
 
 | Metric | Value |
 |---|---:|
@@ -42,7 +211,7 @@ declared as driven by a global clock buffer (`HD.CLK_SRC`), so clock routing and
 | Setup WNS after placement | +2.331 ns |
 | Lost between placement and final routing | 0.605 ns |
 
-### Worst setup path
+#### Worst setup path
 
 | Item | Value |
 |---|---|
@@ -58,7 +227,7 @@ declared as driven by a global clock buffer (`HD.CLK_SRC`), so clock routing and
 This is one 6-step softmax divider stage. The 10 worst setup paths have slacks of 1.726, 1.747, 1.751,
 1.760, 1.762, 1.768, 1.773, 1.774, 1.778 and 1.793 ns, so they sit within 0.07 ns of each other.
 
-### Worst hold path
+#### Worst hold path
 
 | Item | Value |
 |---|---|
@@ -68,7 +237,7 @@ This is one 6-step softmax divider stage. The 10 worst setup paths have slacks o
 
 A small positive hold slack is normal after routing, because the router adds only enough delay to meet hold.
 
-## Routing
+### Routing
 
 | Metric | Value |
 |---|---:|
@@ -80,7 +249,7 @@ A small positive hold slack is normal after routing, because the router adds onl
 | Global horizontal routing utilization | 1.39% |
 | Critical warnings in the log | 0 |
 
-## Utilization
+### Utilization
 
 | Resource | Used | Device | % of device |
 |---|---:|---:|---:|
@@ -100,7 +269,7 @@ A small positive hold slack is normal after routing, because the router adds onl
 The whole design was placed in one of the device's four super logic regions (SLR0), where it uses 42.41% of
 the CLBs and 24.76% of the LUTs. It has 859 unique control sets.
 
-## Power
+### Power
 
 These are Vivado's routed estimates (confidence level Medium), with default switching activity and no
 simulation activity file. They are not board measurements.
@@ -129,7 +298,7 @@ simulation activity file. They are not board measurements.
 | `u_lm_head` | 0.040 |
 | `u_buf_a`, `u_buf_b` | 0.005 each |
 
-## Tool runtime
+### Tool runtime
 
 | Step | Elapsed |
 |---|---:|
@@ -138,14 +307,14 @@ simulation activity file. They are not board measurements.
 | `phys_opt_design` | 38 s |
 | `route_design` | 12 min 8 s |
 
-## Limits
+### Limits
 
 - The ports are unconstrained, so only register-to-register paths are timed. I/O timing is not checked.
 - This is one copy of `gpt_decoder_top` alone, not `unified_accelerator_top`.
 - Nothing has been run on a board.
 - Per-instance LUT, FF, BRAM and DSP counts are not listed, because the local hierarchical report is post-synthesis. A routed version needs a new report from `post_route.dcp`, which is on the server.
 
-## Reproduce
+### Reproduce
 
 From the repository root, with Vivado 2022.1:
 

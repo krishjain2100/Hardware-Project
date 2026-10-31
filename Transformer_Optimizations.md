@@ -364,6 +364,8 @@ store 13 bits. Then use `SCORE_WIDTH=13`. The score RAM row goes from 512 to 320
 division over 3 cycles. T6 is the next step on the same speed-for-area trade: one
 shared divider per softmax.
 
+**Status now.** Not done. The estimates below predate T18: each softmax's own logic is now 1,898 LUTs including the max tree, which caps the saving. Remeasure before trying it.
+
 **Issue.** The 32 lane dividers are used only during the 3 `STEP3_DIVIDE` cycles of
 each row and sit idle otherwise. They are about 2k of each softmax's 8.6k LUTs
 (estimated from the measured T12 change).
@@ -437,6 +439,8 @@ calls, so the total cost is a few hundred cycles. This change only affects Fmax.
 Do it after T1/T3/T5, because those shrink the trees first.
 
 ## T11: share one X input RAM across the 4 heads
+
+**Status.** Done as part of T17. `u_x` now lives in `transformer_block`; the text below describes the earlier RTL.
 
 **Issue.** `mhsa_core` broadcasts the same `x_we/x_waddr/x_wdata` to every head, and
 each head holds its own `u_x` copy
@@ -725,6 +729,12 @@ GPT's steady token spacing is **5,519 cycles** (8,317 at T12b), or 35,217 tokens
 | 8 | 114,199 | 86,767 |
 | 4 | 226,671 | 170,527 |
 
+**Through `run_unified_accelerator.sh` at the defaults (2026-10-31):** BERT passes in 58,149 cycles with logits `[-41670, 31127]`, and GPT passes in 44,887 cycles with tokens `9 40 53 66 26`.
+
+**GPT place and route (2026-10-31, `tx_T21final_impl_xcu250_2L_100mhz`):** WNS +2.504 ns, hold +0.005 ns, 0 routing errors, **routed Fmax 133.4 MHz**, 68,640 LUT, 34,745 FF, 102.5 BRAM, 320 DSP, 3.940 W. It was 194.4 MHz post-synthesis, a loss of 2.351 ns. All 10 worst paths are in the shared LayerNorm: `mean_val_reg` → `vsum_reg` (21 levels, 66.6% routing), then `rsqrt_addr_reg` → `pp_in_data_reg`. Routed copies are 25 (LUT), for 604,296 tokens/s projected, 2.60× routed T12b. 
+
+**BERT place and route (same folder):** WNS +2.516 ns, hold +0.009 ns, 0 routing errors, **routed Fmax 133.6 MHz**, 71,584 LUT, 32,659 FF, 116 BRAM, 512 DSP, 4.144 W. It was 181.2 MHz post-synthesis. The worst path is also in the shared LayerNorm: `rsqrt_addr_reg` → `pp_in_data_reg[38]` (59.3% routing, -0.398 ns skew). Routed copies are 23 (BRAM), for 52,851 inferences/s projected, 3.11× routed T12b.
+
 **Not verified on this RTL:** full-model `TRANSFORMER_P = 2` and GPT's non-cached mode, both stopped early to save time. Non-cached mode last passed at T17, before T19 changed how rows reach the softmax, so causal masking over many rows is untested here. The unified top always uses the cache. The attention and encoder block tests do pass at `P = 2`.
 
 ### Remaining bottlenecks
@@ -740,7 +750,7 @@ GPT's steady token spacing is **5,519 cycles** (8,317 at T12b), or 35,217 tokens
 | FFN | 3.625 | 3.625 |
 | `W_O` `matmul` | 3.380 | 3.380 |
 
-Paths are now close together, so further clock gains need several fixes at once. Routing, not yet run on this design, may set a different limit: the last routed BERT run was limited by `layer_id` fan-out.
+Paths are now close together, so further clock gains need several fixes at once. Routing does set a different limit: see GPT's routed result above.
 
 **Cycles.** Worked out from the block and FSM logs:
 
@@ -758,9 +768,6 @@ Paths are now close together, so further clock gains need several fixes at once.
 
 ## Checked and not worth doing
 
-- **`/ P` and `% P` in the top-level loaders** (`bert_encoder_top.sv`,
-  `gpt_decoder_top.sv`): `ld_cnt` is an unsigned 16-bit value and `P` is a power of
-  two, so synthesis already turns these into a shift and a mask.
 - **Unused `out_raw` / `out_group_raw` outputs**: Vivado trims unloaded registers.
   Confirm this in the hierarchical report rather than editing the RTL.
 - **LayerNorm `in_mask`**: the callers tie it to all ones, so it folds away as a

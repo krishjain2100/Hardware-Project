@@ -2,43 +2,44 @@
 
 This separates ideas proposed for this RTL from techniques adapted from published work. Cycle and resource results live in [the LeNet benchmark](system_verilog/LENET_BENCHMARK.md) and [the transformer optimization log](Transformer_Optimizations.md); a paper citation does not imply that the paper measured this design.
 
-## Transformer (BERT and GPT): one-line ideas
+## Transformer (BERT and GPT): hard optimizations and tradeoffs
 
-Measured at `P=16` on XCU250, post-synthesis, and bit-exact unless stated. Full numbers are in [the transformer optimization log](Transformer_Optimizations.md); the reading list is in [the synthesis research notes](system_verilog/TRANSFORMER_SYNTHESIS_RESEARCH.md).
+Only architecture-level changes and real tradeoffs are listed; routine cleanups and range narrowing are in [the optimization log](Transformer_Optimizations.md). Results are post-synthesis at `P=16` on XCU250 and bit-exact unless stated. Each entry names its source: **Paper** means the mechanism comes from the cited work, **Paper-inspired** means we adapted it and the paper did not measure this form, and **Ours** means it came from this RTL's reports. No paper's speedup is transferred to this design.
 
 ### Kept
 
-- **Size arithmetic to its real range:** narrow the softmax divider, LayerNorm and score path to their proven widths (T1, T3, T5): BERT LUT −30.5% from the divider alone, DSP −67.5% after T3 — ordinary range analysis, our work.
-- **Remove multiply-by-one:** bypass the `post_proc` multiplier when `MULT=1` and pipeline only the 8-bit result (T2, T2ff) — ordinary strength reduction.
-- **Use trees for reductions:** replace 32- and 64-input serial max and sum chains with registered pairwise trees (T5, T9, T10), which removed the first timing walls — ordinary tree reduction.
-- **Fix the LM-head bias read:** replace 16 random-read ports and a serial argmax with one group-indexed read and a registered tree (T8): GPT LUT −43.6% — our work, found from the hierarchy report.
-- **Iterative exact divider:** spread each softmax division over several cycles with restoring long division (T12, T12b): 62 to 133 MHz estimated at about 0.1% more cycles — our work.
-- **Two activations per FFN cycle:** `K_PAR=2` using both block RAM read ports, so weight tables do not change (T13): BERT −34.5% and GPT −28.2% cycles for +1.5% LUT — matching reduction parallelism to memory delivery follows [FlightLLM, FPGA 2024](https://arxiv.org/html/2401.03868v2) and FFN unrolling follows [ProTEA, 2024](https://arxiv.org/html/2409.13975v1); the two-read-port form is ours.
-- **Remove dead code and input copies:** drop unused signals, tied-off ports and registers duplicating stable inputs (T14): about −3.7k FF, with about 3% lower estimated Fmax — ordinary cleanup.
-- **Share one LayerNorm:** three 64-lane instances never overlap, and together held 47% of LUTs, so one instance serves the embedding, LN1 and LN2 (T15): LUT −28 to −29%, −128 DSP, no extra cycles — our idea, found from the netlist.
-- **Write K directly into its transpose:** byte-write enables remove the K RAM and the transpose step (T16): GPT −10.4% and BERT −1.7% cycles, −8 BRAM — our idea.
-- **One packed X RAM:** the embedding and LN2 write it directly, replacing the byte reload, two ping-pong buffers and four head copies (T17): BERT −6.9% and GPT −3.6% cycles, −6 BRAM — intermediate-activation reuse is related to [FlightLLM](https://arxiv.org/html/2401.03868v2); this form is ours.
-- **More divider cycles:** `DIV_CYCLES` 8 instead of 4, because the divider alone limited the clock (T18): BERT 181 and GPT 194 MHz estimated, up from 140, with about 8–9% fewer LUTs and 4 more cycles per softmax call — retiming proposed in our research notes.
-- **Feed scores straight into softmax:** remove the score RAM and let the next row start while softmax runs (T19): −18 BRAM, BERT −603 and GPT −140 cycles — our idea.
-- **FFN biases in LUTs:** 15 BRAM tiles held values that fit 12 bits (T20): −15 BRAM for about +1k LUT and +1k FF — our idea, a narrow part of the reverted T4.
-- **Parameterize lanes with table repacking:** tables are repacked for any `P >= 2` at run time, and `TRANSFORMER_P` is separate from the wrapper's `P` — our work.
-- **Keep `P=16` by default:** `P=8` saves about 10% of LUTs but costs 1.83–1.93× the cycles at the same clock, leaving 38–41% lower whole-chip throughput — measured comparison.
+- **Exact iterative softmax divider (T12, T12b, T18):** spread each restoring division over `DIV_CYCLES`. 1 → 4 cycles took 62 to 133 MHz for about +0.1% cycles. 4 → 8 took BERT to 181 and GPT to 194 MHz from 140, and cut about 8–9% of LUTs, for +4 cycles per softmax call. 6 gave 172 and 194 MHz with about 3k more LUTs, so 8 won. The worst path has left the divider, so more cycles would now buy nothing. Both models route at about 133 MHz, limited by LayerNorm, so these Fmax figures are post-synthesis. Source: Ours.
+- **Two activations per FFN cycle, `K_PAR=2` (T13):** use both block RAM read ports, so the weight tables do not change. BERT −34.5% and GPT −28.2% cycles for +1.5% LUT. A plain two-address ROM mapped to LUTs (+18.8k in BERT) despite `rom_style = "block"`, so a tied-off write port is needed to stay in BRAM. Source: Paper-inspired; matching reduction parallelism to memory delivery is from [FlightLLM, FPGA 2024](https://arxiv.org/html/2401.03868v2) and tuning FFN unrolling separately is from [ProTEA, 2024](https://arxiv.org/html/2409.13975v1). Dense `K_PAR` is not FlightLLM's sparse DSP-chain contribution.
+- **One LayerNorm for embedding, LN1 and LN2 (T15):** three 64-lane instances never overlapped and held 47% of LUTs. LUT −28 to −29%, −128 DSP, 0 extra cycles. The tradeoff is that LN passes can never overlap, which rules out streaming LN2 alongside LN1, and BRAM replaced LUT as the copy limit. Source: Ours.
+- **Write K straight into its transpose (T16):** byte-write enables remove the K RAM and the transpose stage. BERT −1,088 and GPT −5,440 cycles, −8 BRAM. It relies on each key group finishing before the next arrives, so `D_K >= 4` is enforced by a fatal check. Source: Ours.
+- **One packed X RAM (T17):** the embedding pass and LN2 write it directly, replacing the byte reload, two ping-pong buffers and four head copies. BERT −4,352 and GPT −1,700 cycles, −6 BRAM. All heads now share one read stream, so they must stay in lockstep, which is checked by an assertion. Source: Paper-inspired; retaining activations and fusing transfers is from [FlightLLM](https://arxiv.org/html/2401.03868v2), and the single-RAM form is ours.
+- **Stream scores into softmax (T19):** remove the score RAM and let the next row start while softmax runs. −18 BRAM, BERT −603 and GPT −140 cycles. The tradeoff is a tighter contract: softmax inputs must hold for two cycles after start, and the mask until done, with backpressure on the row's last group. Source: Ours.
+- **FFN biases in LUTs (T20):** 15 BRAM tiles held values that fit 12 bits. −15 BRAM for about +1k LUT and +1k FF. This is worth it only because BRAM had become a copy limit; the same move applied everywhere was rejected as T4. Source: Ours.
+- **`[CLS]`-only final layer:** BERT's second layer computes K and V for all tokens but everything else for row 0 only. 5,743 cycles against 51,499 for a full layer (−88.8%). The tradeoff is that Layer 1 produces no output for other tokens, so this fits classification only. Source: Ours.
+- **Causal KV cache:** GPT computes only the newest token, at 5,519 cycles per token. The price is K and V storage for both layers. Source: standard decoder technique, not taken from one paper.
+- **`P=16` as the transformer default:** `P=8` saves about 10% of LUTs and 26–29% of BRAM but costs 1.83–1.93× the cycles at the same clock, for 38–41% lower whole-chip throughput. Measured before T13, so the ratio is not re-synthesized on the final RTL. Source: Ours.
 
-### Deferred
+### Not yet done (estimates, not measured)
 
-- **`K_PAR=2` on the LM head and `W_O`:** the same two-read trick, with estimated gains of −18.5% cycles per GPT token and −7.2% BERT cycles — next cycle wins.
-- **FFN `K_PAR=4`:** estimated −29% BERT cycles, but two read ports are not enough, so weight rows must be packed.
-- **One softmax across all heads:** estimated −21k LUT and −192 DSP for about +2% cycles, but heads must then resynchronize; this would supersede T6's shared divider.
-- **Local `layer_id` registers:** replicate them if routing is limited by fan-out again, as the T12b BERT route was — supported by [AMD UG949](https://docs.amd.com/r/2021.1-English/ug949-vivado-design-methodology/Use-Physical-Optimization).
-- **Reciprocal-plus-multiply softmax:** normalize with one reciprocal per row, as in [Softermax, DAC 2021](https://arxiv.org/html/2103.09301v1); a plain reciprocal is not bit-exact, so it needs an error bound or a golden update.
-- **Structured 2:4 FFN sparsity:** after [FlightLLM](https://arxiv.org/html/2401.03868v2); needs pruning, fine-tuning and a sparse schedule, and zero weights alone do not speed up this dense engine.
+- **`K_PAR=2` on the LM head:** −1,024 cycles per GPT token (−18.5%), the largest remaining GPT win for the same two-port method. Source: Paper-inspired, as T13.
+- **`K_PAR=2` on `W_O`:** BERT −4,224 cycles (−7.2%), GPT −256 per token. Source: Paper-inspired, as T13.
+- **FFN `K_PAR=4`:** BERT about −16,900 cycles (−29%), GPT −1,024 per token. Two read ports are no longer enough, so weight rows must be packed wider, which may add BRAM while BRAM already limits copies. Source: Paper-inspired; [ProTEA](https://arxiv.org/html/2409.13975v1) tunes unrolling and memory partitioning together.
+- **Fixed `×127` softmax requantization:** replace each softmax's general multiplier with `(q << 7) - q`, removing all 256 softmax DSPs (BERT 512 → 256, GPT 320 → 64). LUT cost is unknown, and copies are limited by LUT and BRAM, so this helps throughput only if the LUT increase is small. Source: Ours.
+- **One softmax across all heads:** each softmax is 4,500 LUT, 3,239 FF and 64 DSP, so sharing saves up to 13.5k LUT and 192 DSP before muxing, for roughly +2–3% cycles. BRAM still caps BERT at 23 copies and GPT at 26, so BERT would lose throughput unless BRAM falls too. Source: Ours.
+- **Shared divider inside each softmax (T6):** the old −6.8k LUT estimate is stale. Each softmax's own logic is now 1,898 LUT including the max tree, which caps the saving, at about +31 cycles per row. Likely not worth doing; remeasure before trying. Source: Ours.
+- **Pipeline the LayerNorm mean-to-variance path:** the worst routed paths of both models are in the shared LayerNorm, at 133.6 MHz BERT and 133.4 MHz GPT against 181 and 194 MHz post-synthesis. Whether sharing the LayerNorm caused this is not established. The next LayerNorm path is 0.30 ns behind, so both may need work, for a few extra cycles per row (estimate). Source: Ours.
+- **Local `layer_id` registers:** replicate them if routing is again limited by fan-out, as T12b's routed BERT was. No gain is claimed until the final RTL is routed. Source: vendor guide, [AMD UG949](https://docs.amd.com/r/2021.1-English/ug949-vivado-design-methodology/Use-Physical-Optimization).
+- **Reciprocal-plus-multiply softmax:** one reciprocal per row and a multiply per lane would remove the 32 lane dividers, though not the max tree, the slowest softmax path. A plain reciprocal is not bit-exact, so it needs a proven error bound or a golden update. Source: Paper; [Softermax, DAC 2021](https://arxiv.org/html/2103.09301v1), an ASIC result that does not establish an FPGA gain here.
+- **Structured 2:4 FFN sparsity:** needs pruning, fine-tuning, compressed indices and a sparse schedule, and zero weights alone do not speed up this dense engine. High risk to accuracy. Source: Paper; [FlightLLM](https://arxiv.org/html/2401.03868v2).
+- **Causal-mask skipping in scores and `A·V`:** skip future tokens in GPT. Both stages sit in the roughly 515 cycles per token left outside the FFN, projections, `W_O` and LM head, so the ceiling is under 9%. Source: Ours.
 
 ### Rejected
 
-- **Small memories in LUTRAM everywhere (T4):** −73 BRAM but LUTs rose, and LUTs were the limit then; the narrow version above (T20) was worth keeping once BRAM became the limit.
-- **Per-head weight ROM trimming (T7):** saves 0 BRAM, because those ROMs are limited by width, not depth.
-- **A plain two-address ROM for FFN weights:** Vivado ignored `rom_style = "block"` and built the tables from LUTs (+18.8k in BERT); a tied-off write port keeps them in block RAM.
-- **`P=8` as the transformer default:** see above.
+- **All small memories in LUTRAM (T4):** −73 BRAM, but LUTs rose by 3–4% when LUT was the limit. Source: Ours.
+- **Per-head weight ROM trimming (T7):** 0 BRAM saved, because those ROMs are limited by width, not depth. Source: Ours.
+- **Zero skip in `matmul_v2`:** removed from the RTL because synthesis showed worse results. Source: Ours.
+- **`P=8` as the transformer default:** see the `P=16` entry above. Source: Ours.
+- **Weight compression and sparse attention:** [AWQ](https://arxiv.org/abs/2306.00978), [SmoothQuant](https://arxiv.org/abs/2211.10438) and [FlashAttention](https://arxiv.org/abs/2205.14135) target large models with off-chip weights or long sequences. These models are already INT8, on-chip and 32 tokens long. Source: Paper, judged not applicable.
 
 ## AudioCNN and trained-model extension: one-line ideas
 

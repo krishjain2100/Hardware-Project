@@ -1,5 +1,16 @@
 # GPT/BERT synthesis and optimization investigation — 2026-10-31
 
+> **Dated snapshot of the pre-T13 RTL.** Numbers and code references below describe that RTL. What happened to each recommendation:
+>
+> | Recommendation | Status |
+> |---|---|
+> | 1. FFN `K_PAR=2` | Done as T13, but with both block RAM read ports rather than the repacked 256-bit weights sketched below |
+> | 2. Divider retiming | Done as T18; 8 cycles kept. The clock limit has moved to the softmax max tree |
+> | 3. Fixed `×127` softmax scaling | **Not done.** All 256 softmax DSPs remain |
+> | 4. Packed input transfers | Done as T17, which removed the input loads completely |
+>
+> Current results are in [`Transformer_Optimizations.md`](../Transformer_Optimizations.md) and open ideas are in [`ideas.md`](../ideas.md).
+
 **Recommendation: implement two-way FFN reduction parallelism first if the goal is one throughput optimization that benefits both models.** FFN consumes 69.19% of BERT cycles and 57.22% of this GPT generation run. The clock bottleneck is different: both designs' worst 50 reported paths are in the softmax divider. A third, newly measured opportunity is softmax's fixed-factor output scaling, which consumes 256 DSPs per model.
 
 Both standalone full-top syntheses completed, and both integer-golden RTL tests pass. No functional RTL optimization was implemented in this investigation. No CNN or unified accelerator was synthesized.

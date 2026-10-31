@@ -1,16 +1,10 @@
-Set the default P for GPT and BERT based on benchmarks, change it everywhere
-Wrapper has to have P = 16 as default for Transofrmers but P = 8 for CNN and MLP
-
-Optimizations using TRANSFORMERS_SYNTHESIS_RESEARCH
-Based on these and existing transformer_optimizations, we need to update ideas.md
-
-Code cleanup
 Update the artifact, the READMEs
 
 Demo sheet filling for transformer
-Transformers waves alligned according to sheet
 
-Code reorganiaton according to Demo sheet
+Transformers waves alligned according to sheet
+Code cleanup and reorganiaton according to Demo sheet
+
 README.md containing vivado version and shit
 
-GUI checks, memory files
+GUI checks, proper memory files according to set P values
