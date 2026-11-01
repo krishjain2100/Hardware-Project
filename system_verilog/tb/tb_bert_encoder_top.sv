@@ -234,7 +234,10 @@ module tb_bert_encoder_top #(
                  (l0_cycles - l1_cycles),
                  100.0 * real'(l0_cycles - l1_cycles) / real'(l0_cycles));
 
-        if (l1_cycles >= l0_cycles) begin
+        // +cls_off: the comparison run with the last-layer optimisation disabled
+        if ($test$plusargs("cls_off")) begin
+            $display("  [INFO] [CLS] last-layer optimisation is off for this run");
+        end else if (l1_cycles >= l0_cycles) begin
             $fatal(1, "[FAIL] Layer 1 ([CLS] opt) did not execute faster than Layer 0!");
         end else begin
             $display("  [VERIFIED] Layer 1 executed significantly faster than Layer 0 due to [CLS] skip!");

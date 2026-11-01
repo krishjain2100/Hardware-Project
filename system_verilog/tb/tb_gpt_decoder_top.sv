@@ -20,6 +20,8 @@ module tb_gpt_decoder_top;
     localparam int PROMPT_LEN = `GPT_PROMPT_LEN;
     localparam int MAX_GEN    = `GPT_MAX_GEN; // Generate up to MAX_GEN tokens total (prompt + generated)
     parameter MEM_DIR         = `GPT_MEM_DIR;
+    parameter int P           = `GPT_P;   // other values need repacked tables in MEM_DIR
+    int kv = 1;                           // +kv=0 runs without the KV cache
 
     logic clk;
     logic reset;
@@ -70,7 +72,7 @@ module tb_gpt_decoder_top;
         .D_V(`GPT_D_V),
         .D_FF(`GPT_D_FF),
         .NUM_LAYERS(`GPT_NUM_LAYERS),
-        .P(`GPT_P),
+        .P(P),
         .VOCAB_AW(VOCAB_AW),
         .PROMPT_LEN(PROMPT_LEN),
         .TOKEN_EMBED_FILE   ({MEM_DIR, "/token_embed.mem"}),
@@ -153,9 +155,10 @@ module tb_gpt_decoder_top;
         // ────────────────────────────────────────────────────────────────
         // Fast Hardware Inference: kv_cache_en = 1 (KV-Cache Fast Decode)
         // ────────────────────────────────────────────────────────────────
-        $display("\n>>> Starting Generation with kv_cache_en = 1 (KV-Cache Fast Decode)...");
+        if (!$value$plusargs("kv=%d", kv)) kv = 1;
+        $display("\n>>> Starting Generation with kv_cache_en = %0d...", kv != 0);
         $fflush;
-        kv_cache_en = 1'b1;
+        kv_cache_en = (kv != 0);
         @(posedge clk);
         start <= 1'b1;
         @(posedge clk);
