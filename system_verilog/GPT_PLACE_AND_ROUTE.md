@@ -1,6 +1,6 @@
 # GPT Place and Route Results
 
-Every number in the current section comes from the placed and routed `gpt_decoder_top`. Post-synthesis results and simulation cycle counts are in [`TRANSFORMER_BENCHMARK.md`](TRANSFORMER_BENCHMARK.md).
+Every number in the current section comes from the out-of-context implementation runs of `gpt_decoder_top`, and is routed unless labelled post-synthesis. Results from the separate standard synthesis run and simulation cycle counts are in [`TRANSFORMER_BENCHMARK.md`](TRANSFORMER_BENCHMARK.md).
 
 > [!IMPORTANT]
 > **The current GPT design meets 100 MHz after place and route.**
@@ -38,12 +38,12 @@ The server's RTL, includes, Tcl scripts and 36 weight tables were checked by has
 | Hold WHS | +0.005 ns |
 | Hold failing endpoints | 0 of 82,894 |
 | Pulse width WPWS | +4.458 ns |
-| Post-synthesis WNS | +4.855 ns (194.4 MHz) |
+| Post-synthesis WNS, this run | +4.992 ns (199.7 MHz) |
 | Setup WNS after placement | +3.107 ns |
-| Lost in placement | 1.748 ns |
+| Lost in placement | 1.885 ns |
 | Lost between placement and final routing | 0.603 ns |
 
-Placement and routing cost 2.351 ns in total, against 0.737 ns in the T12b run, so the post-synthesis 194.4 MHz was far too optimistic.
+Placement and routing cost 2.488 ns in total, against 0.874 ns on the same basis in the T12b run (+2.600 ns to +1.726 ns). The 10 ns target accounts for much of this: see [6 ns target](#6-ns-target). The 194.4 MHz (+4.855 ns, 70,126 LUT) in `TRANSFORMER_BENCHMARK.md` comes from the separate in-context synthesis run `tx_T21final_xcu250_2L_100mhz`, so it is not this run's starting point.
 
 **The shared LayerNorm now limits the clock.** All 10 worst setup paths are inside it.
 
@@ -58,9 +58,46 @@ Placement and routing cost 2.351 ns in total, against 0.737 ns in the T12b run, 
 | Logic levels | 21 (CARRY8 = 9, LUT = 12) | 13 |
 | Clock path skew | -0.228 ns | -0.233 ns |
 
-The worst path is the mean-to-variance step, one of the five paths with slacks of 2.504, 2.537, 2.618, 2.624 and 2.686 ns. The other five share +2.807 ns. The report lists only the top 10 paths, so the routed delays of softmax, the LM head and the matmuls are not known.
+The worst path is the mean-to-variance step, one of the five paths with slacks of 2.504, 2.537, 2.618, 2.624 and 2.686 ns. The other five share +2.807 ns.
+
+Worst path into each block, from `benchmark_results/tx_T21final_impl_xcu250_2L_100mhz/pathcmp_gpt/out.txt`:
+
+| Block | Post-synthesis slack | Routed slack | Lost | Routed data path | Routing delay | Logic levels |
+|---|---:|---:|---:|---:|---:|---:|
+| LayerNorm variance (`vsum_reg`) | +5.194 ns | +2.504 ns | 2.690 ns | 7.258 ns | 4.836 ns | 21 |
+| LayerNorm normalize (`pp_in_data_reg`) | +5.833 ns | +2.807 ns | 3.026 ns | 6.939 ns | 4.346 ns | 13 |
+| Softmax max (`max_reg`) | +4.992 ns | +3.539 ns | 1.453 ns | 6.379 ns | 4.436 ns | 14 |
+| LM head | +5.286 ns | +3.773 ns | 1.513 ns | 6.125 ns | 4.342 ns | 17 |
+| Softmax divider (`div_rem_reg`) | +6.597 ns | +3.986 ns | 2.611 ns | 5.799 ns | 4.142 ns | 12 |
+| Attention matmul | +6.057 ns | +3.996 ns | 2.061 ns | 5.878 ns | 5.610 ns | 3 |
+| `W_O` matmul | +6.554 ns | +4.465 ns | 2.089 ns | 5.312 ns | 4.064 ns | 10 |
+| FFN | +6.309 ns | +4.698 ns | 1.611 ns | 5.201 ns | 4.127 ns | 10 |
+
+The worst path in a block can differ between the two columns. Post-synthesis timing has no placement, so it badly underestimates large nets: the reciprocal-root ROM output `out[3]` (fanout 1,152) goes from 0.236 ns to 2.675 ns, and `mean_val_reg[2]` (fanout 64) from 0.212 ns to 1.211 ns.
 
 The worst hold path has +0.005 ns, from `exp_rom_addr_reg[20][4]` to `gen_exp_rom[20].u_exp_lut/exp_out_reg` in head 0's softmax. A small positive hold slack is normal after routing.
+
+### 6 ns target
+
+133.4 MHz is the result of a 10 ns target, not the design's limit. Timing was already met at 10 ns, so the log reports `No setup violation found` and `phys_opt_design` leaves the netlist unchanged. A second run used a 6 ns clock (`benchmark_results/tx_T21final_impl6ns_xcu250_2L_167mhz/gpt_decoder_top/`). Synthesis is unchanged between the two runs, because the clock is created after `synth_design`.
+
+| Metric | 10 ns target | 6 ns target |
+|---|---:|---:|
+| Setup WNS | +2.504 ns | **-0.052 ns** |
+| Setup TNS | 0.000 ns | -0.069 ns |
+| Setup failing endpoints | 0 of 82,894 | 2 of 82,903 |
+| Critical path | 7.496 ns | 6.052 ns |
+| Equivalent Fmax | 133.4 MHz | 165.2 MHz |
+| Hold WHS | +0.005 ns | +0.009 ns |
+| Post-synthesis critical path | 5.008 ns | 5.008 ns |
+| Lost to placement and routing | 2.488 ns | 1.044 ns |
+| Routing errors | 0 | 0 |
+| LUT | 68,640 | 68,945 |
+| FF | 34,745 | 34,754 |
+| BRAM / DSP | 102.5 / 320 | 102.5 / 320 |
+| Power estimate | 3.940 W | 4.608 W |
+
+The 6 ns run **does not close timing** at 166.7 MHz, so 165.2 MHz is an indication, and this file's throughput figures still use 133.4 MHz. Its worst path is `mean_val_reg[0]` → `vsum_reg_reg[21]`: 5.929 ns data path, 3.727 ns routing (62.9%), 24 levels and -0.112 ns skew. Each target is one run.
 
 ### Routing
 
@@ -110,7 +147,7 @@ Steady decode is 2.60× the routed T12b figure of 232,506 tokens/s.
 
 ### Power
 
-These are Vivado's routed estimates (confidence level Medium), with default switching activity and no simulation activity file. They are not board measurements.
+These are Vivado's routed estimates (confidence level Medium), with default switching activity and no simulation activity file. They are not board measurements. They assume the 100 MHz constraint, while the throughput above assumes 133.4 MHz, so the two should not be combined into an energy figure.
 
 | Total on-chip | Dynamic | Device static | Junction temperature |
 |---:|---:|---:|---:|

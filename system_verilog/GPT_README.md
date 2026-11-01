@@ -205,6 +205,19 @@ Routed power estimate: 3.940 W for one copy, with default switching activity. Mu
 
 Placed and routed out of context on `xcu250-figd2104-2L-e`, Vivado 2022.1, 10 ns clock, `P = 16`. Timing is met with WNS +2.504 ns and hold +0.005 ns, a routed Fmax of **133.4 MHz**, limited by the shared LayerNorm's mean-to-variance path. Post-synthesis, before routing, the estimate was 194.4 MHz with 70,126 LUTs. Full report: [`GPT_PLACE_AND_ROUTE.md`](GPT_PLACE_AND_ROUTE.md). Step-by-step history is in [`Transformer_Optimizations.md`](../Transformer_Optimizations.md).
 
+**10 ns and 6 ns runs:** the clock period given to Vivado is a target, and Vivado stops optimizing timing once the target is met. The same synthesized design was placed and routed with both targets:
+
+| Clock target | Setup WNS | Critical path | Equivalent Fmax | Timing | Power estimate |
+|---|---:|---:|---:|---|---:|
+| 10 ns (100 MHz) | +2.504 ns | 7.496 ns | 133.4 MHz | Met | 3.940 W |
+| 6 ns (166.7 MHz) | -0.052 ns | 6.052 ns | 165.2 MHz | Missed on 2 of 82,903 endpoints | 4.608 W |
+
+* The 10 ns run is safe at 100 MHz and, from its positive slack, at up to 133.4 MHz. That figure shows how little work a 10 ns target needed, not the fastest the design can go.
+* The 6 ns run shows that the design can get much closer to its post-synthesis speed under a harder target, about 165 MHz. It is not a usable result at 166.7 MHz because it missed timing by 52 ps. Claiming about 165 MHz needs a run that passes, for example at 6.1–6.2 ns.
+* The power estimates differ mainly because each assumes its own target clock, so they do not show the cost of the harder target at the same speed.
+
+The throughput table above uses 133.4 MHz because that run met timing.
+
 ---
 
 ## 8. PyTorch Training & Bit-Exact Verification

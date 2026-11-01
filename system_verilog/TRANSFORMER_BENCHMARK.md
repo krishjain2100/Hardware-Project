@@ -1085,7 +1085,7 @@ The `P = 8` comparison above was measured before T13. Current cycles at other la
 
 **GPT place and route:** it meets 100 MHz with WNS +2.504 ns and hold +0.005 ns, for a **routed Fmax of 133.4 MHz**, with 68,640 LUT, 34,745 FF, 102.5 BRAM, 320 DSP and 3.940 W. That is 25 copies and 604,296 tokens/s projected, 2.60× routed T12b. All 10 worst paths are in the shared LayerNorm. Details are in [`GPT_PLACE_AND_ROUTE.md`](GPT_PLACE_AND_ROUTE.md).
 
-The table above is post-synthesis. GPT lost 2.351 ns to placement and routing, so its 194.4 MHz and 845,197 tokens/s were far too optimistic. BERT lost 1.966 ns in the same way.
+The table above is post-synthesis, from a separate in-context run. Against the routed runs' own out-of-context synthesis, GPT lost 2.488 ns to placement and routing (+4.992 ns to +2.504 ns) and BERT lost 2.103 ns (+4.619 ns to +2.516 ns), so 194.4 MHz and 845,197 tokens/s are not routed results. Part of that loss comes from the 10 ns target: a 6 ns GPT run reached a 6.052 ns critical path (165.2 MHz) but missed timing by 0.052 ns.
 
 **BERT place and route:** it meets 100 MHz with WNS +2.516 ns and hold +0.009 ns, for a **routed Fmax of 133.6 MHz**, with 71,584 LUT, 32,659 FF, 116 BRAM, 512 DSP, 0 routing errors and 4.144 W. Its copy limits are BRAM 23, LUT 24, DSP 24 and FF 105, so 23 copies give 52,851 inferences/s projected, 3.11× routed T12b. The worst path is `rsqrt_addr_reg` → `pp_in_data_reg[38]` in the shared LayerNorm, 7.066 ns with 59.3% routing and -0.398 ns skew. Reports are in `benchmark_results/tx_T21final_impl_xcu250_2L_100mhz/bert_encoder_top/`.
 
