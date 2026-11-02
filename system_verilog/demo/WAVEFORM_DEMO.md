@@ -14,16 +14,14 @@ decimal. Do not infer real FPGA time from the 10 ns simulation clock.
 Run every command in this table from the **repository root**. Commands that
 need `system_verilog/` as their working directory use a subshell, so your
 terminal stays at the root afterward. The `.fst` files are ignored build
-artifacts; the `.gtkw` layouts are checked in. `run_bert_top.sh` defaults to
-`P=16` (its sixth positional argument changes P).
+artifacts; the `.gtkw` layouts are checked in.
 
 | Segment | Generate | Open in GTKWave |
 |---|---|---|
 | MLP (2 min) | `(cd system_verilog && PYTHON=../.venv/bin/python sh demo/run_demo.sh mlp_net)` | `(cd system_verilog && gtkwave demo/waves/mlp_net_p16.fst demo/gtkw/mlp_net_overview.gtkw)`; logits: `(cd system_verilog && gtkwave demo/waves/mlp_net_p16.fst demo/gtkw/mlp_net_result.gtkw)` |
 | LeNet digits (3 min) | `(cd system_verilog && PYTHON=../.venv/bin/python sh demo/run_demo.sh lenet_pipeline)` | `(cd system_verilog && gtkwave demo/waves/lenet_pipeline_p8.fst demo/gtkw/lenet_pipeline.gtkw)`; logits: `(cd system_verilog && gtkwave demo/waves/lenet_pipeline_p8.fst demo/gtkw/lenet_result.gtkw)` |
 | Audio keywords (2 min) | `WAVE=1 bash system_verilog/run_audio_throughput_sweep.sh` | `(cd system_verilog && gtkwave out/audio_throughput_sweep/p8_k16_slots3/stream.fst demo/gtkw/audio_stream.gtkw)` |
-| BERT sentiment (2 min) | `WAVE=1 PYTHON=../.venv/bin/python bash system_verilog/run_bert_top.sh` | `(cd system_verilog && gtkwave demo/waves/bert.fst demo/gtkw/bert.gtkw)` |
-| GPT continuation (2 min) | `WAVE=1 bash system_verilog/run_gpt_top.sh` | `(cd system_verilog && gtkwave demo/waves/gpt.fst demo/gtkw/gpt.gtkw)` |
+| BERT and GPT (4 min) | `bash system_verilog/demo/run_transformer_opt_sweep.sh` | From `system_verilog/`: `gtkwave out/transformer_opt/<run>/trace.fst demo/gtkw/<view>.gtkw`; the run for each `t1_*` … `t4_*` view is in [TRANSFORMER_OPT_EXPERIMENTS.md](TRANSFORMER_OPT_EXPERIMENTS.md) |
 | LeNet P/K optimization (3 min) | `bash system_verilog/demo/run_lenet_wave_sweep.sh` | Example: `(cd system_verilog && gtkwave out/lenet_wave_sweep/p8_k5_8_3_s3_m2_n4_stall0_reset0_pack1_wsmall/stream.fst demo/gtkw/lenet_sweep.gtkw)`; replace the configuration directory for other runs |
 | Unified accelerator top (optional, up to 4 min) | `WAVE=1 bash system_verilog/run_unified_accelerator.sh all` | `(cd system_verilog && gtkwave demo/waves/unified_all_p8.fst demo/gtkw/unified_all.gtkw)` |
 
@@ -149,22 +147,15 @@ report.
 The twelve `rtl_logit_*` traces come only from the DUT. Read them when
 `result_valid` is high; Python reference logits are kept out of the waveform.
 
-### 4. BERT SST-2
+### 4 and 5. BERT SST-2 and GPT TinyStories
 
-`fsm_state`, `embed_busy`, `enc_busy`, and `cls_busy` show embedding, two
-encoder passes, and classification. `enc_layer_id` distinguishes the passes;
-`enc_is_last_layer` marks the second pass, which only needs the `[CLS]` row.
-At `ap_done`, compare the two signed logits and show `prediction` selecting
-the larger. Use the testbench's `PASS` line for the bit-exact Python check.
-
-### 5. GPT TinyStories
-
-Show `kv_cache_en=1`, then `cur_pos_out` advancing as tokens are generated.
-`dec_layer_id` identifies the folded transformer layer, and `lm_busy` /
-`lm_done` mark the vocabulary projection. `last_gen_token` changes and
-`gen_tokens_count` grows after each decode step. At `ap_done`, read the
-generated token IDs and `PASS` check in the simulation log. The waveform
-shows token timing; the log turns token IDs into text.
+Four views, with the signals to point at and what to say, are in
+[TRANSFORMER_OPT_EXPERIMENTS.md](TRANSFORMER_OPT_EXPERIMENTS.md): the complete
+BERT and GPT flow, GPT with the KV cache on vs off, BERT with the `[CLS]`-only
+last layer on vs off, and one packed X RAM (FlightLLM-inspired) before vs after. The demo
+testbenches only simulate and print their outputs; the sweep then runs
+`demo/transformer_reference.py`, which computes the outputs for the same input
+in Python and prints them in the same format.
 
 ### 6. LeNet optimization: change P, then K_PAR
 

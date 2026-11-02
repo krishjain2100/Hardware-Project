@@ -737,7 +737,15 @@ GPT's steady token spacing is **5,519 cycles** (8,317 at T12b), or 35,217 tokens
 
 **GPT place and route at a 6 ns target (`tx_T21final_impl6ns_xcu250_2L_167mhz`):** WNS -0.052 ns (2 failing endpoints, TNS -0.069 ns), hold +0.009 ns, 0 routing errors, 6.052 ns critical path (**165.2 MHz, not closed at 166.7 MHz**), 68,945 LUT, 34,754 FF, 102.5 BRAM, 320 DSP, 4.608 W. Synthesis is identical to the 10 ns run because the clock is created after `synth_design`. The worst path is still `mean_val_reg` → `vsum_reg`. Against that run's own out-of-context post-synthesis path of 5.008 ns, the 10 ns run lost 2.488 ns and this run lost 1.044 ns, so the 133.4 MHz above reflects a relaxed target and is not the design's limit.
 
-**Not verified on this RTL:** full-model `TRANSFORMER_P = 2` and GPT's non-cached mode, both stopped early to save time. Non-cached mode last passed at T17, before T19 changed how rows reach the softmax, so causal masking over many rows is untested here. The unified top always uses the cache. The attention and encoder block tests do pass at `P = 2`.
+**Not verified on this RTL:** full-model `TRANSFORMER_P = 2`, stopped early to save time. The attention and encoder block tests do pass at `P = 2`.
+
+**Demo sweep (2026-11-02, `demo/run_transformer_opt_sweep.sh`, `tb_demo_bert` / `tb_demo_gpt`):** every run's printed outputs equal those of `demo/transformer_reference.py`, which computes them in Python from the same tables. BERT cycles in this sweep count from `ap_start`, 2 fewer than the figures below (58,147, 103,903, 97,846).
+
+- **GPT without the KV cache now passes on this RTL:** 529,795 cycles against 44,885 with it (11.80×), same tokens. Causal masking over many rows works after T19. The unified top still always uses the cache.
+- **BERT with the `[CLS]` skip off:** 103,905 cycles, with layer 1 taking the full 51,499 cycles instead of 5,743. Against 58,149, that is 1.79×.
+- **Before T13–T20 (`d1d1bbe`):** BERT 97,848 → 58,149 (1.68×), GPT 72,525 → 44,885 (1.62×).
+
+`tb_gpt_decoder_top` reports 2 fewer GPT cycles than `run_unified_accelerator.sh`, on both commits.
 
 ### Remaining bottlenecks
 

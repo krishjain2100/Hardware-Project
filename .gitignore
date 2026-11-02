@@ -33,3 +33,6 @@ system_verilog/preProcess/speech_commands_v0.01.tar.gz.part
 
 
 ssh.md
+*.gtkw
+# Transformer demo GTKWave state filters, written by demo/run_transformer_opt_sweep.sh
+system_verilog/demo/gtkw/tx_*.flt

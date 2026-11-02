@@ -20,8 +20,6 @@ module tb_gpt_decoder_top;
     localparam int PROMPT_LEN = `GPT_PROMPT_LEN;
     localparam int MAX_GEN    = `GPT_MAX_GEN; // Generate up to MAX_GEN tokens total (prompt + generated)
     parameter MEM_DIR         = `GPT_MEM_DIR;
-    parameter int P           = `GPT_P;   // other values need repacked tables in MEM_DIR
-    int kv = 1;                           // +kv=0 runs without the KV cache
 
     logic clk;
     logic reset;
@@ -39,18 +37,6 @@ module tb_gpt_decoder_top;
     logic [3:0]          fsm_state;
 
     logic ap_idle, ap_ready, ap_done;
-    // Focused GTKWave trace, enabled with +wave=path/to/gpt.fst.
-    initial begin : demo_wave
-        reg [1023:0] wave_file;
-        if ($value$plusargs("wave=%s", wave_file)) begin
-            $dumpfile(wave_file);
-            $dumpvars(0, clk, reset, start, kv_cache_en, fsm_state,
-                      cur_pos_out, gen_tokens_count, last_gen_token,
-                      total_cycles, ap_done, dut.dec_layer_id,
-                      dut.dec_busy, dut.lm_busy, dut.lm_done);
-        end
-    end
-
     // Clock generation (100 MHz, 10ns period)
     initial clk = 1'b0;
     always #5 clk = ~clk;
@@ -72,7 +58,7 @@ module tb_gpt_decoder_top;
         .D_V(`GPT_D_V),
         .D_FF(`GPT_D_FF),
         .NUM_LAYERS(`GPT_NUM_LAYERS),
-        .P(P),
+        .P(`GPT_P),
         .VOCAB_AW(VOCAB_AW),
         .PROMPT_LEN(PROMPT_LEN),
         .TOKEN_EMBED_FILE   ({MEM_DIR, "/token_embed.mem"}),
@@ -155,10 +141,9 @@ module tb_gpt_decoder_top;
         // ────────────────────────────────────────────────────────────────
         // Fast Hardware Inference: kv_cache_en = 1 (KV-Cache Fast Decode)
         // ────────────────────────────────────────────────────────────────
-        if (!$value$plusargs("kv=%d", kv)) kv = 1;
-        $display("\n>>> Starting Generation with kv_cache_en = %0d...", kv != 0);
+        $display("\n>>> Starting Generation with kv_cache_en = 1 (KV-Cache Fast Decode)...");
         $fflush;
-        kv_cache_en = (kv != 0);
+        kv_cache_en = 1'b1;
         @(posedge clk);
         start <= 1'b1;
         @(posedge clk);

@@ -78,9 +78,4 @@ iverilog -g2012 -I include -s tb_bert_encoder_top \
 echo "================================================================================"
 echo "==> 4. Running BERT Top Simulation"
 echo "================================================================================"
-if [ "${WAVE:-0}" = 1 ]; then
-    mkdir -p demo/waves
-    vvp /tmp/tb_bert_encoder_top.vvp -fst +wave=demo/waves/bert.fst
-else
-    vvp /tmp/tb_bert_encoder_top.vvp
-fi
+vvp /tmp/tb_bert_encoder_top.vvp
