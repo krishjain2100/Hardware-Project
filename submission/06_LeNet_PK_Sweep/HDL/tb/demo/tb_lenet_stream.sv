@@ -8,10 +8,8 @@ module tb_lenet_stream #(
     // parameter ROOT = "/home/cs5240045/submission",
     parameter int P=8, K_PAR=8, C1_K_PAR=K_PAR, C2_K_PAR=K_PAR, C3_K_PAR=K_PAR,
     parameter ROM_DIR={ROOT, "/06_LeNet_PK_Sweep/HDL/mem/p8_k8_8_8"},
-    parameter INPUT_DIR = ROM_DIR,
     // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
-    parameter INPUT_FILE = {INPUT_DIR,"/tb_stream_input.hex"}, // original batch
-    // parameter INPUT_FILE = P == 4 ? {ROOT, "/inputs/sweep/case_1_p4.hex"} : P == 8 ? {ROOT, "/inputs/sweep/case_1_p8.hex"} : {ROOT, "/inputs/sweep/case_1_p16.hex"},
+    parameter INPUT_FILE = P == 4 ? {ROOT, "/inputs/sweep/case_1_p4.hex"} : P == 8 ? {ROOT, "/inputs/sweep/case_1_p8.hex"} : {ROOT, "/inputs/sweep/case_1_p16.hex"},
     // parameter INPUT_FILE = P == 4 ? {ROOT, "/inputs/sweep/case_2_p4.hex"} : P == 8 ? {ROOT, "/inputs/sweep/case_2_p8.hex"} : {ROOT, "/inputs/sweep/case_2_p16.hex"},
     // parameter INPUT_FILE = P == 4 ? {ROOT, "/inputs/sweep/case_3_p4.hex"} : P == 8 ? {ROOT, "/inputs/sweep/case_3_p8.hex"} : {ROOT, "/inputs/sweep/case_3_p16.hex"},
 

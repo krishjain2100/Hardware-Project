@@ -4,10 +4,8 @@ module tb_audio_stream #(
     parameter ROOT = ".",
     // parameter ROOT = "/home/cs5240045/submission",
     parameter ROM_DIR = {ROOT, "/03_DSCNN_SpeechCommands/HDL/mem/p8"},
-    parameter INPUT_DIR = ROM_DIR,
     // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
-    parameter INPUT_FILE = {INPUT_DIR,"/audio_input.hex"}, // original batch
-    // parameter INPUT_FILE = {ROOT, "/inputs/audio/case_1.hex"},
+    parameter INPUT_FILE = {ROOT, "/inputs/audio/case_1.hex"},
     // parameter INPUT_FILE = {ROOT, "/inputs/audio/case_2.hex"},
     // parameter INPUT_FILE = {ROOT, "/inputs/audio/case_3.hex"},
 
@@ -37,6 +35,23 @@ module tb_audio_stream #(
     integer ticks=0, received=0, overlap_cycles=0;
     integer last_result_tick=0;
     integer submit_tick [0:IMAGES-1];
+
+    function automatic string class_name(input integer c);
+        case (c)
+            0: return "yes";
+            1: return "no";
+            2: return "up";
+            3: return "down";
+            4: return "left";
+            5: return "right";
+            6: return "on";
+            7: return "off";
+            8: return "stop";
+            9: return "go";
+            10: return "unknown";
+            default: return "silence";
+        endcase
+    endfunction
 
     // These are DUT outputs only.
     wire signed [31:0] rtl_logit_0 = dut.logits[0];
@@ -155,8 +170,8 @@ module tb_audio_stream #(
         end
         if (pred_class!==best_class)
             $fatal(1, "argmax mismatch got=%0d expected=%0d",pred_class,best_class);
-        $display("RESULT sample=%0d class=%0d latency=%0d interval=%0d",
-                 id,best_class,completed_tick-submit_tick[id],
+        $display("RESULT sample=%0d class=%0d word=%s latency=%0d interval=%0d",
+                 id,best_class,class_name(best_class),completed_tick-submit_tick[id],
                  id==0 ? 0 : completed_tick-last_result_tick);
         last_result_tick = completed_tick;
         @(negedge clk);

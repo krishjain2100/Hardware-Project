@@ -9,7 +9,7 @@ The paths below assume the complete package is at **`/home/cs5240045/submission`
 At the top of **every demo and correctness testbench**, there is a `ROOT` choice and a group of commented `INPUT_FILE` choices.
 
 1. Comment out `parameter ROOT = "."` and uncomment `parameter ROOT = "/home/cs5240045/submission"`.
-2. Comment out the active default `INPUT_FILE` line. Uncomment **exactly one** of the example `INPUT_FILE` lines. Keep its punctuation: some benches use `;`, others use `,` inside their parameter list.
+2. Case 1 is active by default. To select case 2 or 3 (or another unified model), comment out the active `INPUT_FILE` line and uncomment **exactly one** other choice. Keep its punctuation: some benches use `;`, others use `,` inside their parameter list.
 3. Leave the weight directory parameters at their supplied defaults: they follow `ROOT` automatically. Demo testbenches print hardware outputs without loading expected-output files.
 4. Set the intended bench as the simulation top. **Relaunch Simulation**, then **Run All** after changing a path or configuration.
 
@@ -18,7 +18,6 @@ For example, in `02_LeNet_MNIST/HDL/tb/demo/tb_demo_lenet.sv`, choosing digit 2 
 ```systemverilog
 // parameter ROOT = ".";
 parameter ROOT = "/home/cs5240045/submission";
-// parameter INPUT_FILE = {ROM, "/lenet_input.hex"};
 // parameter INPUT_FILE = {ROOT, "/inputs/lenet/case_1.hex"};
 parameter INPUT_FILE = {ROOT, "/inputs/lenet/case_2.hex"};
 // parameter INPUT_FILE = {ROOT, "/inputs/lenet/case_3.hex"};
@@ -26,7 +25,7 @@ parameter INPUT_FILE = {ROOT, "/inputs/lenet/case_2.hex"};
 
 `{ROOT, "/inputs/lenet/case_2.hex"}` forms the exact filename **`/home/cs5240045/submission/inputs/lenet/case_2.hex`**. Use the provided choice lines. For MLP/LeNet, the bench also selects the corresponding dataset label for display; labels describe the input, not a precomputed model prediction.
 
-Leave `NUM_IMG=4`: trained LeNet sends the chosen first digit, followed by the fixed digits **2, 1, 0**. The three choices therefore run `[7,2,1,0]`, `[2,2,1,0]` and `[1,2,1,0]`. They use the existing pipelined design and `IMAGE_SLOTS=3`. MLP, audio and the synthetic sweep repeat the selected input four times. The original default input paths still select the original batches.
+Leave `NUM_IMG=4`: trained LeNet sends four different digits through its pipeline. Choices 1–3 run `[7,2,1,0]`, `[2,1,0,7]`, and `[1,0,7,2]` respectively; all four predictions differ in every run. They use `IMAGE_SLOTS=3`. Audio sends four different clips in each run: choice 1 is `[yes, no, on, off]`, choice 2 is `[no, on, off, yes]`, and choice 3 is `[on, off, yes, no]`. The synthetic sweep likewise uses four inputs with different predicted classes. MLP repeats its selected image four times.
 
 In Vivado, use **Run All** to reach the testbench's `$finish`. If using **Run For** instead, enter **250 µs** from time zero for LeNet. A completed local P=8 run produced its first image result near 93 µs and its fourth near 218 µs; the exact time can shift slightly with simulator scheduling. Advancing by 10 µs at a time stops long before all four results.
 
@@ -62,9 +61,9 @@ Each filename below is an `INPUT_FILE` choice in both corresponding testbenches.
 | LeNet | 1 | Digit 7 first | `/home/cs5240045/submission/inputs/lenet/case_1.hex` |
 | LeNet | 2 | Digit 2 first | `/home/cs5240045/submission/inputs/lenet/case_2.hex` |
 | LeNet | 3 | Digit 1 first | `/home/cs5240045/submission/inputs/lenet/case_3.hex` |
-| Audio | 1 | “yes” | `/home/cs5240045/submission/inputs/audio/case_1.hex` |
-| Audio | 2 | “no” | `/home/cs5240045/submission/inputs/audio/case_2.hex` |
-| Audio | 3 | “on” | `/home/cs5240045/submission/inputs/audio/case_3.hex` |
+| Audio | 1 | “yes” first; then no, on, off | `/home/cs5240045/submission/inputs/audio/case_1.hex` |
+| Audio | 2 | “no” first; then on, off, yes | `/home/cs5240045/submission/inputs/audio/case_2.hex` |
+| Audio | 3 | “on” first; then off, yes, no | `/home/cs5240045/submission/inputs/audio/case_3.hex` |
 | BERT | 1 | A great movie for the whole family. | `/home/cs5240045/submission/inputs/bert/case_1.hex` |
 | BERT | 2 | This movie is terrible and boring. | `/home/cs5240045/submission/inputs/bert/case_2.hex` |
 | BERT | 3 | The acting was good but the story was bad. | `/home/cs5240045/submission/inputs/bert/case_3.hex` |
@@ -76,7 +75,7 @@ BERT files contain 32 token IDs including CLS/SEP/padding. GPT files contain six
 
 ### LeNet P/K sweep: input packing must match P
 
-Each sweep bench has three commented input-choice lines. Each line automatically chooses the P=4/8/16 file according to `P`; keep that expression intact. The exact possible paths are:
+Each sweep bench has one active and two commented input-choice lines. Each line automatically chooses the P=4/8/16 file according to `P`; keep that expression intact. The exact possible paths are:
 
 | P | Choice 1 | Choice 2 | Choice 3 |
 |---|---|---|---|
@@ -84,7 +83,7 @@ Each sweep bench has three commented input-choice lines. Each line automatically
 | 8 | `/home/cs5240045/submission/inputs/sweep/case_1_p8.hex` | `/home/cs5240045/submission/inputs/sweep/case_2_p8.hex` | `/home/cs5240045/submission/inputs/sweep/case_3_p8.hex` |
 | 16 | `/home/cs5240045/submission/inputs/sweep/case_1_p16.hex` | `/home/cs5240045/submission/inputs/sweep/case_2_p16.hex` | `/home/cs5240045/submission/inputs/sweep/case_3_p16.hex` |
 
-These are deterministic synthetic fixtures 0, 1 and 2, used for hardware validation. They are not MNIST PNGs. Keep `IMAGES=4`, `IMAGE_SLOTS=3`, `PACK_ACTIVATIONS=1`, and change **P, all three K parameters and ROM_DIR together**:
+These are deterministic synthetic batches, used for hardware validation. Their four predictions are `[3,4,6,9]`, `[4,6,9,3]`, and `[6,9,3,4]` for choices 1–3 in every P/K configuration. They are not MNIST PNGs. Keep `IMAGES=4`, `IMAGE_SLOTS=3`, `PACK_ACTIVATIONS=1`, and change **P, all three K parameters and ROM_DIR together**:
 
 | P | C1_K_PAR | C2_K_PAR | C3_K_PAR | Exact ROM_DIR |
 |---|---|---|---|---|
@@ -99,24 +98,23 @@ For example, P=8 and K=5/8/3 uses:
 ```systemverilog
 parameter int P=8, K_PAR=8, C1_K_PAR=5, C2_K_PAR=8, C3_K_PAR=3,
 parameter ROM_DIR = {ROOT, "/06_LeNet_PK_Sweep/HDL/mem/p8_k5_8_3"},
-parameter INPUT_DIR = ROM_DIR,
 ```
 
 The three P=8 configurations share the input files, but each uses its own correctly packed weight directory and configuration-specific local Python inference.
 
 ## Unified accelerator: five input options
 
-Open either unified bench in the table above, set `ROOT`, comment out `parameter INPUT_FILE = "";`, and uncomment one of these existing choices:
+Open either unified bench in the table above and set `ROOT`. The MLP choice is active by default; to select another model, comment it out and uncomment one of these existing choices:
 
 ```systemverilog
-// parameter INPUT_FILE = {ROOT, "/inputs/unified/mlp.hex"};
+parameter INPUT_FILE = {ROOT, "/inputs/unified/mlp.hex"};
 // parameter INPUT_FILE = {ROOT, "/inputs/unified/lenet.hex"};
 // parameter INPUT_FILE = {ROOT, "/inputs/unified/audio.hex"};
 // parameter INPUT_FILE = {ROOT, "/inputs/unified/bert.hex"};
 // parameter INPUT_FILE = {ROOT, "/inputs/unified/gpt.hex"};
 ```
 
-**Uncomment exactly one line.** The filename selects the model automatically; do not manually change `model_sel`. No plusarg is needed in Vivado. With `INPUT_FILE=""`, the original five inputs run sequentially instead.
+**Keep exactly one line active.** The filename selects the model automatically; do not manually change `model_sel`. No plusarg is needed in Vivado.
 
 | Option | Model selector | Reference input | Exact INPUT_FILE |
 |---|---|---|---|
@@ -164,14 +162,14 @@ These paths are relative to `/home/cs5240045/submission/`. They are retained for
 | BERT | `04_BERT_SST2/Miscellaneous/inputs/case_1.txt`, `case_2.txt`, `case_3.txt` |
 | GPT | `05_GPT_TinyStories/Miscellaneous/inputs/case_1_tokens.txt`, `case_2_tokens.txt`, `case_3_tokens.txt` |
 
-Unified uses the first reference from each model above. The fourth original audio clip, “off”, is also retained. Dataset labels describe the input. A model can misclassify an input while its hardware still matches the integer Python model; compare the full numerical outputs, not only the displayed class.
+Unified uses the first reference from each model above. Audio choice 1 contains “yes”, “no”, “on”, and “off”; its integer-model predictions are classes `0`, `1`, `6`, and `7` respectively. The audio demo prints both the class number and word for each result. Dataset labels describe the input. A model can misclassify an input while its hardware still matches the integer Python model; compare the full numerical outputs, not only the displayed class.
 
 ## Optional local shell execution
 
-Leave the testbench `ROOT="."` and original `INPUT_FILE` defaults when using these shell examples; the runner supplies the selected path. Shell runners live under **`testing/scripts/` in the local repository**, outside `submission/`. Commands below run from the repository root and require Icarus Verilog/vvp, Bash and GNU `timeout`. The professor can use Vivado GUI without these scripts:
+Leave the testbench `ROOT="."` and case 1 `INPUT_FILE` defaults when using these shell examples; the runner supplies any other selected path. Shell runners live under **`testing/scripts/` in the local repository**, outside `submission/`. Commands below run from the repository root and require Icarus Verilog/vvp, Bash and GNU `timeout`. The professor can use Vivado GUI without these scripts:
 
 ```bash
-INPUT_CASE=2 bash testing/scripts/run.sh correctness 2    # LeNet: digits 2,2,1,0
+INPUT_CASE=2 bash testing/scripts/run.sh correctness 2    # LeNet: digits 2,1,0,7
 INPUT_CASE=3 bash testing/scripts/run.sh demo 3           # audio: “on”
 INPUT_CASE=1 bash testing/scripts/run.sh correctness 6    # all five sweep configurations
 PREPARED=1 MODEL=bert bash testing/scripts/run.sh demo 7  # unified BERT example
@@ -181,9 +179,9 @@ for model in mlp lenet audio bert gpt; do
 done
 ```
 
-Workload numbers are 1=MLP, 2=LeNet, 3=audio, 4=BERT, 5=GPT, 6=sweep, 7=unified. `INPUT_CASE=1`, `2`, or `3` selects an example for workloads 1–6; unset/0 keeps the original batch. Workload 7 uses `PREPARED=1 MODEL=...` instead. Without `PREPARED=1`, `MODEL=...` filters the original unified batch.
+Workload numbers are 1=MLP, 2=LeNet, 3=audio, 4=BERT, 5=GPT, 6=sweep, 7=unified. `INPUT_CASE=1`, `2`, or `3` selects an example for workloads 1–6; unset/0 selects case 1. Workload 7 uses `MODEL=...` to select one of the five bundled inputs; without `MODEL`, the local runner executes all five in separate simulations.
 
-Generated logs, compiled simulations and optional waveforms go into `testing/results/`; use `OUTPUT_DIR=/tmp/hdl-results` to put them outside the submission. `SIM_TIMEOUT=3600` raises the per-run timeout from 1800 seconds. Do not include generated results in the final ZIP. Python `testing/scripts/run_python.sh` prints local model outputs for the original default inputs. For the selected examples, use the commands below. Python is not required on the VM.
+Generated logs, compiled simulations and optional waveforms go into `testing/results/`; use `OUTPUT_DIR=/tmp/hdl-results` to put them outside the submission. `SIM_TIMEOUT=3600` raises the per-run timeout from 1800 seconds. Do not include generated results in the final ZIP. Python `testing/scripts/run_python.sh` prints local model outputs for the case 1 inputs. For the other choices, use the commands below. Python is not required on the VM.
 
 ## Run Python locally and compare the outputs
 
@@ -200,7 +198,7 @@ Choose the same case number as the uncommented testbench path:
 | GPT `case_2.hex` | `python3 submission/05_GPT_TinyStories/Python/inference.py --case 2` |
 | Sweep `case_2_p8.hex`, K=5/8/3 | `python3 submission/06_LeNet_PK_Sweep/Python/inference.py --case 2 --config p8_k5_8_3` |
 
-For the sweep, set `--config` to the same P/K row used by the testbench: `p4_k8_8_8`, `p8_k8_8_8`, `p16_k8_8_8`, `p8_k5_8_3` or `p8_k5_8_2`. Omitting `--config` runs all five. Omitting `--case`, or using `--case 0`, selects the original default input rather than an example.
+For the sweep, set `--config` to the same P/K row used by the testbench: `p4_k8_8_8`, `p8_k8_8_8`, `p16_k8_8_8`, `p8_k5_8_3` or `p8_k5_8_2`. Omitting `--config` runs all five. Omitting `--case`, or using `--case 0`, selects case 1.
 
 For the five unified choices:
 
@@ -290,9 +288,9 @@ bash /tmp/custom-lenet/run_custom.sh
   --output /tmp/custom-gpt
 ```
 
-Use the source testbenches' original default choices before preparing a custom copy; do not leave a supplied-example INPUT_FILE selected. Each `--output` must be a new directory outside the repository. For Vivado on the VM, copy the complete prepared directory there, set its testbench `ROOT` to the destination, and keep its **original/default** INPUT_FILE line: the helper has replaced that copy's default input and generated references. Keep `REFERENCE_ROOT=""` for printed-output comparison, or set it to the prepared copy's destination for automatic numerical checks. For unified custom preparation add `--unified`, retain `INPUT_FILE=""`, and select the appropriate `+MODEL=...` simulation plusarg; the generated shell `run_custom.sh` supplies it automatically.
+Use the submitted case 1 testbench choices before preparing a custom copy. Each `--output` must be a new directory outside the repository. For Vivado on the VM, copy the complete prepared directory there, set its testbench `ROOT` to the destination, and keep its generated `INPUT_FILE` line: the helper redirects that temporary copy to its generated input memories and references. Keep `REFERENCE_ROOT=""` for printed-output comparison, or set it to the prepared copy's destination for automatic numerical checks. For unified custom preparation add `--unified`; the helper selects the generated input inside its temporary copy, and `run_custom.sh` supplies the matching model filter.
 
-Input images become grayscale 28×28; add `--invert` for a dark digit on white. MLP uses 0…127 quantized pixels; trained LeNet uses 0…15 with padding to 32×32. `--label` is optional truth for reporting, not a forced prediction. LeNet still keeps its next three fixed images. Audio takes mono 16-bit PCM WAV and produces the model's 49×10 MFCC tensor. BERT uses the supplied vocabulary with CLS/SEP/padding and up to 30 text tokens. GPT needs exactly six decimal token IDs from 0 to 511; do not use an unrelated tokenizer.
+Input images become grayscale 28×28; add `--invert` for a dark digit on white. MLP uses 0…127 quantized pixels; trained LeNet uses 0…15 with padding to 32×32. `--label` is optional truth for reporting, not a forced prediction. LeNet adds three bundled images whose predictions differ from the selected image. Audio takes mono 16-bit PCM WAV and produces the model's 49×10 MFCC tensor. A supplied audio `--case` rotates the four bundled clips; a custom `--wav` adds three bundled clips with different predictions. BERT uses the supplied vocabulary with CLS/SEP/padding and up to 30 text tokens. GPT needs exactly six decimal token IDs from 0 to 511; do not use an unrelated tokenizer.
 
 To download the original MNIST/FashionMNIST test splits and extract the same six PNGs locally:
 

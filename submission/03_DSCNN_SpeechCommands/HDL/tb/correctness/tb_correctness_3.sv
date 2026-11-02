@@ -7,10 +7,8 @@ module tb_correctness_3 #(
     parameter REFERENCE_ROOT = "",
     parameter REFERENCE_DIR = {REFERENCE_ROOT, "/03_DSCNN_SpeechCommands/HDL/mem/p8"},
     parameter ROM_DIR = {ROOT, "/03_DSCNN_SpeechCommands/HDL/mem/p8"},
-    parameter INPUT_DIR = ROM_DIR,
     // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
-    parameter INPUT_FILE = {INPUT_DIR,"/audio_input.hex"}, // original batch
-    // parameter INPUT_FILE = {ROOT, "/inputs/audio/case_1.hex"},
+    parameter INPUT_FILE = {ROOT, "/inputs/audio/case_1.hex"},
     // parameter INPUT_FILE = {ROOT, "/inputs/audio/case_2.hex"},
     // parameter INPUT_FILE = {ROOT, "/inputs/audio/case_3.hex"},
 

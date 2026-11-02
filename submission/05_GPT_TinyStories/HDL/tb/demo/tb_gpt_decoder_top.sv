@@ -15,11 +15,9 @@ module tb_gpt_decoder_top;
     parameter ROOT = ".";
     // parameter ROOT = "/home/cs5240045/submission";
     parameter MEM_DIR         = {ROOT, "/05_GPT_TinyStories/HDL/mem/p16"};
-    parameter INPUT_DIR       = MEM_DIR;
     parameter int P           = `GPT_P;   // other values need repacked tables in MEM_DIR
     // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
-    parameter INPUT_FILE = {INPUT_DIR, "/", `GPT_PROMPT_TOKENS_FILE}; // original batch
-    // parameter INPUT_FILE = {ROOT, "/inputs/gpt/case_1.hex"};
+    parameter INPUT_FILE = {ROOT, "/inputs/gpt/case_1.hex"};
     // parameter INPUT_FILE = {ROOT, "/inputs/gpt/case_2.hex"};
     // parameter INPUT_FILE = {ROOT, "/inputs/gpt/case_3.hex"};
 

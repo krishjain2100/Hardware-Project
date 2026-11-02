@@ -67,6 +67,15 @@ run_scenario() {
 8 5 8 3
 8 5 8 2
 CONFIGS
+ elif [[ $i == 7 ]]; then
+   if [[ -n ${MODEL:-} ]]; then
+     PREPARED=1 run_one 7 "$MODEL"
+   else
+     local model
+     for model in mlp lenet audio bert gpt; do
+       MODEL=$model PREPARED=1 run_one 7 "$model"
+     done
+   fi
  else
    run_one "$i" default
  fi

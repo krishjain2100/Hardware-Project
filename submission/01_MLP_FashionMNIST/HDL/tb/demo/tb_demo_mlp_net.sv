@@ -9,8 +9,7 @@ module tb_demo_mlp_net;
     // parameter ROOT = "/home/cs5240045/submission";
     parameter INPUT_DIR = {ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16"};
     // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
-    parameter INPUT_FILE = {INPUT_DIR, "/net_img.hex"}; // original batch
-    // parameter INPUT_FILE = {ROOT, "/inputs/mlp/case_1.hex"};
+    parameter INPUT_FILE = {ROOT, "/inputs/mlp/case_1.hex"};
     // parameter INPUT_FILE = {ROOT, "/inputs/mlp/case_2.hex"};
     // parameter INPUT_FILE = {ROOT, "/inputs/mlp/case_3.hex"};
 

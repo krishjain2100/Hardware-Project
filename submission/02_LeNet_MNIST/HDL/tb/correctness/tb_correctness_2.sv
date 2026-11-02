@@ -13,8 +13,7 @@ module tb_correctness_2;
     parameter REFERENCE_ROOT = "";
     parameter ROM = {ROOT, "/02_LeNet_MNIST/HDL/mem/p8_k5_8_3"};
     // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
-    parameter INPUT_FILE = {ROM, "/lenet_input.hex"}; // original batch
-    // parameter INPUT_FILE = {ROOT, "/inputs/lenet/case_1.hex"};
+    parameter INPUT_FILE = {ROOT, "/inputs/lenet/case_1.hex"};
     // parameter INPUT_FILE = {ROOT, "/inputs/lenet/case_2.hex"};
     // parameter INPUT_FILE = {ROOT, "/inputs/lenet/case_3.hex"};
 
@@ -169,8 +168,10 @@ module tb_correctness_2;
         if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR, "/lenet_logits.hex"}, exp_logit);
         if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR, "/lenet_pred.hex"}, exp_pred);
         $readmemh({ROM, "/lenet_label.hex"}, label);
-        if (INPUT_CASE != 0) begin
-            for (int j=0;j<1;j++) label[j]=label[INPUT_CASE-1];
+        if (INPUT_CASE == 2) begin
+            label[0]=2; label[1]=1; label[2]=0; label[3]=7;
+        end else if (INPUT_CASE == 3) begin
+            label[0]=1; label[1]=0; label[2]=7; label[3]=2;
         end
 
 

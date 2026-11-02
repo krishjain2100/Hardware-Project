@@ -15,8 +15,7 @@ module tb_unified_accelerator;
     // Keep ONE ROOT and ONE INPUT_FILE line active; no Python is needed.
     parameter ROOT = ".";
     // parameter ROOT = "/home/cs5240045/submission";
-    parameter INPUT_FILE = ""; // original five inputs, run all models
-    // parameter INPUT_FILE = {ROOT, "/inputs/unified/mlp.hex"};
+    parameter INPUT_FILE = {ROOT, "/inputs/unified/mlp.hex"};
     // parameter INPUT_FILE = {ROOT, "/inputs/unified/lenet.hex"};
     // parameter INPUT_FILE = {ROOT, "/inputs/unified/audio.hex"};
     // parameter INPUT_FILE = {ROOT, "/inputs/unified/bert.hex"};

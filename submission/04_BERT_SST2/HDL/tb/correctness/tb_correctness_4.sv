@@ -24,10 +24,8 @@ module tb_correctness_4 #(
     parameter REFERENCE_ROOT = "",
     parameter REFERENCE_DIR = {REFERENCE_ROOT, "/04_BERT_SST2/HDL/mem/p16"},
     parameter MEM_DIR              = {ROOT, "/04_BERT_SST2/HDL/mem/p16"},
-    parameter INPUT_DIR            = MEM_DIR,
     // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
-    parameter INPUT_FILE = {INPUT_DIR, "/input_tokens.mem"}, // original batch
-    // parameter INPUT_FILE = {ROOT, "/inputs/bert/case_1.hex"},
+    parameter INPUT_FILE = {ROOT, "/inputs/bert/case_1.hex"},
     // parameter INPUT_FILE = {ROOT, "/inputs/bert/case_2.hex"},
     // parameter INPUT_FILE = {ROOT, "/inputs/bert/case_3.hex"},
 

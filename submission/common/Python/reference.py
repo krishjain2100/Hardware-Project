@@ -41,14 +41,14 @@ def infer(name, case=0, input_file=None, unified=False, config='p8_k8_8_8'):
         sub = {'mlp': 'mlp_p8', 'lenet': 'lenet_p8_k5', 'audio': 'audio_p8'}[name]
         mem = ROOT / FOLDERS['unified'] / 'HDL/mem' / sub
         factors, shifts = (5, 5, 5), (0, 0, 0, 0)
-    filename = {'mlp': 'test_img.hex' if unified else 'net_img.hex',
-                'lenet': 'tb_lenet_input.hex' if unified else 'lenet_input.hex',
-                'audio': 'audio_input.hex', 'bert': 'input_tokens.mem',
-                'gpt': 'prompt_tokens.mem', 'sweep': 'tb_stream_input.hex'}[name]
-    path = Path(input_file) if input_file else mem / filename
-    if input_file is None and case:
-        path = ROOT / 'inputs' / ('unified' if unified else name)
-        path /= (f'{name}.hex' if unified else f'case_{case}_p{p}.hex' if name == 'sweep' else f'case_{case}.hex')
+    if input_file:
+        path = Path(input_file)
+    elif unified:
+        path = ROOT / 'inputs/unified' / f'{name}.hex'
+    else:
+        selected_case = case or 1
+        filename = f'case_{selected_case}_p{p}.hex' if name == 'sweep' else f'case_{selected_case}.hex'
+        path = ROOT / 'inputs' / name / filename
     if name == 'mlp':
         model = model_module(name)
         lanes = 8 if unified else 16

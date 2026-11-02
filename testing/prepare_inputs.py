@@ -169,8 +169,12 @@ def prepare(args, root):
                 write(mem / 'tb_lenet_input.hex', x.flatten(), 8)
                 write(mem / 'tb_lenet_expected_logits.hex', logits, 8, 32)
             else:
-                original = SOURCE / FOLDERS[1] / 'HDL/mem/p8_k5_8_3'
-                fixed = read(original / 'lenet_input.hex', 8).reshape(4, 32, 32, 1)[1:]
+                original = SOURCE / 'inputs/lenet/case_1.hex'
+                original_images = read(original, 8).reshape(4, 32, 32, 1)
+                original_preds = [7, 2, 1, 0]
+                fixed_ids = ([(original_preds.index(pred) + offset) % 4 for offset in (1, 2, 3)]
+                             if pred in original_preds else [0, 1, 2])
+                fixed = original_images[fixed_ids]
                 batch = [x, *fixed]
                 batch_outputs = [outputs, *(lenet(mem, image) for image in fixed)]
                 write(mem / 'lenet_input.hex', np.array(batch).reshape(4, -1), 8)
@@ -178,8 +182,8 @@ def prepare(args, root):
                                                                 (6, 8, 1, 1, 1), (8, 8, 8, 8, 32))):
                     write(mem / f'lenet_{name}.hex', np.stack([o[stage] for o in batch_outputs]), lanes, bits)
                 write(mem / 'lenet_pred.hex', [np.argmax(o[-1]) for o in batch_outputs])
-                write(mem / 'lenet_label.hex', [label, *read(original / 'lenet_label.hex')[1:]])
-                print('Batch: selected first image, followed by the three original fixed images')
+                write(mem / 'lenet_label.hex', [label, *(original_preds[i] for i in fixed_ids)])
+                print('Batch: selected first image, followed by three different predictions')
         print('Reference logits:', logits.tolist(), 'prediction:', pred)
     elif args.model == 'audio':
         import torch
@@ -196,18 +200,39 @@ def prepare(args, root):
             weights[f'b{i}'] = read(mem / f'audio_b{i}.hex', bits=32)
         weights['wf'] = read(mem / 'audio_wf.hex').reshape(12, 64)
         weights['bf'] = read(mem / 'audio_bf.hex', bits=32)
-        features, gap, logits = model.integer_reference(x, weights)
-        count = 1 if args.unified else 4
-        write(mem / 'audio_input.hex', np.tile(x.flatten(), (count, 1)), 8)
-        write(mem / 'audio_expected.hex', np.tile(logits, (count, 1)), 8, 32)
-        if not args.unified:
-            write(mem / 'audio_final_feature.hex', np.stack([features[-1]] * 4), 8)
-            write(mem / 'audio_gap.hex', np.tile(gap, (4, 1)), 8)
+        if args.unified:
+            batch = [x]
+            sample_paths = None
+        elif args.wav:
+            original = SOURCE / 'inputs/audio/case_1.hex'
+            clips = read(original, 8).reshape(4, 496)[:, :490].reshape(4, 49, 10)
+            first_output = model.integer_reference(x, weights)
+            original_preds = [0, 1, 6, 7]
+            fixed_ids = [i for i, value in enumerate(original_preds)
+                         if value != int(np.argmax(first_output[-1]))][:3]
+            batch = [x, *(clips[i] for i in fixed_ids)]
+            sample_paths = ['Miscellaneous/custom.wav', *(model.SAMPLES[i] for i in fixed_ids)]
             shutil.copyfile(wav, folder / 'Miscellaneous/custom.wav')
+        else:
+            original = SOURCE / 'inputs/audio/case_1.hex'
+            clips = read(original, 8).reshape(4, 496)[:, :490].reshape(4, 49, 10)
+            order = [(args.case - 1 + offset) % 4 for offset in range(4)]
+            batch = [clips[i] for i in order]
+            sample_paths = [model.SAMPLES[i] for i in order]
+        outputs = ([first_output, *(model.integer_reference(sample, weights) for sample in batch[1:])]
+                   if args.wav and not args.unified else
+                   [model.integer_reference(sample, weights) for sample in batch])
+        write(mem / 'audio_input.hex', np.stack(batch).reshape(len(batch), -1), 8)
+        write(mem / 'audio_expected.hex', np.stack([o[-1] for o in outputs]), 8, 32)
+        if not args.unified:
+            write(mem / 'audio_final_feature.hex', np.stack([o[0][-1] for o in outputs]), 8)
+            write(mem / 'audio_gap.hex', np.stack([o[1] for o in outputs]), 8)
             path = folder / 'Python/model.py'
-            path.write_text(re.sub(r'^SAMPLES = .*$', "SAMPLES = ['Miscellaneous/custom.wav'] * 4",
+            path.write_text(re.sub(r'^SAMPLES = .*$', f'SAMPLES = {sample_paths!r}',
                                    path.read_text(), flags=re.M))
-        print('WAV:', wav, 'reference logits:', logits.tolist(), 'class:', int(np.argmax(logits)))
+        logits = outputs[0][-1]
+        print('Audio batch:', sample_paths or [str(wav)],
+              'predictions:', [int(np.argmax(o[-1])) for o in outputs])
     elif args.model in ('bert', 'gpt'):
         mem = folder / 'HDL/mem/p16'
         model = module(folder / 'Python/model.py', args.model + '_model')
@@ -245,15 +270,16 @@ def prepare(args, root):
     else:
         for p, a, b, c in [(4, 8, 8, 8), (8, 8, 8, 8), (16, 8, 8, 8), (8, 5, 8, 3), (8, 5, 8, 2)]:
             mem = folder / f'HDL/mem/p{p}_k{a}_{b}_{c}'
-            x = read(mem / 'tb_stream_input.hex', p).reshape(4, 32, 32, 1)[args.case - 1]
-            p1, p2, _, _, logits = lenet(mem, x, p, (a, b, c), (0, 0, 0, 0))
-            write(mem / 'tb_stream_input.hex', np.tile(x.flatten(), (4, 1)), p)
-            for name, value, channels in [('pool1', p1, 6), ('pool2', p2, 16)]:
+            source = SOURCE / f'inputs/sweep/case_{args.case}_p{p}.hex'
+            batch = read(source, p).reshape(4, 32, 32, 1)
+            outputs = [lenet(mem, x, p, (a, b, c), (0, 0, 0, 0)) for x in batch]
+            write(mem / 'tb_stream_input.hex', batch.reshape(4, -1), p)
+            for stage, name, channels in [(0, 'pool1', 6), (1, 'pool2', 16)]:
                 groups = (channels + p - 1) // p
                 lanes = (channels + groups - 1) // groups
-                write(mem / f'tb_stream_{name}.hex', np.stack([value] * 4), lanes)
-            write(mem / 'tb_stream_logits.hex', np.tile(logits, (4, 1)), p, 32)
-            print(mem.name, 'fixture', args.case - 1, 'reference logits:', logits.tolist())
+                write(mem / f'tb_stream_{name}.hex', np.stack([o[stage] for o in outputs]), lanes)
+            write(mem / 'tb_stream_logits.hex', np.stack([o[-1] for o in outputs]), p, 32)
+            print(mem.name, 'predictions:', [int(np.argmax(o[-1])) for o in outputs])
 
     if args.unified:
         # Keep all-logit/all-token assertions; replace old input-specific spot checks.
@@ -310,6 +336,29 @@ def main():
         ap.error(f'--output must be a NEW directory outside {PROTECTED_ROOT}; existing data is never overwritten')
     shutil.copytree(SOURCE, root, ignore=shutil.ignore_patterns('results', '__pycache__', '*.pyc', '*.fst', '*.vcd'))
     prepare(args, root)
+    # The submitted GUI benches expose only the three (or five unified) choices.
+    # A temporary validation copy instead reads the generated input in HDL/mem.
+    generated_input = {
+        'mlp': '{INPUT_DIR, "/net_img.hex"}',
+        'lenet': '{ROM, "/lenet_input.hex"}',
+        'audio': '{ROM_DIR, "/audio_input.hex"}',
+        'bert': '{MEM_DIR, "/input_tokens.mem"}',
+        'gpt': '{MEM_DIR, "/prompt_tokens.mem"}',
+        'sweep': '{ROM_DIR, "/tb_stream_input.hex"}',
+    }
+    bench_folder = root / FOLDERS[6 if args.unified else MODELS.index(args.model)] / 'HDL/tb'
+    for path in bench_folder.glob('*/*.sv'):
+        s = path.read_text()
+        lines = s.splitlines(keepends=True)
+        active = [i for i, line in enumerate(lines)
+                  if re.match(r'^\s*parameter INPUT_FILE\s*=', line)]
+        if len(active) != 1:
+            raise ValueError(f'Expected one active INPUT_FILE in {path}')
+        i = active[0]
+        terminator = ',' if lines[i].rstrip().endswith(',') else ';'
+        value = '""' if args.unified else generated_input[args.model]
+        lines[i] = f'    parameter INPUT_FILE = {value}{terminator}\n'
+        path.write_text(''.join(lines))
     if args.variant == 'bert-no-cls':
         path = root / FOLDERS[3] / 'HDL/rtl/bert_encoder_top.sv'
         s = path.read_text()

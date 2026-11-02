@@ -17,8 +17,7 @@ module tb_correctness_7;
     // parameter ROOT = "/home/cs5240045/submission";
     // Optional external reference package; empty means print outputs for local comparison.
     parameter REFERENCE_ROOT = "";
-    parameter INPUT_FILE = ""; // original five inputs, run all models
-    // parameter INPUT_FILE = {ROOT, "/inputs/unified/mlp.hex"};
+    parameter INPUT_FILE = {ROOT, "/inputs/unified/mlp.hex"};
     // parameter INPUT_FILE = {ROOT, "/inputs/unified/lenet.hex"};
     // parameter INPUT_FILE = {ROOT, "/inputs/unified/audio.hex"};
     // parameter INPUT_FILE = {ROOT, "/inputs/unified/bert.hex"};
