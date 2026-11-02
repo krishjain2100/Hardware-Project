@@ -58,7 +58,7 @@ for k in $k_values; do
   fi
   "$py" system_verilog/python/validate_audio_cnn.py \
     --result-dir "$run" > "$run/validation.log"
-  rg '^(RESULT|PIPELINE|PASS audio stream)' "$run/simulation.log"
+  grep -E '^(RESULT|PIPELINE|PASS audio stream)' "$run/simulation.log"
 done
 "$py" - "$out" "$slots" "$p" $k_values <<'PY'
 import csv,re,sys

@@ -34,4 +34,4 @@ iverilog -g2012 -I system_verilog/include -s tb_audio_stream -Ptb_audio_stream.P
   system_verilog/tb/tb_audio_stream.sv > "$out/compile.log" 2>&1
 vvp "$out/simulation.vvp" > "$out/simulation.log"
 "$py" system_verilog/python/validate_audio_cnn.py --result-dir "$out" > "$out/validation.log"
-rg '^PASS audio stream' "$out/simulation.log"
+grep '^PASS audio stream' "$out/simulation.log"
