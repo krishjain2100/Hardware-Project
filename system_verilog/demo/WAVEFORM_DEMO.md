@@ -57,13 +57,14 @@ The `PASS` line in `demo/logs/mlp_net_p16.log` checks all four images.
 
 ### 2. MNIST LeNet
 
-This is the **three-slot** pipeline run. `c1_c2_overlap=1` first shows Conv2
-working on image 0 while Conv1 is still producing its pooled rows. Later,
+This is the **three-slot** pipeline run. `c1_c2_overlap=1` first shows both
+engines active on image 0; `c2_mac_issue` is the proof of actual MAC work. Later,
 `cross_image_overlap=1` identifies cycles where Conv1 works on a newer image
 while Conv2 works on an earlier image; read `c1_img` and `c2_img` beside the
-busy signals to name them. Conv2's `busy` goes high soon after its `start`,
-even while its input reader waits. Watch `p1_we` and `p1_committed` first;
-`c2_read_issue` remains low until a committed Pool1 row is available, and
+busy signals to name them. `c2_busy` is the engine's activity signal;
+`c2_waiting` marks an actual wait for Pool1 data, and `c2_working` marks the
+rest of Conv2's active stage. Watch `p1_we` and `p1_committed` first;
+`c2_read_issue` remains low until a committed Pool1 RAM word is available, and
 `c2_mac_issue` follows once its line-buffer window is ready. The one-cycle
 start gap does not mean Pool1 finished in one cycle. In `lenet_streaming.gtkw`,
 `p1_committed` advances before Conv1 finishes the whole image.
@@ -80,9 +81,54 @@ not an image-completion pulse. For output timing, use `result_valid` and
 `result_id`. `first_latency_cycles` is the time from image 0's accepted
 `start` to its first result. `result_gap_cycles` is the distance between
 successive results; it becomes 4,176 cycles in this three-slot schedule.
+The pipeline and result views show all ten RTL logits. Read them when
+`result_valid` is high and all bits of `logits_valid` are set.
+`result_id` changes when the next image enters the Conv3/FC tail; the
+testbench updates `pred` only after that image reaches `result_valid`.
 At each result, `pred` equals `golden_pred` and the label, and `correct` is
 high. The checker counters (`p1_bad`, `p2_bad`, `c3_bad`, `fc1_bad`,
 `logit_bad`) stay zero. The result view exposes all ten signed logits.
+
+#### LeNet waveform signal guide
+
+The pipeline preset uses `demo/tb/tb_demo_lenet.sv`. Names beginning with
+`c1_`, `c2_`, or `logit` in this table are readable testbench probes of the
+RTL unless described as testbench state. The separate `tb/tb_lenet_stream.sv`
+trace used by the P/K sweep has its own focused signal list.
+
+| Signal(s) | What to say at the cursor |
+|---|---|
+| `clk`, `in_group_we`, `img_in`, `start` | The host writes packed input words, then submits an image with `start` |
+| `input_ready`, `allocated[2:0]` | A free slot admits another image; the mask grows `0 → 1 → 3 → 7` as three slots fill |
+| `c1_busy`, `c2_busy`, `c3_busy`, `fc1_busy`, `fc2_busy` | Stage activity indicators, including setup and drain; they are not per-cycle MAC enables |
+| `c1_img`, `c2_img` | Image IDs currently assigned to Conv1 and Conv2 |
+| `c1_c2_overlap`, `cross_image_overlap` | Testbench ANDs of the busy indicators; the latter also requires different image IDs |
+| `p1_we`, `p1_committed`, `c2_stream_guard` | Pool1 writes packed RAM words; the watermark counts words safe for Conv2 to read; the guard is enabled |
+| `c2_read_row`, `c2_read_issue` | Next Pool1 RAM address and the actual read request; reads stop at the watermark |
+| `c2_waiting`, `c2_working` | Testbench labels: waiting means no complete pixel or read in flight while the read address has reached the watermark; working means the Conv2 stage is active without that wait, not necessarily doing a MAC |
+| `c2_mac_issue` | A chunk of the Conv2 window is issued to matmul; use this to show arithmetic activity |
+| `result_valid`, `result_ready`, `result_id` | A result is ready, accepted, and identified; `result_id` is assigned earlier when the image enters the tail |
+| `result_cycle`, `first_latency_cycles`, `result_gap_cycles` | Testbench cycle measurements at result completion; the steady gap is 4,176 cycles here |
+| `fc2_we`, `fc2_addr` in the result preset | FC2 writes logits in two groups of five; address 0 fills classes 0–4, then address 1 fills classes 5–9 |
+| `logits_valid[9:0]`, `logit[0..9].value` | Bits mark which signed INT32 logits have arrived; classes 0–4 and 5–9 arrive in two FC2 groups |
+| `best_class`, `pred`, `golden_pred`, `true_label`, `correct` | Hardware running argmax, testbench readback class, Python expected class, MNIST label, and whether the prediction matches that label |
+
+`pred` and `correct` update after the testbench reads a valid result. The
+`logit[0..9].value` probes show only RTL values; Python logits stay in the
+testbench's self-checking array and are not dumped as individual waveforms.
+
+#### Small additions if the audience asks for more proof
+
+| Add to a focused preset | What it would demonstrate |
+|---|---|
+| `c1_mac_first`, `c1_mac_en`, `c1_kernel_row`, and one `c1_lane[0].acc` | Five kernel-row chunks build one Conv1 output; the first chunk clears the accumulator for the new window |
+| `c2_read_row`, `p1_committed`, and the line buffer's `fifo_count` or `ready` | The reader stalls at the producer watermark, prefetches packed words, then enables a complete window |
+| `c1_relu_valid`, `p1_we`, and one `c1_lane[0].relu/pool` | ReLU and 2×2 pooling stream into Pool1 without a full Conv1 output map |
+| `p1_bad`, `p2_bad`, `c3_bad`, `fc1_bad`, `logit_bad` | The testbench compares intermediate and final values with Python; all counters must remain zero |
+| `fc2_we`, `fc2_addr`, and `logits_valid` | FC2 fills classes 0–4 and 5–9 on separate writes; use the result preset for this view |
+
+These extra traces show scheduling and bit-exact simulation checks. To claim
+LUT, BRAM, DSP, or timing savings, show the matching synthesis report as well.
 
 The older `lenet` command keeps two slots for the original screenshots. Its
 four-image result gaps include a 5,104-cycle bubble because the third image

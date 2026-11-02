@@ -37,6 +37,15 @@ The trained full-top synthesis uses **18,436 LUTs, 13,581 FFs, 18.5 BRAM tiles a
 
 The command prints every image's ten logits and predicted digit, followed by latency/spacing. It saves the RTL log to `system_verilog/out/lenet_images/simulation.log`; use `RESULT_DIR` to change that directory. `LENET_ROM_DIR`, `C1_K_PAR`, `C2_K_PAR`, `C3_K_PAR` and `LENET_IMAGE_SLOTS` remain available for explicit overrides. Metadata mismatches fail before simulation. The raw `lenet` module's compatibility defaults remain unchanged; the scripts choose the recommended pipeline.
 
+For a waveform presentation, use the [three-slot trained LeNet demo](demo/WAVEFORM_DEMO.md#2-mnist-lenet).
+Its testbench exposes Pool1's committed-word count, Conv2's guarded read and
+MAC issue, separate testbench waiting/working labels, and ten RTL logits.
+The P/K sweep uses `tb/tb_lenet_stream.sv` instead: `ticks`, `accepted`,
+`received`, `result_id`, and `result_valid` show spacing; `c2_guard`,
+`c2_committed`, `c2_waiting`, and `c2_working` are additional testbench probes.
+The [signal guide](demo/WAVEFORM_DEMO.md#lenet-waveform-signal-guide) explains
+which indicators denote stage activity and which denote actual MAC requests.
+
 ## Historical full-range-weight configuration
 
 Use **P=8, 5/8/3 reduction factors, three shared image slots, MEMORY_OPT=2**

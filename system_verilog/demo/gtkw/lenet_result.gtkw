@@ -2,8 +2,6 @@
 [sst_expanded] 0
 [sst_width] 1
 [signals_width] 330
-@200
--FC2
 @28
 tb_demo_lenet.clk
 ^1 demo/gtkw/lenet_state.flt
@@ -14,8 +12,6 @@ tb_demo_lenet.clk
 +{fc2 out write} tb_demo_lenet.fc2_we
 @24
 +{fc2 group (5 classes)} tb_demo_lenet.fc2_addr[0:0]
-@200
--Logits (int32)
 @424
 +{logit 0} tb_demo_lenet.logit[0].value[31:0]
 @424
@@ -36,8 +32,6 @@ tb_demo_lenet.clk
 +{logit 8} tb_demo_lenet.logit[8].value[31:0]
 @424
 +{logit 9} tb_demo_lenet.logit[9].value[31:0]
-@200
--Result
 @24
 +{running argmax} tb_demo_lenet.best_class[3:0]
 @28

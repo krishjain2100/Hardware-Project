@@ -11,6 +11,5 @@ iverilog -g2012 -Wall -Wno-timescale -s tb_packed_activations \
     -P tb_packed_activations.DATA_WIDTH="$DATA_WIDTH" \
     -o out/packed_activations.vvp \
     rtl/reluElement.sv rtl/packedRelu.sv \
-    rtl/maxPoolElement.sv rtl/packedMaxPool.sv \
     tb/tb_packed_activations.sv
 vvp -n out/packed_activations.vvp

@@ -2,13 +2,9 @@
 [sst_expanded] 0
 [sst_width] 1
 [signals_width] 330
-@200
--Tail FSM
 ^1 demo/gtkw/lenet_state.flt
 @2022
 +{tail state} tb_demo_lenet.tail_state[4:0]
-@200
--Conv3 (5x5x16 -> 120)
 @28
 [color] 2
 +{Conv3 busy} tb_demo_lenet.c3_busy
@@ -18,8 +14,6 @@
 +{conv3 group (8 ch)} tb_demo_lenet.c3_addr[3:0]
 @424
 +{conv3 ch 0} tb_demo_lenet.c3_lane0[7:0]
-@200
--FC1 (120 -> 84, ReLU)
 @28
 [color] 2
 +{FC1 busy} tb_demo_lenet.fc1_busy
@@ -29,15 +23,11 @@
 +{fc1 group (8 neurons)} tb_demo_lenet.fc1_addr[3:0]
 @424
 +{fc1 neuron 0} tb_demo_lenet.fc1_lane0[7:0]
-@200
--FC2 (84 -> 10 logits)
 @28
 [color] 2
 +{FC2 busy} tb_demo_lenet.fc2_busy
 [color] 3
 +{fc2 out write} tb_demo_lenet.fc2_we
-@200
--Result
 @28
 tb_demo_lenet.result_valid
 @24

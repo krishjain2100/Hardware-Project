@@ -73,7 +73,15 @@ module tb_demo_lenet;
     // conv2 reads Pool1 rows only after Conv1 has committed them
     wire [8:0] p1_committed = dut.c2_committed;
     wire [7:0] c2_read_row = dut.conv2.g_line_buf.u_line_buf.row_addr;
-    wire c2_read_issue = dut.conv2.g_line_buf.u_line_buf.rd_issue;
+    wire c2_read_issue = dut.conv2.g_line_buf.u_line_buf.read_request;
+    wire c2_stream_guard = dut.conv2.stream_guard;
+    wire c2_waiting = dut.c2_running && c2_stream_guard &&
+                      !dut.conv2.g_line_buf.u_line_buf.ready &&
+                      !dut.conv2.g_line_buf.u_line_buf.pixel_valid &&
+                      !dut.conv2.g_line_buf.u_line_buf.is_padding &&
+                      !dut.conv2.g_line_buf.u_line_buf.read_pending &&
+                      ({1'b0, c2_read_row} >= p1_committed);
+    wire c2_working = dut.c2_running && !c2_waiting;
     wire c2_mac_issue = dut.conv2.mm_a_issue;
     wire [3:0] c2_out_x = dut.conv2.out_x, c2_out_y = dut.conv2.out_y;
     wire p2_we = dut.p2_we;

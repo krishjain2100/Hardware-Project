@@ -9,11 +9,11 @@ module convLayer #(
     parameter int PADDING=0,
     parameter int P=16,
     // reduction terms per cycle. K_PAR > 1 reads K_PAR contiguous HWC values
-    // of one kernel row per request and needs PADDING == 0.
+    // of one kernel row per request.
     parameter int K_PAR=1,
     // 1: read the input once through line buffers and a KERNEL x KERNEL
     // window (conv_line_buffer) instead of random im2col reads. Needs
-    // STRIDE = 1 and PADDING = 0; K_PAR is then not limited by RAM ports.
+    // STRIDE = 1; K_PAR is then not limited by RAM ports.
     parameter bit LINE_BUF=1'b0,
     // LINE_BUF only: lanes per packed input row (the producer's width)
     parameter int IN_P=P,
@@ -118,8 +118,8 @@ module convLayer #(
     logic [CHW-1:0] chunk;
     logic [K_PAR-1:0] chunk_mask, chunk_mask_q;
 
-    initial if (K_PAR > 1 && PADDING != 0)
-        $fatal(1, "convLayer: K_PAR > 1 needs PADDING = 0");
+    initial if (!LINE_BUF && K_PAR > 1 && PADDING != 0)
+        $fatal(1, "convLayer: RAM reads with K_PAR > 1 need PADDING = 0");
 
     // A has shape (OUT_H*OUT_W) x (KERNEL*KERNEL*IN_C).
     // Counters form the image address without dividing the logical matrix
@@ -162,11 +162,11 @@ module convLayer #(
     end
 
     if (LINE_BUF) begin : g_line_buf
-        initial if (STRIDE != 1 || PADDING != 0)
-            $fatal(1, "convLayer: LINE_BUF needs STRIDE = 1 and PADDING = 0");
+        initial if (STRIDE != 1)
+            $fatal(1, "convLayer: LINE_BUF needs STRIDE = 1");
         conv_line_buffer #(
             .DATA_WIDTH(DATA_WIDTH), .IN_H(IN_H), .IN_W(IN_W), .IN_C(IN_C),
-            .KERNEL(KERNEL), .P(IN_P), .K_PAR(K_PAR), .GROUPS(GROUPS),
+            .KERNEL(KERNEL), .PADDING(PADDING), .P(IN_P), .K_PAR(K_PAR), .GROUPS(GROUPS),
             .ROW_CHUNKS(ROW_CHUNKS), .IN_ROWS(IN_ROWS), .ROW_AW(IN_ROW_AW)
         ) u_line_buf (
             .clk, .reset, .start, .stream_guard, .committed_rows,

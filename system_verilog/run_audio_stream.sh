@@ -30,7 +30,10 @@ iverilog -g2012 -I system_verilog/include -s tb_audio_stream \
   -Ptb_audio_stream.IMAGES="$#" -Ptb_audio_stream.STALL="${STALL:-0}" \
   -Ptb_audio_stream.RESET_MID="${RESET_MID:-0}" "${shift_flags[@]}" \
   -Ptb_audio_stream.ROM_DIR="\"$out/vectors\"" -o "$out/simulation.vvp" \
-  system_verilog/rtl/argmax_tree.sv system_verilog/rtl/audioCNN.sv \
+  system_verilog/rtl/argmax_tree.sv system_verilog/rtl/audio_conv_address.sv \
+  system_verilog/rtl/audio_cnn_layer.sv \
+  system_verilog/rtl/audio_cnn_mac.sv system_verilog/rtl/audio_global_avg_pool.sv \
+  system_verilog/rtl/audioCNN.sv \
   system_verilog/tb/tb_audio_stream.sv > "$out/compile.log" 2>&1
 vvp "$out/simulation.vvp" > "$out/simulation.log"
 "$py" system_verilog/python/validate_audio_cnn.py --result-dir "$out" > "$out/validation.log"

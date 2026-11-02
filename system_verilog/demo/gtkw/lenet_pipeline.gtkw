@@ -2,8 +2,6 @@
 [sst_expanded] 0
 [sst_width] 250
 [signals_width] 310
-@200
--Host submission (input_ready means a free slot)
 @28
 tb_demo_lenet.clk
 tb_demo_lenet.in_group_we
@@ -12,33 +10,28 @@ tb_demo_lenet.input_ready
 @24
 tb_demo_lenet.img_in[31:0]
 tb_demo_lenet.allocated[2:0]
-@200
--Conv1 and Conv2: read image IDs while busy
 @28
 tb_demo_lenet.c1_busy
 tb_demo_lenet.c2_busy
+tb_demo_lenet.c2_waiting
+tb_demo_lenet.c2_working
 tb_demo_lenet.c1_c2_overlap
 tb_demo_lenet.cross_image_overlap
 @24
 tb_demo_lenet.c1_img[31:0]
 tb_demo_lenet.c2_img[31:0]
-@200
--Conv2 waits for committed Pool1 rows
 @28
 tb_demo_lenet.p1_we
+tb_demo_lenet.c2_stream_guard
 tb_demo_lenet.c2_read_issue
 tb_demo_lenet.c2_mac_issue
 @24
 tb_demo_lenet.p1_committed[8:0]
 tb_demo_lenet.c2_read_row[7:0]
-@200
--Tail
 @28
 tb_demo_lenet.c3_busy
 tb_demo_lenet.fc1_busy
 tb_demo_lenet.fc2_busy
-@200
--Result timing (cycles)
 @28
 tb_demo_lenet.result_valid
 tb_demo_lenet.result_ready
@@ -47,7 +40,21 @@ tb_demo_lenet.result_id[31:0]
 tb_demo_lenet.result_cycle[31:0]
 tb_demo_lenet.first_latency_cycles[31:0]
 tb_demo_lenet.result_gap_cycles[31:0]
+tb_demo_lenet.best_class[3:0]
 tb_demo_lenet.pred[3:0]
 tb_demo_lenet.golden_pred[3:0]
 @28
 tb_demo_lenet.correct
+@24
+tb_demo_lenet.dut.logits_valid[9:0]
+@424
++{logit 0} tb_demo_lenet.logit[0].value[31:0]
++{logit 1} tb_demo_lenet.logit[1].value[31:0]
++{logit 2} tb_demo_lenet.logit[2].value[31:0]
++{logit 3} tb_demo_lenet.logit[3].value[31:0]
++{logit 4} tb_demo_lenet.logit[4].value[31:0]
++{logit 5} tb_demo_lenet.logit[5].value[31:0]
++{logit 6} tb_demo_lenet.logit[6].value[31:0]
++{logit 7} tb_demo_lenet.logit[7].value[31:0]
++{logit 8} tb_demo_lenet.logit[8].value[31:0]
++{logit 9} tb_demo_lenet.logit[9].value[31:0]

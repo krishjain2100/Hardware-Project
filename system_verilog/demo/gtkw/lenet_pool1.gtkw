@@ -2,8 +2,6 @@
 [sst_expanded] 0
 [sst_width] 1
 [signals_width] 330
-@200
--Conv1
 @28
 tb_demo_lenet.clk
 @24
@@ -19,16 +17,12 @@ tb_demo_lenet.clk
 +{conv ch 1} tb_demo_lenet.c1_lane[1].conv[31:0]
 [color] 2
 +{conv ch 2} tb_demo_lenet.c1_lane[2].conv[31:0]
-@200
--Requant (shift 0) + ReLU
 @28
 +{relu valid} tb_demo_lenet.c1_relu_valid
 @424
 +{relu ch 0} tb_demo_lenet.c1_lane[0].relu[7:0]
 +{relu ch 1} tb_demo_lenet.c1_lane[1].relu[7:0]
 +{relu ch 2} tb_demo_lenet.c1_lane[2].relu[7:0]
-@200
--2x2 max pool -> Pool1 buffer (14x14x6)
 @28
 [color] 3
 +{pool1 write} tb_demo_lenet.p1_we
@@ -42,8 +36,6 @@ tb_demo_lenet.clk
 +{pool ch 1} tb_demo_lenet.c1_lane[1].pool[7:0]
 [color] 3
 +{pool ch 2} tb_demo_lenet.c1_lane[2].pool[7:0]
-@200
--Checker
 @24
 +{pool1 rows checked} tb_demo_lenet.p1_n
 [color] 1

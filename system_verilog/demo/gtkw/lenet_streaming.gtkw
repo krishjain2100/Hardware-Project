@@ -2,8 +2,6 @@
 [sst_expanded] 0
 [sst_width] 1
 [signals_width] 330
-@200
--Conv1 + pool1
 @28
 [color] 2
 +{Conv1 busy} tb_demo_lenet.c1_busy
@@ -13,12 +11,6 @@
 @8024
 [color] 3
 +{Pool1 rows committed} tb_demo_lenet.p1_committed[8:0]
-@20000
--
--
--
-@200
--Conv2 + pool2 (reads only committed rows)
 @28
 [color] 2
 +{Conv2 busy} tb_demo_lenet.c2_busy
@@ -27,10 +19,6 @@
 @8024
 [color] 2
 +{Conv2 read row} tb_demo_lenet.c2_read_row[7:0]
-@20000
--
--
--
 @24
 +{Conv2 output row} tb_demo_lenet.c2_out_y[3:0]
 @28
@@ -38,8 +26,6 @@
 +{pool2 write} tb_demo_lenet.p2_we
 @24
 +{pool2 address} tb_demo_lenet.p2_addr[5:0]
-@200
--Tail
 @28
 [color] 2
 +{Conv3 busy} tb_demo_lenet.c3_busy

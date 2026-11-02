@@ -2,8 +2,6 @@
 [sst_expanded] 0
 [sst_width] 260
 [signals_width] 290
-@200
--Host
 @28
 tb_lenet_stream.clk
 tb_lenet_stream.start
@@ -11,8 +9,6 @@ tb_lenet_stream.input_ready
 tb_lenet_stream.busy
 @24
 tb_lenet_stream.accepted[31:0]
-@200
--Pipeline
 @28
 tb_lenet_stream.dut.c1_busy
 tb_lenet_stream.dut.c2_busy
@@ -22,8 +18,6 @@ tb_lenet_stream.dut.fc2_busy
 @24
 tb_lenet_stream.dut.c1_bank[1:0]
 tb_lenet_stream.dut.c2_bank[1:0]
-@200
--Results: measure cycles between result_valid rises
 @28
 tb_lenet_stream.result_valid
 tb_lenet_stream.result_ready

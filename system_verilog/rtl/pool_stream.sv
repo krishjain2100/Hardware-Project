@@ -1,18 +1,12 @@
-// 2x2/stride-2 max pool fused onto a conv output stream.
-//
-// Groups arrive in conv order (row, column, channel group), one in_valid per
-// group, already requantized and ReLU'd. The even column of each pair is held
-// per group; the horizontal max of an even row waits in a half-row buffer
-// until the odd row arrives. Pooled groups leave in raster order, one output
-// row per (pooled position, channel group), one cycle after the input that
-// completes them. No separate pooling pass and no full conv map are needed.
+// Streaming 2x2 max pool. Input groups arrive in (row, column, group) order.
 module pool_stream #(
     parameter int DATA_WIDTH = 8,
     parameter int P = 16,
     parameter int IN_H = 28,
     parameter int IN_W = 28,
+    parameter int STRIDE = 2,
     parameter int GROUPS = 1,
-    parameter int OUT_ROWS = (IN_H/2)*(IN_W/2)*GROUPS,
+    parameter int OUT_ROWS = ((IN_H-2)/STRIDE+1)*((IN_W-2)/STRIDE+1)*GROUPS,
     parameter int OUT_AW = (OUT_ROWS > 1) ? $clog2(OUT_ROWS) : 1
 ) (
     input logic clk,
@@ -25,23 +19,29 @@ module pool_stream #(
     output logic signed [P-1:0][DATA_WIDTH-1:0] out_data,
     output logic busy
 );
-    localparam int SLOTS = (IN_W/2)*GROUPS;
+    localparam int OUT_W = (IN_W-2)/STRIDE+1;
+    localparam int SLOTS = OUT_W*GROUPS;
     localparam int XW = (IN_W > 1) ? $clog2(IN_W) : 1;
     localparam int GW = (GROUPS > 1) ? $clog2(GROUPS) : 1;
     localparam int SLW = (SLOTS > 1) ? $clog2(SLOTS) : 1;
+    localparam int PHW = (STRIDE > 1) ? $clog2(STRIDE) : 1;
 
-    // An unpaired last row or column has no 2x2 window and is discarded.
-    initial if (IN_W < 2 || IN_H < 2)
-        $fatal(1, "pool_stream: input must contain a 2x2 window");
+    initial if (STRIDE < 1 || IN_W < 2 || IN_H < 2)
+        $fatal(1, "pool_stream: input must contain a 2x2 window and stride must be positive");
 
     logic [XW-1:0] x;
-    logic y_odd;
     logic [GW-1:0] g;
-    // half-row slot of the current group, (x/2)*GROUPS + g
     logic [SLW-1:0] slot;
+    logic [PHW-1:0] row_phase;
+    logic seen_row;
+    logic first_col, second_col, output_row;
     logic signed [P-1:0][DATA_WIDTH-1:0] held [GROUPS];
     logic signed [P-1:0][DATA_WIDTH-1:0] half_row [SLOTS];
     logic signed [P-1:0][DATA_WIDTH-1:0] h_max, v_max;
+
+    assign first_col = (x % STRIDE) == 0;
+    assign second_col = (x != 0) && ((x % STRIDE) == (1 % STRIDE));
+    assign output_row = (STRIDE == 1) ? seen_row : (row_phase == PHW'(1));
 
     always_comb begin
         for (int i = 0; i < P; i++) begin
@@ -54,37 +54,37 @@ module pool_stream #(
     always_ff @(posedge clk) begin
         if (reset || start) begin
             x <= '0;
-            y_odd <= 1'b0;
             g <= '0;
             slot <= '0;
+            row_phase <= '0;
+            seen_row <= 1'b0;
             out_we <= 1'b0;
             out_addr <= '0;
         end else begin
-            out_we <= in_valid && x[0] && y_odd;
+            out_we <= in_valid && second_col && output_row;
             if (out_we) out_addr <= out_addr + 1'b1;
             if (in_valid) begin
-                if (x[0]) slot <= (slot == SLW'(SLOTS-1)) ? '0 : slot + 1'b1;
+                if (second_col)
+                    slot <= (slot == SLW'(SLOTS-1)) ? '0 : slot + 1'b1;
                 if (g == GW'(GROUPS-1)) begin
                     g <= '0;
                     if (x == XW'(IN_W-1)) begin
                         x <= '0;
-                        y_odd <= !y_odd;
-                    end else begin
-                        x <= x + 1'b1;
-                    end
-                end else begin
-                    g <= g + 1'b1;
-                end
+                        seen_row <= 1'b1;
+                        row_phase <= (row_phase == PHW'(STRIDE-1)) ? '0 : row_phase + 1'b1;
+                    end else x <= x + 1'b1;
+                end else g <= g + 1'b1;
             end
         end
     end
 
-    // data only, so the buffers can map to distributed RAM
     always_ff @(posedge clk) begin
         if (in_valid) begin
-            if (!x[0]) held[g] <= in_data;
-            else if (!y_odd) half_row[slot] <= h_max;
-            else out_data <= v_max;
+            if (first_col) held[g] <= in_data;
+            if (second_col) begin
+                if (row_phase == 0) half_row[slot] <= h_max;
+                if (output_row) out_data <= v_max;
+            end
         end
     end
 

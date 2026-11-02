@@ -78,7 +78,7 @@ sh system_verilog/run_bert_top.sh
 See [`AUDIO_README.md`](AUDIO_README.md) for the dataset, preprocessing,
 masking, generated-memory and Python-versus-RTL validation details.
 
-`rtl/audioCNN.sv` implements DS-CNN-S: 49×10 MFCC input, an initial 64-channel convolution, four depthwise separable blocks, global average pooling, and 12 Speech Commands logits. Three independently scheduled compute stages overlap different clips through bounded, reusable feature-map slots. Batch normalization is folded into exported INT8 weights. The default wrapper command packs the trained DS-CNN-S checkpoint; `AUDIO_SYNTHETIC=1` selects synthetic verification weights explicitly.
+`rtl/audioCNN.sv` implements DS-CNN-S: 49×10 MFCC input, an initial 64-channel convolution, four depthwise separable blocks, global average pooling, and 12 Speech Commands logits. It instantiates layer parameter modules, SAME-padding address generators, three shared MAC engines, and a global-average-pool module. Three independently scheduled compute stages overlap different clips through bounded, reusable feature-map slots. Batch normalization is folded into exported INT8 weights. The default wrapper command packs the trained DS-CNN-S checkpoint; `AUDIO_SYNTHETIC=1` selects synthetic verification weights explicitly.
 
 At the wrapper's 64-bit `P=8` input width, the default audio configuration is `K_PAR=16` with three clip slots. A trained four-clip Icarus sweep measured 18,159 cycles between completed clips, versus 46,311 for K=4. These are functional simulation cycle counts; two bounded P=8 Vivado runs produced no FPGA timing or utilization report. See [AUDIO_README.md](AUDIO_README.md#throughput-configuration) for the controlled comparison and synthesis status.
 
@@ -104,13 +104,24 @@ reduction, fused-pool, lane-sizing, and layer-overlap techniques.
 The complete `rtl/lenet.sv` path is connected and its ten final logits are
 validated against `python/weight_gen/gen_lenet_golden.py`.
 
+### LeNet waveform demo
+
+Run `(cd system_verilog && PYTHON=../.venv/bin/python sh demo/run_demo.sh lenet_pipeline)`
+and open `demo/waves/lenet_pipeline_p8.fst` with
+`demo/gtkw/lenet_pipeline.gtkw`. The [waveform signal guide](demo/WAVEFORM_DEMO.md#lenet-waveform-signal-guide)
+defines the current testbench probes, including `allocated`, `c2_waiting`,
+`c2_working`, `p1_committed`, `c2_read_issue`, `c2_mac_issue`, `result_id`,
+`logits_valid`, and the ten signed RTL logits. The [result preset](demo/gtkw/lenet_result.gtkw)
+shows FC2's two five-class writes and the final prediction. Python reference
+logits are checked by the testbench but are not displayed as waveform signals.
+
 Working components:
 
 - `convLayer.sv`: parameterized convolution with internal weight/bias ROMs.
 - `mlp_core.sv`: reusable single fully-connected layer.
 - `post_proc.sv`: aligned int32 result, scaling, rounding and int8 saturation.
 - `packedRelu.sv`: combinational `P`-lane signed ReLU.
-- `poolWrapper.sv`: synchronous-RAM 2x2 max-pool controller.
+- `pool_stream.sv`: streaming 2x2 max-pool controller used by LeNet.
 - Maximum-sized ping/pong activation RAMs shared by convolution and pooling.
 - Grouped final-logit storage, including configurations where `P < 10`.
 - Deterministic weight generation and Python end-to-end validation.
@@ -119,11 +130,12 @@ Working components:
 
 Current limitations:
 
-- Generated weights are deterministic validation parameters, not trained
-  MNIST weights. MNIST mode verifies RTL/Python equivalence, not accuracy.
-- `pred_group_addr` and `pred_group_lane` remain placeholders. The ten logits
-  are available through the grouped output interface.
-- LeNet currently uses identity requantization (`MULT=1`, `SHIFT=0`).
+- `run_cnn.sh` uses deterministic validation weights; its logits verify RTL/Python
+  equivalence, not MNIST accuracy. The separate trained demo uses MNIST weights.
+- `pred_group_addr` and `pred_group_lane` encode the class with the largest
+  final logit; the ten logits are also available through grouped reads.
+- The deterministic `run_cnn.sh` fixture uses identity requantization;
+  the trained demo passes its layer-specific shifts.
 - Audio reduction is parameterized; the selected wrapper setting is `K_PAR=16` at `P=8`. Older LeNet-specific results below should be read with their recorded parameters.
 - `run_cnn.sh [P]` regenerates the LeNet golden vectors for `P` (default 16)
   and runs `tb_lenet`. `tb_cnn.sv` and `make_cnn_mem.py` belong to the removed
@@ -151,9 +163,7 @@ use a synchronous `clk`/`reset` and a `start`/`busy`/`done` transaction.
 | `rtl/addBias.sv` | Convolution results and bias values | Adds the per-output-channel bias; reusable bias stage for convolution datapaths. |
 | `rtl/post_proc.sv` | Signed int32 lane results, valid and scaling parameters | Applies multiplier/shift/rounding and saturates each lane to the activation width. It does not perform ReLU. |
 | `rtl/packedRelu.sv` | One packed signed activation row and lane mask | Combinational elementwise ReLU across `P` lanes, preserving the mask. |
-| `rtl/poolWrapper.sv` | `start`, packed input RAM read data/address and output RAM write interface | Controller for a 2x2 max-pool layer; emits pooled packed rows, addresses, mask, `busy` and `done`. |
-| `rtl/packedMaxPool.sv` | Four packed rows belonging to a 2x2 window | Combinational per-lane maximum; used inside `poolWrapper`. |
-| `rtl/maxPoolElement.sv` | Scalar values for one pooling window | Scalar maximum helper used by legacy/smaller pooling logic. |
+| `rtl/pool_stream.sv` | Convolution output groups and valid strobe | Streams 2x2 max-pool results into the next layer's buffer. |
 | `rtl/lenet.sv` | Blocked input writes, `start`, grouped output read address | Complete FSM: input RAM, Conv1/Pool1, Conv2/Pool2, Conv3, FC1 and FC2, with ping/pong activation buffers. Returns grouped ten-logit output and `done`. |
 | `rtl/mlp_core.sv` | `P`-lane grouped input, `start`, weight/bias ROM files | One reusable fully-connected layer; emits grouped output rows with `busy`/`done`. |
 
@@ -183,7 +193,7 @@ demo testbenches.
 | `tb/tb_lenet.sv` | Authoritative end-to-end testbench; loads generated files and compares every final logit. |
 | `tb/tb_lenet_stages.sv` | Stage-level LeNet/ping-pong diagnostic testbench. |
 | `tb/tb_lenet_conv1.sv` | Conv1-only integration testbench. |
-| `tb/tb_conv_layer.sv`, `tb/tb_poolWrapper.sv`, `tb/tb_mlp.sv`, `tb/tb_matmul.sv`, `tb/tb_packed_activations.sv` | Unit tests for individual layers and datapath helpers. |
+| `tb/tb_conv_layer.sv`, `tb/tb_mlp.sv`, `tb/tb_matmul.sv`, `tb/tb_packed_activations.sv` | Unit tests for individual layers and datapath helpers. |
 | `run_*.sh` | Convenience compile/run scripts for the corresponding legacy or unit test. |
 
 ## Data layout and memories

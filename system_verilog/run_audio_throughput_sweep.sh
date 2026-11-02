@@ -45,7 +45,10 @@ for k in $k_values; do
     -Ptb_audio_stream.IMAGE_SLOTS="$slots" \
     -Ptb_audio_stream.IMAGES="${#wavs[@]}" "${shift_flags[@]}" \
     -Ptb_audio_stream.ROM_DIR="\"$out/vectors\"" -o "$run/simulation.vvp" \
-    system_verilog/rtl/argmax_tree.sv system_verilog/rtl/audioCNN.sv \
+    system_verilog/rtl/argmax_tree.sv system_verilog/rtl/audio_conv_address.sv \
+    system_verilog/rtl/audio_cnn_layer.sv \
+    system_verilog/rtl/audio_cnn_mac.sv system_verilog/rtl/audio_global_avg_pool.sv \
+    system_verilog/rtl/audioCNN.sv \
     system_verilog/tb/tb_audio_stream.sv > "$run/compile.log" 2>&1
   if [[ ${WAVE:-0} == 1 ]]; then
     vvp "$run/simulation.vvp" -fst "+wave=$run/stream.fst" > "$run/simulation.log"

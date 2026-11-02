@@ -21,7 +21,7 @@ uses Icarus Verilog and the waveforms are viewed in GTKWave.
 | `tb/tb_demo_matmul.sv` | `matmul_v2`, P=4 | A = FC2 outputs of 4 test images (4×128), B = trained FC3 weights (128×10) | 40/40 values of C match python; argmax(C + bias) = true label for 4/4 rows. Dense: 1545 cycles, zero skip: 828 cycles |
 | `tb/tb_demo_mlp_layer.sv` | `mlp_core`, P=16 | trained FC2 layer: 256 → 128, bias, requant (M=26006, S=24), ReLU. Input = real FC1 outputs of 4 images | 512/512 neurons match (int32 before requant and int8 after), 2059 cycles per image |
 | `tb/tb_demo_mlp_net.sv` | `mlp_net`, P=16 | full trained network, 4 test images | h1 (256), h2 (128) and the 10 logits match python for every image; 4/4 classified correctly; 14759 cycles per image |
-| `tb/tb_demo_lenet.sv` | `lenet`, P=8, conv K_PAR 5/8/3 | trained LeNet-5, 4 MNIST test digits streamed back to back | all Pool1 rows (784), Pool2 rows (200), Conv3 (480), FC1 (336) values and logits match python; 4/4 digits correct; first digit 9149 cycles, then one digit every ~4.5k cycles |
+| `tb/tb_demo_lenet.sv` | `lenet`, P=8, conv K_PAR 5/8/3 | trained LeNet-5, 4 MNIST test digits streamed back to back | all Pool1 words (784), Pool2 words (200), Conv3 (480), FC1 (336) values and logits match Python; 4/4 digits correct; first digit 9,149 cycles, then one every 4,176 cycles |
 
 The same testbenches also pass at other P values: matmul P=16, mlp_layer P=8,
 mlp_net P=4, 8 and 16.
@@ -41,10 +41,10 @@ happen to be four different digits:
 
 | image | label | python prediction | python logits (int32) |
 |---|---|---|---|
-| 0 | 7 | 7 | 139 −117 198 93 −454 −281 −708 **888** −109 125 |
-| 1 | 2 | 2 | 49 347 **961** 243 −603 −32 −10 −93 31 −479 |
-| 2 | 1 | 1 | −34 **612** 63 7 23 −86 119 102 −93 −83 |
-| 3 | 0 | 0 | **613** −238 58 −61 −210 −145 14 −235 −354 86 |
+| 0 | 7 | 7 | −22 46 194 154 −220 −75 −792 **931** −90 119 |
+| 1 | 2 | 2 | 17 139 **830** 7 −382 −59 −32 −335 −135 −630 |
+| 2 | 1 | 1 | 15 **754** −125 −84 60 98 24 −37 23 −201 |
+| 3 | 0 | 0 | **597** −157 101 −79 −334 −86 −106 −133 −287 −79 |
 
 ### How to check that everything is fine
 
@@ -160,6 +160,14 @@ Reading the waveforms:
   result.
 - Signal names in plain words, such as "k step" or "acc lane 0", are testbench probes of
   internal signals of the module.
+
+For the current three-slot LeNet pipeline, open
+`demo/waves/lenet_pipeline_p8.fst` with `demo/gtkw/lenet_pipeline.gtkw`.
+The [LeNet signal guide](WAVEFORM_DEMO.md#lenet-waveform-signal-guide) explains
+every displayed status, Pool1 watermark, Conv2 wait/issue, timing, and logit
+signal. `c2_waiting` and `c2_working` are testbench-only interpretations;
+`c2_mac_issue` is the actual MAC request. The separate result preset shows
+`fc2_we`, `fc2_addr`, all ten signed RTL logits, and the predicted digit.
 
 ---
 
@@ -400,13 +408,18 @@ How the hardware streams images:
   Conv2, 3 for Conv3.
 - **Fused pooling.** Conv outputs go straight through requant, ReLU and the 2×2 max
   pool into the next buffer. There is no full conv map and no separate pooling pass.
-- **Overlapping images.** Images are held in 2 slots. Conv1 can work on one image while
+- **Overlapping images.** The current `lenet_pipeline` run uses 3 slots; the
+  archived screenshots below used 2. Conv1 can work on one image while
   Conv2 and the tail (Conv3 → FC1 → FC2) work on the previous one.
 - **Conv2 does not wait for the whole Pool1 map.** It reads a Pool1 row as soon as
   Conv1 has committed it.
 
 The testbench checks every Pool1 row, Pool2 row, Conv3 value, FC1 value and logit
 of every image as it is written, and the logits and class read back by the host.
+
+The saved screenshots below record the older two-slot demo. Use the current
+pipeline FST, log, and signal guide above for the three-slot presentation;
+the older screenshot values and result spacing are not the current run.
 
 ### 01_overview_4_images.png: 4 digits through the pipeline
 
@@ -517,7 +530,7 @@ LeNet (P=8, K_PAR 5/8/3) per image, measured from the waveforms:
 | FC1 | 11 groups × 120 = 1320 | 1327 |
 | FC2 | 2 groups × 84 = 168 | 175 |
 | first digit (latency) | Conv1/Conv2 ~5600 + tail ~3600 | 9149 |
-| next digits | results at cycles 9279, 13455, 18559, 22735 | ~4500 each |
+| next digits, current three-slot run | results at cycles 9279, 13455, 17631, 21807 | 4176 each |
 
-After the first digit, a new result comes every ~4.5k cycles instead of every ~9.1k,
+After the first digit, a new result comes every 4,176 cycles instead of every ~9.1k,
 because the tail of one image runs at the same time as the convolutions of the next.

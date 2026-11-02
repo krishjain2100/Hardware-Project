@@ -12,6 +12,7 @@ module tb_lenet_stream #(
     localparam int G1=(6+P-1)/P, PC1=(6+G1-1)/G1;
     localparam int G2=(16+P-1)/P, PC2=(16+G2-1)/G2;
     localparam int P1R=196*G1, P2R=25*G2;
+    localparam int P1AW=(P1R>1)?$clog2(P1R):1;
     logic clk=0,reset=1,start=0,in_group_we=0;
     always #5 clk=~clk;
     logic [IAW-1:0] in_group_addr=0;
@@ -33,6 +34,25 @@ module tb_lenet_stream #(
     integer min_gap=2147483647,max_gap=0, max_active=0, cross_overlap=0;
     integer c1_first=0,c1_end=0,c2_first=0,c2_end=0,c3_first=0,c3_end=0,f1_first=0,f1_end=0,f2_first=0;
     bit checking=0;
+    wire c2_guard = dut.conv2.stream_guard;
+    wire [P1AW:0] c2_committed = dut.c2_committed;
+    wire c2_waiting = dut.c2_running && c2_guard &&
+                      !dut.conv2.g_line_buf.u_line_buf.ready &&
+                      !dut.conv2.g_line_buf.u_line_buf.pixel_valid &&
+                      !dut.conv2.g_line_buf.u_line_buf.is_padding &&
+                      !dut.conv2.g_line_buf.u_line_buf.read_pending &&
+                      ({1'b0, dut.c2_row_addr} >= c2_committed);
+    wire c2_working = dut.c2_running && !c2_waiting;
+    wire signed [31:0] logit_0 = dut.logits_flat[  0 +: 32];
+    wire signed [31:0] logit_1 = dut.logits_flat[ 32 +: 32];
+    wire signed [31:0] logit_2 = dut.logits_flat[ 64 +: 32];
+    wire signed [31:0] logit_3 = dut.logits_flat[ 96 +: 32];
+    wire signed [31:0] logit_4 = dut.logits_flat[128 +: 32];
+    wire signed [31:0] logit_5 = dut.logits_flat[160 +: 32];
+    wire signed [31:0] logit_6 = dut.logits_flat[192 +: 32];
+    wire signed [31:0] logit_7 = dut.logits_flat[224 +: 32];
+    wire signed [31:0] logit_8 = dut.logits_flat[256 +: 32];
+    wire signed [31:0] logit_9 = dut.logits_flat[288 +: 32];
     // Focused stream trace for the demo sweep; no activation or ROM arrays.
     initial begin : demo_wave
         reg [1023:0] wave_file;
@@ -42,8 +62,11 @@ module tb_lenet_stream #(
                       result_valid, result_ready, result_id, ticks,
                       accepted, received, out_group_addr, out_group_data,
                       out_group_mask, pred_group_addr, pred_group_lane,
-                      dut.c1_busy, dut.c2_busy, dut.c3_busy,
-                      dut.fc1_busy, dut.fc2_busy, dut.c1_bank, dut.c2_bank);
+                      dut.c1_busy, dut.c2_busy, c2_guard, c2_committed,
+                      c2_waiting, c2_working,
+                      dut.c3_busy, dut.fc1_busy, dut.fc2_busy, dut.c1_bank, dut.c2_bank,
+                      dut.logits_valid, logit_0, logit_1, logit_2, logit_3, logit_4,
+                      logit_5, logit_6, logit_7, logit_8, logit_9);
         end
     end
     lenet #(.P(P),.K_PAR(K_PAR),.C1_K_PAR(C1_K_PAR),.C2_K_PAR(C2_K_PAR),.C3_K_PAR(C3_K_PAR),
