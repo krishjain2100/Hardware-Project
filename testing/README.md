@@ -238,9 +238,9 @@ python3 testing/prepare_inputs.py --model lenet --case 2 --output /tmp/check-len
 bash /tmp/check-lenet-2/run_custom.sh
 ```
 
-The generated `run_custom.sh` supplies `REFERENCES="$PWD"`, enabling numerical checks against that temporary copy's reference tensors. This requires Python only during local preparation. It leaves `submission/` free of saved outputs.
+The generated `run_custom.sh` supplies `REFERENCES="$PWD"` to the **correctness** bench, enabling numerical checks against that temporary copy's reference tensors. Its `demo` mode still displays the hardware results and pipeline without loading reference arrays. Python is needed only during local preparation; `submission/` stays free of saved outputs.
 
-If you deliberately want those optional automatic checks in Vivado too, copy the prepared package outside your submission folder, use its testbench/default input, and set both `ROOT` and `REFERENCE_ROOT` to that prepared package's absolute location. For example, a prepared copy at `/home/cs5240045/check-lenet-2` uses that value for both parameters. Do not ship this generated reference copy as part of the submission.
+If you deliberately want those optional automatic checks in Vivado too, copy the prepared package outside your submission folder, use its **correctness testbench** with the default input, and set both `ROOT` and `REFERENCE_ROOT` to that prepared package's absolute location. For example, a prepared copy at `/home/cs5240045/check-lenet-2` uses that value for both parameters. Do not ship this generated reference copy as part of the submission.
 
 To check the bundled input against a separately generated reference package using the shell:
 
@@ -259,7 +259,7 @@ To show only one original layout in Vivado, delete all entries from the Wave win
 
 For the compact original `lenet_result.gtkw` view, add exactly these 21 objects from `tb_demo_lenet`: `clk`, `tail_state`, `fc2_we`, `fc2_addr`, `logit[0].value` through `logit[9].value`, `best_class`, `result_valid`, `result_id`, `pred`, `golden_pred`, `true_label`, and `correct`. The original `lenet_pipeline.gtkw` intentionally contains 44 signals; select that larger set only when showing pipeline overlap. `golden_pred` is meaningful when an external reference package is enabled.
 
-If `exp_p1`, `exp_p2`, `exp_c3`, `exp_fc1`, or `exp_logit` appears red/X in Vivado, remove it from the Wave list. These are optional checker arrays; with the default `REFERENCE_ROOT=""`, no saved Python outputs are loaded into them. They do not feed the accelerator, and they are not in the original GTKWave result view. The hardware result and logits remain valid for local Python comparison.
+The LeNet **demo** bench no longer declares `exp_p1`, `exp_p2`, `exp_c3`, `exp_fc1`, or `exp_logit`. If Vivado still shows those old red/X signals, **Relaunch Simulation** to recompile the changed testbench, then remove the old entries from Wave. The separate correctness bench retains optional checker arrays; with `REFERENCE_ROOT=""`, they are unloaded and should not be added to Wave. Neither set feeds the accelerator.
 
 For a compact LeNet view, add `clk`, `start`, `result_valid`, `result_id`, `pred`, `true_label`, and `correct`. Add `c1_busy`, `c2_busy`, `c3_busy`, `fc1_busy`, `fc2_busy` for pipeline activity. Add each `logit[n].value` only if showing logits, displayed as signed decimal.
 

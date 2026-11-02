@@ -2,14 +2,13 @@
 `include "lenet_params.svh"
 
 // demo: trained LeNet-5 on MNIST (lenet, P=8, conv K_PAR 5/8/3).
-// streams NUM_IMG real test digits and checks every stage against the
-// python integer model as it is written: Pool1, Pool2, Conv3, FC1, logits
-// and the predicted class.
+// Streams NUM_IMG test digits through the pipeline and displays their logits.
+// The separate correctness bench accepts optional Python reference data.
 module tb_demo_lenet;
     // Vivado: comment ROOT="." and uncomment the absolute VM path below.
     parameter ROOT = ".";
     // parameter ROOT = "/home/cs5240045/submission";
-    // Optional external reference package; empty means print outputs for local comparison.
+    // Accepted for runner compatibility; numerical checks use tb_correctness_2.
     parameter REFERENCE_ROOT = "";
     // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
     parameter INPUT_FILE = {ROM, "/lenet_input.hex"}; // original batch
@@ -20,16 +19,14 @@ module tb_demo_lenet;
     parameter int NUM_IMG = 4;
     parameter int IMAGE_SLOTS = 3;
     parameter ROM = {ROOT, "/02_LeNet_MNIST/HDL/mem/p8_k5_8_3"};
-    parameter REFERENCE_DIR = {REFERENCE_ROOT, "/02_LeNet_MNIST/HDL/mem/p8_k5_8_3"};
     // Set to 0 for Vivado's native Wave window; it does not need a VCD/FST dump.
     parameter bit DUMP_WAVES = 1;
 
-    localparam bit CHECK_REFERENCE = REFERENCE_ROOT != "";
     localparam int INPUT_CASE =
         INPUT_FILE == ({ROOT, "/inputs/lenet/case_1.hex"}) ? 1 :
         INPUT_FILE == ({ROOT, "/inputs/lenet/case_2.hex"}) ? 2 :
         INPUT_FILE == ({ROOT, "/inputs/lenet/case_3.hex"}) ? 3 :
-        0; // custom/default file uses the supplied reference directory
+        0; // custom/default input file
     localparam int P = 8, IG = `CNN_IN_DEPTH / P, IAW = $clog2(IG);
     localparam int P1R = 14*14, P2R = 5*5*2, C3G = 15, F1G = 11, F2G = 2;
 
@@ -54,14 +51,8 @@ module tb_demo_lenet;
         .FC2_W_FILE({ROM, "/tb_fc2_weights.hex"}), .FC2_B_FILE({ROM, "/tb_fc2_bias.hex"})
     ) dut (.*);
 
-    // trained data from python/weight_gen/gen_cnn_demo_vectors.py
+    // Input batch and dataset labels. Model outputs are computed by the DUT.
     logic [P*8-1:0] image [0:NUM_IMG*IG-1];
-    logic [6*8-1:0] exp_p1 [0:NUM_IMG*P1R-1];
-    logic [8*8-1:0] exp_p2 [0:NUM_IMG*P2R-1];
-    logic signed [7:0] exp_c3 [0:NUM_IMG*120-1];
-    logic signed [7:0] exp_fc1 [0:NUM_IMG*84-1];
-    logic signed [31:0] exp_logit [0:NUM_IMG*10-1];
-    logic [7:0] exp_pred [0:NUM_IMG-1];
     logic [7:0] label [0:NUM_IMG-1];
 
     // readable copies of internal signals for the waveform
@@ -119,32 +110,25 @@ module tb_demo_lenet;
     logic [3:0] pred = 0, true_label = 0, golden_pred = 0;
     logic correct = 0;
 
-    // checkers: each stream is written in image order, so a running count
-    // gives the image and the expected address
+    // Count stage writes and check that pooled output addresses stay ordered.
     int p1_n = 0, p2_n = 0, c3_n = 0, f1_n = 0, f2_n = 0;
     int p1_bad = 0, p2_bad = 0, c3_bad = 0, fc1_bad = 0, logit_bad = 0, errors = 0;
     always @(posedge clk) if (!reset) begin
         if (dut.p1_we) begin
-            if (CHECK_REFERENCE && (dut.pool1_addr !== p1_n % P1R || dut.p1_in !== exp_p1[p1_n])) p1_bad++;
+            if (dut.pool1_addr !== p1_n % P1R) p1_bad++;
             p1_n++;
         end
         if (dut.p2_we) begin
-            if (CHECK_REFERENCE && (dut.pool2_addr !== p2_n % P2R || dut.p2_in !== exp_p2[p2_n])) p2_bad++;
+            if (dut.pool2_addr !== p2_n % P2R) p2_bad++;
             p2_n++;
         end
         if (dut.c3_pp_valid) begin
-            for (int l = 0; l < 8; l++)
-                if (CHECK_REFERENCE && (dut.c3_relu_data[l] !== exp_c3[(c3_n / C3G)*120 + dut.c3_pp_addr*8 + l])) c3_bad++;
             c3_n++;
         end
         if (dut.fc1_we) begin
-            for (int l = 0; l < 8; l++) if (dut.fc1_mask[l])
-                if (CHECK_REFERENCE && (dut.fc1_data[l] !== exp_fc1[(f1_n / F1G)*84 + dut.fc1_addr*8 + l])) fc1_bad++;
             f1_n++;
         end
         if (dut.fc2_we) begin
-            for (int l = 0; l < 5; l++) if (dut.fc2_mask[l])
-                if (CHECK_REFERENCE && (dut.fc2_raw[l] !== exp_logit[(f2_n / F2G)*10 + dut.fc2_addr*5 + l])) logit_bad++;
             f2_n++;
         end
     end
@@ -225,12 +209,6 @@ module tb_demo_lenet;
         end
         $timeformat(-9, 0, " ns", 0);
         $readmemh(INPUT_FILE, image);
-        if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR, "/lenet_pool1.hex"}, exp_p1);
-        if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR, "/lenet_pool2.hex"}, exp_p2);
-        if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR, "/lenet_c3.hex"}, exp_c3);
-        if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR, "/lenet_fc1.hex"}, exp_fc1);
-        if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR, "/lenet_logits.hex"}, exp_logit);
-        if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR, "/lenet_pred.hex"}, exp_pred);
         $readmemh({ROM, "/lenet_label.hex"}, label);
         if (INPUT_CASE != 0) begin
             for (int j=0;j<1;j++) label[j]=label[INPUT_CASE-1];
@@ -270,17 +248,13 @@ module tb_demo_lenet;
                     for (int l = 0; l < P; l++) if (g*P + l < 10) got[g*P + l] = out_group_data[l];
                 end
                 out_group_addr = 0;
-                for (int c = 0; c < 10; c++) if (CHECK_REFERENCE && (got[c] !== exp_logit[n*10 + c])) begin
-                    $display("  ERROR image %0d logit %0d = %0d, expected %0d", n, c, got[c], exp_logit[n*10 + c]);
-                    errors++;
-                end
                 pred = pred_group_addr*P + $clog2(pred_group_lane);
-                if (result_id !== n || (CHECK_REFERENCE && pred !== exp_pred[n])) begin
-                    $display("  ERROR image %0d: result_id %0d, class %0d, expected %0d", n, result_id, pred, exp_pred[n]);
+                if (result_id !== n) begin
+                    $display("  ERROR image %0d: result_id %0d", n, result_id);
                     errors++;
                 end
                 true_label = label[n];
-                golden_pred = CHECK_REFERENCE ? exp_pred[n] : 0;
+                golden_pred = 0; // retained for the original GTKWave layout
                 correct = (pred == label[n]);
                 if (correct) n_correct++;
                 $display("  image %0d: done at cycle %0d (t=%0t), predicted %0d, label %0d, %s",
@@ -295,17 +269,14 @@ module tb_demo_lenet;
         join
         repeat (5) @(negedge clk);
 
-        errors += p1_bad + p2_bad + c3_bad + fc1_bad + logit_bad;
+        errors += p1_bad + p2_bad;
         if (p1_n != NUM_IMG*P1R || p2_n != NUM_IMG*P2R || c3_n != NUM_IMG*C3G || f1_n != NUM_IMG*F1G) begin
             $display("  ERROR missing writes: pool1 %0d pool2 %0d conv3 %0d fc1 %0d", p1_n, p2_n, c3_n, f1_n);
             errors++;
         end
-        if (CHECK_REFERENCE) $display("mismatches vs python: pool1 %0d/%0d rows, pool2 %0d/%0d rows, conv3 %0d, fc1 %0d, logits %0d",
-                 p1_bad, p1_n, p2_bad, p2_n, c3_bad, fc1_bad, logit_bad);
         $display("%0d/%0d images classified correctly, %0d cycles for %0d images", n_correct, NUM_IMG,
                  cycles - first_start, NUM_IMG);
-        if (errors == 0 && CHECK_REFERENCE) $display("PASS lenet P=%0d, %0d images", P, NUM_IMG);
-        else if (errors != 0) $fatal(1,"FAIL lenet: %0d errors", errors);
+        if (errors != 0) $fatal(1,"FAIL lenet: %0d stream errors", errors);
         $display("HDL_OUTPUT_READY: compare printed logits/tokens with local Python");
         $finish;
     end
