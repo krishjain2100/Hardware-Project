@@ -28,6 +28,8 @@ parameter INPUT_FILE = {ROOT, "/inputs/lenet/case_2.hex"};
 
 Leave `NUM_IMG=4`: trained LeNet sends the chosen first digit, followed by the fixed digits **2, 1, 0**. The three choices therefore run `[7,2,1,0]`, `[2,2,1,0]` and `[1,2,1,0]`. They use the existing pipelined design and `IMAGE_SLOTS=3`. MLP, audio and the synthetic sweep repeat the selected input four times. The original default input paths still select the original batches.
 
+In Vivado, use **Run All** to reach the testbench's `$finish`. If using **Run For** instead, enter **250 µs** from time zero for LeNet. A completed local P=8 run produced its first image result near 93 µs and its fourth near 218 µs; the exact time can shift slightly with simulator scheduling. Advancing by 10 µs at a time stops long before all four results.
+
 The actual trained weights are already included as HDL memories. A PNG is an input image, not a weight file. Vivado reads the HEX/MEM weights through the DUT's file parameters; it does not load a `.pt`/`.pth` checkpoint.
 
 ## Which testbench to open
@@ -251,7 +253,13 @@ References must be generated for the same model, input batch, weights and P/K co
 
 ## Keep the Vivado waveform small
 
-`$dumpvars` controls VCD/FST dumps; Vivado's native Wave window has a separate signal selection. Delete unwanted entries from that window, then add only the individual signals you want from Objects. Do not add the whole testbench scope. After selecting signals, restart and run again to capture their history from time zero. For LeNet's native Vivado waveform, set `DUMP_WAVES=0` to suppress its separate VCD file.
+The original GTKWave layouts are in `system_verilog/demo/gtkw/`. The demo testbenches' `$dumpvars` lists match those layouts for exported VCD/FST files. **Vivado adds top-level testbench objects to its own Wave window by default**, so that window can show many more signals than the GTKWave layout. `$dumpvars` cannot remove those Vivado entries.
+
+To show only one original layout in Vivado, delete all entries from the Wave window's signal-name pane, select the demo testbench in **Scopes**, and add the individual signals from **Objects**. Do not add the whole scope. After selecting them, use **File → Simulation Waveform → Save Configuration As** to keep this selection in the Vivado project, then Restart and Run All to capture their history from time zero. For LeNet's native Vivado waveform, set `DUMP_WAVES=0` to suppress its separate VCD file.
+
+For the compact original `lenet_result.gtkw` view, add exactly these 21 objects from `tb_demo_lenet`: `clk`, `tail_state`, `fc2_we`, `fc2_addr`, `logit[0].value` through `logit[9].value`, `best_class`, `result_valid`, `result_id`, `pred`, `golden_pred`, `true_label`, and `correct`. The original `lenet_pipeline.gtkw` intentionally contains 44 signals; select that larger set only when showing pipeline overlap. `golden_pred` is meaningful when an external reference package is enabled.
+
+If `exp_p1`, `exp_p2`, `exp_c3`, `exp_fc1`, or `exp_logit` appears red/X in Vivado, remove it from the Wave list. These are optional checker arrays; with the default `REFERENCE_ROOT=""`, no saved Python outputs are loaded into them. They do not feed the accelerator, and they are not in the original GTKWave result view. The hardware result and logits remain valid for local Python comparison.
 
 For a compact LeNet view, add `clk`, `start`, `result_valid`, `result_id`, `pred`, `true_label`, and `correct`. Add `c1_busy`, `c2_busy`, `c3_busy`, `fc1_busy`, `fc2_busy` for pipeline activity. Add each `logit[n].value` only if showing logits, displayed as signed decimal.
 
