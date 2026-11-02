@@ -62,7 +62,7 @@ module unified_accelerator_top #(
     output logic [P-1:0]                  out_logits_mask,
 
     // ── Generative Outputs (GPT TinyStories) ────────────────────────────────
-    output logic [15:0]                   gen_token_ids [0:31],
+    output logic [31:0][15:0]             gen_token_ids,
     output logic [15:0]                   gen_tokens_count,
     output logic [15:0]                   last_gen_token,
 
@@ -121,7 +121,7 @@ module unified_accelerator_top #(
     logic                      bert_pred;
     logic signed [31:0]        bert_pos, bert_neg;
 
-    logic [8:0]                gpt_gen_tokens [0:31];
+    wire [8:0]                 gpt_gen_tokens [0:31];
     logic [15:0]               gpt_tokens_count, gpt_last_token;
     logic [63:0]               gpt_cycles;
 
@@ -439,6 +439,11 @@ module unified_accelerator_top #(
 
     assign busy = (wrap_state != WRAP_IDLE) || cnn_stream_busy;
 
+    for (genvar token = 0; token < 32; token++) begin : g_gpt_output
+        assign gen_token_ids[token] = (active_model == MODEL_GPT)
+                                    ? {7'd0, gpt_gen_tokens[token]} : 16'd0;
+    end
+
     // -------------------------------------------------------------------------
     // Output Result Multiplexer & Argmax Decoding
     // -------------------------------------------------------------------------
@@ -446,7 +451,6 @@ module unified_accelerator_top #(
         out_logits = '0;
         out_logits_mask = '0;
         pred_class = 16'd0;
-        for (int i = 0; i < 32; i++) gen_token_ids[i] = 16'd0;
         gen_tokens_count = 16'd0;
         last_gen_token   = 16'd0;
 
@@ -488,7 +492,6 @@ module unified_accelerator_top #(
             end
 
             MODEL_GPT: begin
-                for (int i = 0; i < 32; i++) gen_token_ids[i] = {7'd0, gpt_gen_tokens[i]};
                 gen_tokens_count = gpt_tokens_count;
                 last_gen_token   = gpt_last_token;
                 pred_class       = gpt_last_token;

@@ -36,7 +36,7 @@ module tb_unified_accelerator;
     logic [15:0] pred_class;
     logic signed [P-1:0][31:0] out_logits;
     logic [P-1:0] out_logits_mask;
-    logic [15:0] gen_token_ids [0:31];
+    logic [31:0][15:0] gen_token_ids;
     logic [15:0] gen_tokens_count;
     logic [15:0] last_gen_token;
     logic [63:0] total_cycles;
