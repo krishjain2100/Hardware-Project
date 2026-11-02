@@ -190,7 +190,12 @@ def prepare(args, root):
         torch.set_num_threads(1)
         model = module(folder / 'Python/model.py', 'audio_model')
         preprocess = module(folder / 'Python/preprocess_audio.py', 'audio_preprocess').preprocess
-        wav = args.wav or SOURCE / FOLDERS[2] / model.SAMPLES[args.case - 1]
+        case3_samples = [model.SAMPLES[1],
+                         'Miscellaneous/clips/right/7192fddc_nohash_1.wav',
+                         'Miscellaneous/clips/stop/b83c1acf_nohash_2.wav',
+                         'Miscellaneous/clips/go/7192fddc_nohash_1.wav']
+        wav = args.wav or SOURCE / FOLDERS[2] / (
+            case3_samples[0] if args.case == 3 else model.SAMPLES[args.case - 1])
         x = preprocess(wav)
         mem = unified / 'audio_p8' if args.unified else folder / 'HDL/mem/p8'
         weights = {'shifts': np.array(model.SHIFTS)}
@@ -213,6 +218,10 @@ def prepare(args, root):
             batch = [x, *(clips[i] for i in fixed_ids)]
             sample_paths = ['Miscellaneous/custom.wav', *(model.SAMPLES[i] for i in fixed_ids)]
             shutil.copyfile(wav, folder / 'Miscellaneous/custom.wav')
+        elif args.case == 3:
+            original = SOURCE / 'inputs/audio/case_3.hex'
+            batch = list(read(original, 8).reshape(4, 496)[:, :490].reshape(4, 49, 10))
+            sample_paths = case3_samples
         else:
             original = SOURCE / 'inputs/audio/case_1.hex'
             clips = read(original, 8).reshape(4, 496)[:, :490].reshape(4, 49, 10)
