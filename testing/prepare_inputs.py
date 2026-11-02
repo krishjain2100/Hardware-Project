@@ -319,7 +319,11 @@ def main():
     extra = (f'+MODEL={args.model}' if args.unified else '+kv=0' if args.variant == 'gpt-no-kv'
              else '+cls_off' if args.variant == 'bert-no-cls' else '')
     runner = root / 'run.sh'
-    s = runner.read_text()
+    # CLI runners stay in testing/, not in the GUI submission. A generated
+    # temporary test copy gets its own runner for optional local validation.
+    s = (REPO / 'testing/scripts/run.sh').read_text()
+    s = s.replace('cd "${SUBMISSION_ROOT:-$(dirname "$0")/../../submission}"',
+                  'cd "$(dirname "$0")"')
     marker = '"${wave[@]}" >'
     if s.count(marker) != 1:
         raise ValueError('Cannot identify simulation invocation')
@@ -329,6 +333,8 @@ def main():
         # adding the same independent CLS/logit assertions as the current bench.
         shutil.copytree(REPO / 'system_verilog/demo/rtl_before', root / 'historical_bert')
         tb = (REPO / 'system_verilog/demo/tb/tb_demo_bert_before.sv').read_text()
+        tb = tb.replace('module tb_demo_bert_before #(\n',
+                        'module tb_demo_bert_before #(\n    parameter REFERENCE_ROOT = "",\n')
         tb = tb.replace('= `BERT_MEM_DIR', '= "04_BERT_SST2/HDL/mem/p16"')
         checks = '''begin
             logic signed [7:0] golden_cls [0:D_MODEL-1];
@@ -341,6 +347,7 @@ def main():
                 || prediction !== (golden_logits[1] > golden_logits[0])) $fatal(1,"BERT output mismatch");
             $display("PASS: FULL BERT historical RTL matches Python");
         end
+        $display("HDL_OUTPUT_READY: external references checked");
         $finish;'''
         tb = tb.replace('$finish;', checks)
         for mode, top in [('correctness', 'tb_correctness_4'), ('demo', 'tb_bert_encoder_top')]:
@@ -351,7 +358,7 @@ def main():
     runner.write_text(s)
     number = 7 if args.unified else MODELS.index(args.model) + 1
     (root / 'run_custom.sh').write_text('#!/usr/bin/env bash\nset -euo pipefail\ncd "$(dirname "$0")"\n'
-                                      f'bash run.sh "${{1:-correctness}}" {number}\n')
+                                      f'REFERENCES="$PWD" bash run.sh "${{1:-correctness}}" {number}\n')
     print(f'Prepared {root}\nRun: bash {root}/run_custom.sh\nOptional waveform: bash {root}/run_custom.sh demo')
 
 

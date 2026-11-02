@@ -1,6 +1,6 @@
 # COL-8085 inference accelerator
 
-This package contains the HDL, Python model definitions and inference code, memory initialization files, top-level testbenches, and execution scripts. Original project files were copied, not moved. The report is submitted separately.
+This package contains the HDL, Python model definitions and inference code, memory initialization files, top-level testbenches, and ready-made input HEX files. Original project files were copied, not moved. The report is submitted separately.
 
 ## Design hierarchy
 
@@ -15,7 +15,7 @@ This package contains the HDL, Python model definitions and inference code, memo
 
 The transformer blocks contain MHSA, attention, FFN, residual addition and normalization. Shared RTL and architecture headers are in `common/HDL/`. Shared Python memory loaders and inference helpers are in `common/Python/`.
 
-Each workload folder contains Python inference sources, HDL memories, and separate `HDL/tb/demo/` and `HDL/tb/correctness/` top testbenches. Model implementations are reused by the LeNet parameter comparison and unified wrapper. Keep the complete directory structure together. The shell runner selects HDL sources directly; no compiler file-list files are needed.
+Each workload folder contains Python inference sources, HDL memories, and separate `HDL/tb/demo/` and `HDL/tb/correctness/` top testbenches. Model implementations are reused by the LeNet parameter comparison and unified wrapper. Keep the complete directory structure together. Add the HDL sources directly to Vivado; no compiler file-list files are needed.
 
 ## HDL and tools
 
@@ -26,38 +26,25 @@ All HDL is hand-written SystemVerilog, compiled in IEEE 1800-2012 mode. HLS was 
 - Python validation: Python 3.12.3, NumPy 2.4.6 and PyTorch 2.14.1+cpu. Only audio inference requires PyTorch.
 - Earlier project synthesis: Vivado 2022.1. Package validation is behavioral simulation; it does not establish new FPGA area or timing results.
 
-## Running
+## Running in Vivado GUI
 
-From the package root:
+Add `common/HDL/rtl/*.sv` and the workload `HDL/rtl/*.sv` files as design sources, including the individual model tops when simulating the unified accelerator. Add `common/HDL/include` to the Verilog include search path. Add one top-level testbench from `HDL/tb/demo/` or `HDL/tb/correctness/` as a simulation source and select it as the simulation top.
 
-```bash
-bash run_correctness.sh          # run the correctness testbenches
-bash run_demo.sh                 # run the demo testbenches
-PYTHON=python3 bash run_python.sh
-```
+At the top of the testbench, set `ROOT` to the absolute package location. Comment out the default `INPUT_FILE` line and uncomment one supplied input choice; leave exactly one ROOT and one INPUT_FILE declaration active. Keep `REFERENCE_ROOT=""` for the normal workflow. Weight paths follow ROOT automatically. Select Run Behavioral Simulation, then Run All. Relaunch after editing parameters.
 
-Each workload folder also has its own `run_demo.sh` and `run_correctness.sh` for running that workload individually. The scripts locate the package root automatically.
+Ready-made input HEX files are under `inputs/`. Source images, WAV clips and text/token prompts remain under `Miscellaneous/` for reference. Model weights remain in `HDL/mem/`. No Python, image conversion, downloads, shell runner or Tcl script is required on the Vivado machine.
 
-### Preparing another input
+LeNet's choices select the first digit and keep the next three digits fixed. The unified bench's five commented paths select the corresponding engine automatically; its default empty INPUT_FILE runs the original five inputs. The sweep's choices select inputs packed for P; choose its weight directory and P/K parameters together.
 
-`prepare_inputs.py` is included and works from this package alone. It uses the supplied weights, converts your input, and generates matching expected outputs in a new copy of the package. It does not train or generate new model weights. Python preparation needs NumPy, Pillow for images, and PyTorch for audio.
+## Comparing with Python locally
 
-```bash
-python3 prepare_inputs.py --model lenet --image /path/to/digit.png --output /tmp/lenet-test
-bash /tmp/lenet-test/run_custom.sh
-```
+Saved expected outputs are not included. Run the corresponding `Python/inference.py --case 1`, `2` or `3` on a local machine with Python and NumPy; audio also requires PyTorch. It computes logits/token IDs from the supplied input memories and model weights. Compare every printed output with the corresponding HDL run. With no case argument, it uses the original input.
 
-Use `--model mlp|lenet|audio|bert|gpt|sweep` and `--case 1`, `2`, or `3` for the supplied choices. For your own inputs, use `--image`, `--wav`, `--text-file`, or `--tokens-file` with the corresponding model. Add `--unified` to prepare one of the five models for the unified wrapper. LeNet places the selected image first and keeps the other three images fixed. The output directory must be new and outside the source package/repository.
+Unified inference accepts `--model mlp|lenet|audio|bert|gpt --case 1`. The sweep accepts `--config` for the selected P/K combination. BERT's matching vocabulary is retained in Miscellaneous; GPT uses token-ID prompts because its matching word vocabulary is not bundled.
 
-For Vivado, use the prepared copy and set the testbench's memory paths to absolute paths accessible to Vivado. LeNet uses `ROM` for weights, `INPUT_FILE` for pixels, and `REFERENCE_DIR` for expected outputs; the other standalone benches use `INPUT_DIR` for inputs/reference files and their existing weight-path parameters. Relaunch after changing paths. `run_custom.sh demo` optionally generates a waveform through Icarus.
+Demo benches print inference results and expose focused waveforms. Correctness benches retain runtime checks, including streaming stalls/reset where implemented. Without external references, completion is reported as HDL_OUTPUT_READY, not a claim of agreement with Python. Optional automatic numerical checking is enabled by setting REFERENCE_ROOT to a separately generated reference package for the same input and configuration. Such reference outputs are kept outside this submission.
 
-BERT's matching word vocabulary is included in `Miscellaneous/vocab.json` for text preparation. GPT accepts six decimal token IDs from its 512-token vocabulary; the matching GPT word vocabulary is not bundled. The optional historical BERT comparison is available only when the full repository is present; current-model input preparation needs only this package.
-
-HDL simulation uses only the bundled memories and needs no Python, training, downloads or checkpoints. Python inference loads the HDL memories and compares its results with the included golden tensors. The audio inference script also preprocesses the four supplied WAV clips. MLP/audio calibration constants are defined directly in their Python models and matching HDL settings.
-
-Demo benches are self-checking. The shell demo runners produce FST waveforms; Vivado provides its native Wave window for GUI simulation. Correctness benches suppress dumping; audio streaming and the LeNet parameter tests additionally exercise stalls and reset cancellation. The standalone GPT bench retains the existing Icarus workaround of reading DUT token storage hierarchically; the unified bench checks the propagated wrapper token outputs.
-
-Generated files go under `results/`. `OUTPUT_DIR` changes that location; `SIM_TIMEOUT` sets the per-simulation timeout in seconds (default 1800). The runner fails on compilation/simulation errors, missing PASS banners, memory-loading warnings and timeouts. Generated waveforms, executables, logs and viewer presets are not included in this package.
+The full repository's `testing/README.md` documents the exact paths and local comparison commands. `testing/prepare_inputs.py` can prepare new inputs locally, and `testing/scripts/` contains optional local shell runners; these are outside the submission. Keep generated Vivado projects, logs, waveforms and Python caches outside the submitted package. Vivado's Wave window has its own signal selection; add only the presentation signals you want.
 
 ## Archive name
 

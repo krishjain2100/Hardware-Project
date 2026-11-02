@@ -18,6 +18,7 @@
 `include "mlp_params.svh"
 
 module unified_accelerator_top #(
+    parameter ROOT = ".",
     parameter int P = 8,
     // BERT and GPT lanes, independent of the P-wide bus: tokens reach them through registers
     parameter int TRANSFORMER_P = 16,
@@ -153,9 +154,9 @@ module unified_accelerator_top #(
     // -------------------------------------------------------------------------
     // mlp_net defaults to the P=16 tables; the runner repacks them for this P.
     mlp_net #(.P(P),
-        .L0_W_FILE("07_Unified_Accelerator/HDL/mem/mlp_p8/l0_weights.hex"), .L0_B_FILE("07_Unified_Accelerator/HDL/mem/mlp_p8/l0_bias.hex"),
-        .L1_W_FILE("07_Unified_Accelerator/HDL/mem/mlp_p8/l1_weights.hex"), .L1_B_FILE("07_Unified_Accelerator/HDL/mem/mlp_p8/l1_bias.hex"),
-        .L2_W_FILE("07_Unified_Accelerator/HDL/mem/mlp_p8/l2_weights.hex"), .L2_B_FILE("07_Unified_Accelerator/HDL/mem/mlp_p8/l2_bias.hex")
+        .L0_W_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/mlp_p8/l0_weights.hex"}), .L0_B_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/mlp_p8/l0_bias.hex"}),
+        .L1_W_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/mlp_p8/l1_weights.hex"}), .L1_B_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/mlp_p8/l1_bias.hex"}),
+        .L2_W_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/mlp_p8/l2_weights.hex"}), .L2_B_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/mlp_p8/l2_bias.hex"})
     ) u_mlp (
         .clk(clk), .reset(reset),
         .start(mlp_start),
@@ -175,11 +176,11 @@ module unified_accelerator_top #(
     // The runner generates these tables for this P.
     // -------------------------------------------------------------------------
     lenet #(.P(P),.IMAGE_SLOTS(LENET_IMAGE_SLOTS),.OUTPUT_BACKPRESSURE(1'b1),
-        .C1_W_FILE("07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_c1_weights.hex"), .C1_B_FILE("07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_c1_bias.hex"),
-        .C2_W_FILE("07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_c2_weights.hex"), .C2_B_FILE("07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_c2_bias.hex"),
-        .C3_W_FILE("07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_c3_weights.hex"), .C3_B_FILE("07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_c3_bias.hex"),
-        .FC1_W_FILE("07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_fc1_weights.hex"), .FC1_B_FILE("07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_fc1_bias.hex"),
-        .FC2_W_FILE("07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_fc2_weights.hex"), .FC2_B_FILE("07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_fc2_bias.hex")
+        .C1_W_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_c1_weights.hex"}), .C1_B_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_c1_bias.hex"}),
+        .C2_W_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_c2_weights.hex"}), .C2_B_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_c2_bias.hex"}),
+        .C3_W_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_c3_weights.hex"}), .C3_B_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_c3_bias.hex"}),
+        .FC1_W_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_fc1_weights.hex"}), .FC1_B_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_fc1_bias.hex"}),
+        .FC2_W_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_fc2_weights.hex"}), .FC2_B_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/lenet_p8_k5/tb_fc2_bias.hex"})
     ) u_lenet (
         .clk(clk), .reset(reset),
         .start(lenet_start),
@@ -205,16 +206,16 @@ module unified_accelerator_top #(
         .OUTPUT_BACKPRESSURE(1'b1),.S0(AUDIO_S0),.S1(AUDIO_S1),.S2(AUDIO_S2),
         .S3(AUDIO_S3),.S4(AUDIO_S4),.S5(AUDIO_S5),.S6(AUDIO_S6),
         .S7(AUDIO_S7),.S8(AUDIO_S8),
-        .W0_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_w0.hex"), .B0_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_b0.hex"),
-        .W1_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_w1.hex"), .B1_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_b1.hex"),
-        .W2_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_w2.hex"), .B2_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_b2.hex"),
-        .W3_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_w3.hex"), .B3_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_b3.hex"),
-        .W4_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_w4.hex"), .B4_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_b4.hex"),
-        .W5_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_w5.hex"), .B5_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_b5.hex"),
-        .W6_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_w6.hex"), .B6_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_b6.hex"),
-        .W7_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_w7.hex"), .B7_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_b7.hex"),
-        .W8_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_w8.hex"), .B8_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_b8.hex"),
-        .WF_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_wf.hex"), .BF_FILE("07_Unified_Accelerator/HDL/mem/audio_p8/audio_bf.hex")
+        .W0_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_w0.hex"}), .B0_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_b0.hex"}),
+        .W1_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_w1.hex"}), .B1_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_b1.hex"}),
+        .W2_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_w2.hex"}), .B2_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_b2.hex"}),
+        .W3_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_w3.hex"}), .B3_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_b3.hex"}),
+        .W4_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_w4.hex"}), .B4_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_b4.hex"}),
+        .W5_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_w5.hex"}), .B5_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_b5.hex"}),
+        .W6_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_w6.hex"}), .B6_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_b6.hex"}),
+        .W7_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_w7.hex"}), .B7_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_b7.hex"}),
+        .W8_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_w8.hex"}), .B8_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_b8.hex"}),
+        .WF_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_wf.hex"}), .BF_FILE({ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8/audio_bf.hex"})
     ) u_audiocnn (
         .clk(clk), .reset(reset),
         .start(audio_start),
@@ -268,24 +269,24 @@ module unified_accelerator_top #(
     // -------------------------------------------------------------------------
     bert_encoder_top #(
         .P                   (TRANSFORMER_P),
-        .TOKEN_EMBED_FILE    ("04_BERT_SST2/HDL/mem/p16/token_embed.mem"),
-        .POS_EMBED_FILE      ("04_BERT_SST2/HDL/mem/p16/pos_embed.mem"),
-        .W_CLS_FILE          ("04_BERT_SST2/HDL/mem/p16/w_cls.mem"),
-        .B_CLS_FILE          ("04_BERT_SST2/HDL/mem/p16/b_cls.mem"),
-        .WQ_FILE             ("04_BERT_SST2/HDL/mem/p16/top_wq.mem"),
-        .WK_FILE             ("04_BERT_SST2/HDL/mem/p16/top_wk.mem"),
-        .WV_FILE             ("04_BERT_SST2/HDL/mem/p16/top_wv.mem"),
-        .WO_FILE             ("04_BERT_SST2/HDL/mem/p16/top_wo.mem"),
-        .LN1_GAMMA_FILE      ("04_BERT_SST2/HDL/mem/p16/top_ln1_gamma.mem"),
-        .LN1_BETA_FILE       ("04_BERT_SST2/HDL/mem/p16/top_ln1_beta.mem"),
-        .EMBED_LN_GAMMA_FILE ("04_BERT_SST2/HDL/mem/p16/top_embed_ln_gamma.mem"),
-        .EMBED_LN_BETA_FILE  ("04_BERT_SST2/HDL/mem/p16/top_embed_ln_beta.mem"),
-        .W1_FILE             ("04_BERT_SST2/HDL/mem/p16/top_w1.mem"),
-        .B1_FILE             ("04_BERT_SST2/HDL/mem/p16/top_b1.mem"),
-        .W2_FILE             ("04_BERT_SST2/HDL/mem/p16/top_w2.mem"),
-        .B2_FILE             ("04_BERT_SST2/HDL/mem/p16/top_b2.mem"),
-        .LN2_GAMMA_FILE      ("04_BERT_SST2/HDL/mem/p16/top_ln2_gamma.mem"),
-        .LN2_BETA_FILE       ("04_BERT_SST2/HDL/mem/p16/top_ln2_beta.mem")
+        .TOKEN_EMBED_FILE    ({ROOT, "/04_BERT_SST2/HDL/mem/p16/token_embed.mem"}),
+        .POS_EMBED_FILE      ({ROOT, "/04_BERT_SST2/HDL/mem/p16/pos_embed.mem"}),
+        .W_CLS_FILE          ({ROOT, "/04_BERT_SST2/HDL/mem/p16/w_cls.mem"}),
+        .B_CLS_FILE          ({ROOT, "/04_BERT_SST2/HDL/mem/p16/b_cls.mem"}),
+        .WQ_FILE             ({ROOT, "/04_BERT_SST2/HDL/mem/p16/top_wq.mem"}),
+        .WK_FILE             ({ROOT, "/04_BERT_SST2/HDL/mem/p16/top_wk.mem"}),
+        .WV_FILE             ({ROOT, "/04_BERT_SST2/HDL/mem/p16/top_wv.mem"}),
+        .WO_FILE             ({ROOT, "/04_BERT_SST2/HDL/mem/p16/top_wo.mem"}),
+        .LN1_GAMMA_FILE      ({ROOT, "/04_BERT_SST2/HDL/mem/p16/top_ln1_gamma.mem"}),
+        .LN1_BETA_FILE       ({ROOT, "/04_BERT_SST2/HDL/mem/p16/top_ln1_beta.mem"}),
+        .EMBED_LN_GAMMA_FILE ({ROOT, "/04_BERT_SST2/HDL/mem/p16/top_embed_ln_gamma.mem"}),
+        .EMBED_LN_BETA_FILE  ({ROOT, "/04_BERT_SST2/HDL/mem/p16/top_embed_ln_beta.mem"}),
+        .W1_FILE             ({ROOT, "/04_BERT_SST2/HDL/mem/p16/top_w1.mem"}),
+        .B1_FILE             ({ROOT, "/04_BERT_SST2/HDL/mem/p16/top_b1.mem"}),
+        .W2_FILE             ({ROOT, "/04_BERT_SST2/HDL/mem/p16/top_w2.mem"}),
+        .B2_FILE             ({ROOT, "/04_BERT_SST2/HDL/mem/p16/top_b2.mem"}),
+        .LN2_GAMMA_FILE      ({ROOT, "/04_BERT_SST2/HDL/mem/p16/top_ln2_gamma.mem"}),
+        .LN2_BETA_FILE       ({ROOT, "/04_BERT_SST2/HDL/mem/p16/top_ln2_beta.mem"})
     ) u_bert (
         .clk(clk), .reset(reset),
         .ap_start(bert_start),
@@ -304,24 +305,24 @@ module unified_accelerator_top #(
     // -------------------------------------------------------------------------
     gpt_decoder_top #(
         .P                   (TRANSFORMER_P),
-        .TOKEN_EMBED_FILE    ("05_GPT_TinyStories/HDL/mem/p16/token_embed.mem"),
-        .POS_EMBED_FILE      ("05_GPT_TinyStories/HDL/mem/p16/pos_embed.mem"),
-        .WQ_FILE             ("05_GPT_TinyStories/HDL/mem/p16/top_wq.mem"),
-        .WK_FILE             ("05_GPT_TinyStories/HDL/mem/p16/top_wk.mem"),
-        .WV_FILE             ("05_GPT_TinyStories/HDL/mem/p16/top_wv.mem"),
-        .WO_FILE             ("05_GPT_TinyStories/HDL/mem/p16/top_wo.mem"),
-        .LN1_GAMMA_FILE      ("05_GPT_TinyStories/HDL/mem/p16/top_ln1_gamma.mem"),
-        .LN1_BETA_FILE       ("05_GPT_TinyStories/HDL/mem/p16/top_ln1_beta.mem"),
-        .EMBED_LN_GAMMA_FILE ("05_GPT_TinyStories/HDL/mem/p16/top_embed_ln_gamma.mem"),
-        .EMBED_LN_BETA_FILE  ("05_GPT_TinyStories/HDL/mem/p16/top_embed_ln_beta.mem"),
-        .W1_FILE             ("05_GPT_TinyStories/HDL/mem/p16/top_w1.mem"),
-        .B1_FILE             ("05_GPT_TinyStories/HDL/mem/p16/top_b1.mem"),
-        .W2_FILE             ("05_GPT_TinyStories/HDL/mem/p16/top_w2.mem"),
-        .B2_FILE             ("05_GPT_TinyStories/HDL/mem/p16/top_b2.mem"),
-        .LN2_GAMMA_FILE      ("05_GPT_TinyStories/HDL/mem/p16/top_ln2_gamma.mem"),
-        .LN2_BETA_FILE       ("05_GPT_TinyStories/HDL/mem/p16/top_ln2_beta.mem"),
-        .W_LM_FILE           ("05_GPT_TinyStories/HDL/mem/p16/w_lm.mem"),
-        .B_LM_FILE           ("05_GPT_TinyStories/HDL/mem/p16/b_lm.mem")
+        .TOKEN_EMBED_FILE    ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/token_embed.mem"}),
+        .POS_EMBED_FILE      ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/pos_embed.mem"}),
+        .WQ_FILE             ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/top_wq.mem"}),
+        .WK_FILE             ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/top_wk.mem"}),
+        .WV_FILE             ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/top_wv.mem"}),
+        .WO_FILE             ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/top_wo.mem"}),
+        .LN1_GAMMA_FILE      ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/top_ln1_gamma.mem"}),
+        .LN1_BETA_FILE       ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/top_ln1_beta.mem"}),
+        .EMBED_LN_GAMMA_FILE ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/top_embed_ln_gamma.mem"}),
+        .EMBED_LN_BETA_FILE  ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/top_embed_ln_beta.mem"}),
+        .W1_FILE             ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/top_w1.mem"}),
+        .B1_FILE             ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/top_b1.mem"}),
+        .W2_FILE             ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/top_w2.mem"}),
+        .B2_FILE             ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/top_b2.mem"}),
+        .LN2_GAMMA_FILE      ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/top_ln2_gamma.mem"}),
+        .LN2_BETA_FILE       ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/top_ln2_beta.mem"}),
+        .W_LM_FILE           ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/w_lm.mem"}),
+        .B_LM_FILE           ({ROOT, "/05_GPT_TinyStories/HDL/mem/p16/b_lm.mem"})
     ) u_gpt (
         .clk(clk), .reset(reset),
         .start(gpt_start),

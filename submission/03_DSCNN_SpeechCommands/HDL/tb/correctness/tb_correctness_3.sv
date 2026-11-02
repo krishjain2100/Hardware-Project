@@ -1,5 +1,17 @@
 `timescale 1ns/1ps
 module tb_correctness_3 #(
+    // Vivado: comment ROOT="." and uncomment the absolute VM path below.
+    parameter ROOT = ".",
+    // parameter ROOT = "/home/cs5240045/submission",
+    // Optional external reference package; empty means print outputs for local comparison.
+    parameter REFERENCE_DIR = {REFERENCE_ROOT, "/03_DSCNN_SpeechCommands/HDL/mem/p8"},
+    parameter REFERENCE_ROOT = "",
+    // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
+    parameter INPUT_FILE = {INPUT_DIR,"/audio_input.hex"}, // original batch
+    // parameter INPUT_FILE = {ROOT, "/inputs/audio/case_1.hex"},
+    // parameter INPUT_FILE = {ROOT, "/inputs/audio/case_2.hex"},
+    // parameter INPUT_FILE = {ROOT, "/inputs/audio/case_3.hex"},
+
     parameter int P = 8,
     parameter int K_PAR = 16,
     parameter int IMAGE_SLOTS = 3,
@@ -7,9 +19,16 @@ module tb_correctness_3 #(
     parameter int STALL = 1,
     parameter int RESET_MID = 1,
     parameter int S0=10, S1=6, S2=7, S3=6, S4=7, S5=6, S6=7, S7=6, S8=7,
-    parameter ROM_DIR = "03_DSCNN_SpeechCommands/HDL/mem/p8",
+    parameter ROM_DIR = {ROOT, "/03_DSCNN_SpeechCommands/HDL/mem/p8"},
     parameter INPUT_DIR = ROM_DIR
 );
+    localparam bit CHECK_REFERENCE = REFERENCE_ROOT != "";
+    localparam int INPUT_CASE =
+        INPUT_FILE == ({ROOT, "/inputs/audio/case_1.hex"}) ? 1 :
+        INPUT_FILE == ({ROOT, "/inputs/audio/case_2.hex"}) ? 2 :
+        INPUT_FILE == ({ROOT, "/inputs/audio/case_3.hex"}) ? 3 :
+        0; // custom/default file uses the supplied reference directory
+
     localparam int INPUT_GROUPS = (490+P-1)/P;
     localparam int INPUT_AW = (INPUT_GROUPS>1) ? $clog2(INPUT_GROUPS) : 1;
     localparam int OUTPUT_GROUPS = (12+P-1)/P;
@@ -137,12 +156,12 @@ module tb_correctness_3 #(
 
         for (integer pix=0; pix<125; pix++)
             for (integer ch=0; ch<64; ch++) begin
-                if (dut.fmap_a[pix*FEATURE_GROUPS+ch/P][(ch%P)*8+:8] !==
-                    expected_feature[id*FEATURE_ROWS+pix*FEATURE_GROUPS+ch/P][(ch%P)*8+:8])
+                if (CHECK_REFERENCE && (dut.fmap_a[pix*FEATURE_GROUPS+ch/P][(ch%P)*8+:8] !==
+                    expected_feature[id*FEATURE_ROWS+pix*FEATURE_GROUPS+ch/P][(ch%P)*8+:8]))
                     $fatal(1, "final feature mismatch sample=%0d pixel=%0d channel=%0d",id,pix,ch);
             end
         for (integer ch=0; ch<64; ch++)
-            if (dut.gap[ch] !== expected_gap[id*FEATURE_GROUPS+ch/P][(ch%P)*8+:8])
+            if (CHECK_REFERENCE && (dut.gap[ch] !== expected_gap[id*FEATURE_GROUPS+ch/P][(ch%P)*8+:8]))
                 $fatal(1, "GAP mismatch sample=%0d channel=%0d",id,ch);
 
         best_class = -1;
@@ -151,8 +170,8 @@ module tb_correctness_3 #(
             out_group_addr = OUTPUT_AW'(g);
             #1;
             for (integer lane=0; lane<P; lane++) if (g*P+lane<12) begin
-                if (!out_group_mask[lane] ||
-                    out_group_data[lane] !== expected[id*OUTPUT_GROUPS+g][lane*32+:32])
+                if (CHECK_REFERENCE && (!out_group_mask[lane] ||
+                    out_group_data[lane] !== expected[id*OUTPUT_GROUPS+g][lane*32+:32]))
                     $fatal(1, "logit mismatch sample=%0d class=%0d got=%0d expected=%0d",
                            id,g*P+lane,$signed(out_group_data[lane]),
                            $signed(expected[id*OUTPUT_GROUPS+g][lane*32+:32]));
@@ -178,10 +197,12 @@ module tb_correctness_3 #(
     endtask
 
     initial begin
-        $readmemh({INPUT_DIR,"/audio_input.hex"}, inputs);
-        $readmemh({INPUT_DIR,"/audio_expected.hex"}, expected);
-        $readmemh({INPUT_DIR,"/audio_final_feature.hex"}, expected_feature);
-        $readmemh({INPUT_DIR,"/audio_gap.hex"}, expected_gap);
+        $readmemh(INPUT_FILE, inputs);
+        if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR,"/audio_expected.hex"}, expected);
+        if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR,"/audio_final_feature.hex"}, expected_feature);
+        if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR,"/audio_gap.hex"}, expected_gap);
+
+
         repeat (4) @(negedge clk);
         reset = 0;
 
@@ -206,7 +227,8 @@ module tb_correctness_3 #(
         if (IMAGES>1 && overlap_cycles==0)
             $fatal(1, "independent audio stages did not overlap");
         $display("PIPELINE overlap_cycles=%0d",overlap_cycles);
-        $display("PASS audio stream samples=%0d stalls=%0d reset=%0d",IMAGES,STALL,RESET_MID);
+        if (CHECK_REFERENCE) $display("PASS audio stream samples=%0d stalls=%0d reset=%0d",IMAGES,STALL,RESET_MID);
+        $display("HDL_OUTPUT_READY: compare printed logits/tokens with local Python");
         $finish;
     end
 endmodule

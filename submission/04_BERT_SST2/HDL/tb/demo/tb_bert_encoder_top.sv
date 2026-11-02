@@ -17,6 +17,18 @@
 `include "bert_params.svh"
 
 module tb_bert_encoder_top #(
+    // Vivado: comment ROOT="." and uncomment the absolute VM path below.
+    parameter ROOT = ".",
+    // parameter ROOT = "/home/cs5240045/submission",
+    // Optional external reference package; empty means print outputs for local comparison.
+    parameter REFERENCE_DIR = {REFERENCE_ROOT, "/04_BERT_SST2/HDL/mem/p16"},
+    parameter REFERENCE_ROOT = "",
+    // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
+    parameter INPUT_FILE = {INPUT_DIR, "/input_tokens.mem"}, // original batch
+    // parameter INPUT_FILE = {ROOT, "/inputs/bert/case_1.hex"},
+    // parameter INPUT_FILE = {ROOT, "/inputs/bert/case_2.hex"},
+    // parameter INPUT_FILE = {ROOT, "/inputs/bert/case_3.hex"},
+
     parameter int VOCAB_SIZE       = `BERT_VOCAB_SIZE,
     parameter int SEQ_LEN          = `BERT_SEQ_LEN,
     parameter int D_MODEL          = `BERT_D_MODEL,
@@ -26,9 +38,16 @@ module tb_bert_encoder_top #(
     parameter int D_FF             = `BERT_D_FF,
     parameter int P                = `BERT_P,
     parameter int VOCAB_AW         = `BERT_VOCAB_AW,
-    parameter MEM_DIR              = `BERT_MEM_DIR,
+    parameter MEM_DIR              = {ROOT, "/04_BERT_SST2/HDL/mem/p16"},
     parameter INPUT_DIR            = MEM_DIR
 );
+    localparam bit CHECK_REFERENCE = REFERENCE_ROOT != "";
+    localparam int INPUT_CASE =
+        INPUT_FILE == ({ROOT, "/inputs/bert/case_1.hex"}) ? 1 :
+        INPUT_FILE == ({ROOT, "/inputs/bert/case_2.hex"}) ? 2 :
+        INPUT_FILE == ({ROOT, "/inputs/bert/case_3.hex"}) ? 3 :
+        0; // custom/default file uses the supplied reference directory
+
 
     logic clk = 0;
     always #5 clk = ~clk;
@@ -180,11 +199,11 @@ module tb_bert_encoder_top #(
 
         begin
             int tf;
-            tf = $fopen({INPUT_DIR, "/input_tokens.mem"}, "r");
+            tf = $fopen(INPUT_FILE, "r");
             if (tf != 0) begin
                 $fclose(tf);
-                $readmemh({INPUT_DIR, "/input_tokens.mem"}, token_ids);
-            end
+                $readmemh(INPUT_FILE, token_ids);
+            end else $fatal(1,"Cannot open input: %s",INPUT_FILE);
         end
 
         repeat (5) @(posedge clk);
@@ -253,31 +272,33 @@ module tb_bert_encoder_top #(
                  prediction, (prediction ? "POSITIVE SENTIMENT (1)" : "NEGATIVE SENTIMENT (0)"));
         $display("--------------------------------------------------------------------------------");
 
-        // Bit-Exact Golden Reference Verification
-        begin
+        // Optional comparison with locally generated references
+        if (CHECK_REFERENCE) begin
             logic signed [7:0]  expected_cls_vec [0:D_MODEL-1];
             logic signed [31:0] expected_logits  [0:1];
             logic               expected_pred;
             int                 cls_errors;
 
+
             cls_errors = 0;
-            $readmemh({INPUT_DIR, "/expected_cls_vec.mem"}, expected_cls_vec);
-            $readmemh({INPUT_DIR, "/expected_logits.mem"},  expected_logits);
+            if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR, "/expected_cls_vec.mem"}, expected_cls_vec);
+            if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR, "/expected_logits.mem"},  expected_logits);
+
             expected_pred = (expected_logits[1] > expected_logits[0]) ? 1'b1 : 1'b0;
 
             for (int i = 0; i < D_MODEL; i++) begin
-                if ($signed(dut.cls_vec[i]) !== expected_cls_vec[i]) begin
+                if (CHECK_REFERENCE && ($signed(dut.cls_vec[i]) !== expected_cls_vec[i])) begin
                     $display("[MISMATCH] cls_vec[%0d]: got %0d, expected %0d",
                              i, $signed(dut.cls_vec[i]), expected_cls_vec[i]);
                     cls_errors++;
                 end
             end
 
-            if (logit_neg !== expected_logits[0]) begin
+            if (CHECK_REFERENCE && (logit_neg !== expected_logits[0])) begin
                 $display("[MISMATCH] logit_neg: got %0d, expected %0d", logit_neg, expected_logits[0]);
                 cls_errors++;
             end
-            if (logit_pos !== expected_logits[1]) begin
+            if (CHECK_REFERENCE && (logit_pos !== expected_logits[1])) begin
                 $display("[MISMATCH] logit_pos: got %0d, expected %0d", logit_pos, expected_logits[1]);
                 cls_errors++;
             end
@@ -294,9 +315,10 @@ module tb_bert_encoder_top #(
         end
 
         $display("================================================================================");
-        $display(">>> PASS: FULL BERT TRANSFORMER TOP SIMULATION SUCCESSFUL! <<<");
+        if (CHECK_REFERENCE) $display(">>> PASS: FULL BERT TRANSFORMER TOP SIMULATION SUCCESSFUL! <<<");
         $display("================================================================================");
 
+        $display("HDL_OUTPUT_READY: compare printed logits/tokens with local Python");
         $finish;
     end
 

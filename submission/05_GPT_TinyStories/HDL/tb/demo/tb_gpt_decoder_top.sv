@@ -12,14 +12,33 @@
 `include "gpt_params.svh"
 
 module tb_gpt_decoder_top;
+    // Vivado: comment ROOT="." and uncomment the absolute VM path below.
+    parameter ROOT = ".";
+    // parameter ROOT = "/home/cs5240045/submission";
+    // Optional external reference package; empty means print outputs for local comparison.
+    parameter REFERENCE_DIR = {REFERENCE_ROOT, "/05_GPT_TinyStories/HDL/mem/p16"};
+    parameter REFERENCE_ROOT = "";
+    // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
+    parameter INPUT_FILE = {INPUT_DIR, "/", `GPT_PROMPT_TOKENS_FILE}; // original batch
+    // parameter INPUT_FILE = {ROOT, "/inputs/gpt/case_1.hex"};
+    // parameter INPUT_FILE = {ROOT, "/inputs/gpt/case_2.hex"};
+    // parameter INPUT_FILE = {ROOT, "/inputs/gpt/case_3.hex"};
 
+
+
+    localparam bit CHECK_REFERENCE = REFERENCE_ROOT != "";
+    localparam int INPUT_CASE =
+        INPUT_FILE == ({ROOT, "/inputs/gpt/case_1.hex"}) ? 1 :
+        INPUT_FILE == ({ROOT, "/inputs/gpt/case_2.hex"}) ? 2 :
+        INPUT_FILE == ({ROOT, "/inputs/gpt/case_3.hex"}) ? 3 :
+        0; // custom/default file uses the supplied reference directory
     localparam int VOCAB_SIZE = `GPT_VOCAB_SIZE;
     localparam int SEQ_LEN    = `GPT_SEQ_LEN;
     localparam int D_MODEL    = `GPT_D_MODEL;
     localparam int VOCAB_AW   = `GPT_VOCAB_AW;
     localparam int PROMPT_LEN = `GPT_PROMPT_LEN;
     localparam int MAX_GEN    = `GPT_MAX_GEN; // Generate up to MAX_GEN tokens total (prompt + generated)
-    parameter MEM_DIR         = `GPT_MEM_DIR;
+    parameter MEM_DIR         = {ROOT, "/05_GPT_TinyStories/HDL/mem/p16"};
     parameter INPUT_DIR       = MEM_DIR;
     parameter int P           = `GPT_P;   // other values need repacked tables in MEM_DIR
     int kv = 1;                           // +kv=0 runs without the KV cache
@@ -135,8 +154,9 @@ module tb_gpt_decoder_top;
         $display("==================================================================");
 
         // Load prompt and expected tokens
-        $readmemh({INPUT_DIR, "/", `GPT_PROMPT_TOKENS_FILE}, prompt_file_tokens);
-        $readmemh({INPUT_DIR, "/", `GPT_EXPECTED_TOKENS_FILE}, expected_tokens);
+        $readmemh(INPUT_FILE, prompt_file_tokens);
+        if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR, "/", `GPT_EXPECTED_TOKENS_FILE}, expected_tokens);
+
 
         for (int i = 0; i < SEQ_LEN; i++) begin
             prompt_token_ids[i] = prompt_file_tokens[i][VOCAB_AW-1:0];
@@ -187,6 +207,7 @@ module tb_gpt_decoder_top;
         // ────────────────────────────────────────────────────────────────
         // Verification & Comparisons
         // ────────────────────────────────────────────────────────────────
+        if (CHECK_REFERENCE) begin
         $display("\n==================================================================");
         $display("  VERIFICATION & BIT-EXACT COMPARISON");
         $display("==================================================================");
@@ -195,7 +216,7 @@ module tb_gpt_decoder_top;
 
         for (int i = 0; i < MAX_GEN; i++) begin
             string status;
-            if (tokens_kv_cache[i] === expected_tokens[i]) begin
+            if (CHECK_REFERENCE && (tokens_kv_cache[i] === expected_tokens[i])) begin
                 status = "PASS";
             end else begin
                 status = "FAIL";
@@ -212,6 +233,8 @@ module tb_gpt_decoder_top;
             $fatal(1, "[FAILURE] TEST FAILED: Found %0d token mismatches!", errors);
         end
 
+        end
+        $display("HDL_OUTPUT_READY: compare printed logits/tokens with local Python");
         $finish;
     end
 

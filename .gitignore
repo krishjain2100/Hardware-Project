@@ -47,3 +47,4 @@ system_verilog/demo/gtkw/tx_*.flt
 !/submission/04_BERT_SST2/Miscellaneous/inputs/*.txt
 !/submission/05_GPT_TinyStories/Miscellaneous/inputs/*.txt
 /submission/results/
+/testing/results/

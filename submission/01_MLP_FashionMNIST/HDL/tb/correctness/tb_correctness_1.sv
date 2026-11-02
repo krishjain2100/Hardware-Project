@@ -5,13 +5,32 @@
 // runs NUM_IMG real test images back to back and checks h1, h2, the logits
 // and the predicted class against the python int8 model.
 module tb_correctness_1;
+    // Vivado: comment ROOT="." and uncomment the absolute VM path below.
+    parameter ROOT = ".";
+    // parameter ROOT = "/home/cs5240045/submission";
+    // Optional external reference package; empty means print outputs for local comparison.
+    parameter REFERENCE_DIR = {REFERENCE_ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16"};
+    parameter REFERENCE_ROOT = "";
+    // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
+    parameter INPUT_FILE = {INPUT_DIR, "/net_img.hex"}; // original batch
+    // parameter INPUT_FILE = {ROOT, "/inputs/mlp/case_1.hex"};
+    // parameter INPUT_FILE = {ROOT, "/inputs/mlp/case_2.hex"};
+    // parameter INPUT_FILE = {ROOT, "/inputs/mlp/case_3.hex"};
+
     parameter int P = 16;
     parameter int NUM_IMG = 4;
-    parameter INPUT_DIR = "01_MLP_FashionMNIST/HDL/mem/p16";
+    parameter INPUT_DIR = {ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16"};
     parameter int M0 = `MLP_M0, S0 = `MLP_S0, M1 = `MLP_M1, S1 = `MLP_S1;
-    parameter L0_W = "01_MLP_FashionMNIST/HDL/mem/p16/l0_w_p16.hex", L0_B = "01_MLP_FashionMNIST/HDL/mem/p16/l0_b_p16.hex";
-    parameter L1_W = "01_MLP_FashionMNIST/HDL/mem/p16/l1_w_p16.hex", L1_B = "01_MLP_FashionMNIST/HDL/mem/p16/l1_b_p16.hex";
-    parameter L2_W = "01_MLP_FashionMNIST/HDL/mem/p16/l2_w_p16.hex", L2_B = "01_MLP_FashionMNIST/HDL/mem/p16/l2_b_p16.hex";
+    parameter L0_W = {ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16/l0_w_p16.hex"}, L0_B = {ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16/l0_b_p16.hex"};
+    parameter L1_W = {ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16/l1_w_p16.hex"}, L1_B = {ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16/l1_b_p16.hex"};
+    parameter L2_W = {ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16/l2_w_p16.hex"}, L2_B = {ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16/l2_b_p16.hex"};
+
+    localparam bit CHECK_REFERENCE = REFERENCE_ROOT != "";
+    localparam int INPUT_CASE =
+        INPUT_FILE == ({ROOT, "/inputs/mlp/case_1.hex"}) ? 1 :
+        INPUT_FILE == ({ROOT, "/inputs/mlp/case_2.hex"}) ? 2 :
+        INPUT_FILE == ({ROOT, "/inputs/mlp/case_3.hex"}) ? 3 :
+        0; // custom/default file uses the supplied reference directory
     localparam int D0 = `MLP_D0, D1 = `MLP_D1, D2 = `MLP_D2, D3 = `MLP_D3;
     localparam int IG = (D0 + P - 1) / P, OG = (D3 + P - 1) / P;
     localparam int IAW = (IG > 1) ? $clog2(IG) : 1, OAW = (OG > 1) ? $clog2(OG) : 1;
@@ -82,13 +101,13 @@ module tb_correctness_1;
     always @(posedge clk) begin
         if (l0_out_we)
             for (int l = 0; l < P; l++) if (dut.l0_out_addr*P + l < D1)
-                if (dut.l0_out_data[l] !== exp_h1[img*D1 + dut.l0_out_addr*P + l]) h1_bad++;
+                if (CHECK_REFERENCE && (dut.l0_out_data[l] !== exp_h1[img*D1 + dut.l0_out_addr*P + l])) h1_bad++;
         if (l1_out_we)
             for (int l = 0; l < P; l++) if (dut.l1_out_addr*P + l < D2)
-                if (dut.l1_out_data[l] !== exp_h2[img*D2 + dut.l1_out_addr*P + l]) h2_bad++;
+                if (CHECK_REFERENCE && (dut.l1_out_data[l] !== exp_h2[img*D2 + dut.l1_out_addr*P + l])) h2_bad++;
         if (l2_out_we)
             for (int l = 0; l < P; l++) if (dut.l2_out_addr*P + l < D3)
-                if (dut.l2_out_raw[l] !== exp_logit[img*D3 + dut.l2_out_addr*P + l]) logit_bad++;
+                if (CHECK_REFERENCE && (dut.l2_out_raw[l] !== exp_logit[img*D3 + dut.l2_out_addr*P + l])) logit_bad++;
     end
 
     string vcd;
@@ -99,12 +118,17 @@ module tb_correctness_1;
             $dumpvars(0, tb_correctness_1);
         end
         $timeformat(-9, 0, " ns", 0);
-        $readmemh({INPUT_DIR, "/net_img.hex"}, image);
-        $readmemh({INPUT_DIR, "/net_h1.hex"}, exp_h1);
-        $readmemh({INPUT_DIR, "/net_h2.hex"}, exp_h2);
-        $readmemh({INPUT_DIR, "/net_logits.hex"}, exp_logit);
-        $readmemh({INPUT_DIR, "/net_pred.hex"}, exp_pred);
+        $readmemh(INPUT_FILE, image);
+        if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR, "/net_h1.hex"}, exp_h1);
+        if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR, "/net_h2.hex"}, exp_h2);
+        if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR, "/net_logits.hex"}, exp_logit);
+        if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR, "/net_pred.hex"}, exp_pred);
         $readmemh({INPUT_DIR, "/net_label.hex"}, label);
+        if (INPUT_CASE != 0) begin
+            for (int j=0;j<4;j++) label[j]=label[INPUT_CASE-1];
+        end
+
+
 
         $display("mlp net demo: %0d -> %0d -> %0d -> %0d, P=%0d, trained FashionMNIST weights",
                  D0, D1, D2, D3, P);
@@ -142,18 +166,18 @@ module tb_correctness_1;
             end
             out_group_addr = 0;
             for (int c = 0; c < D3; c++)
-                if (got_logit[c] !== exp_logit[img*D3 + c]) begin
+                if (CHECK_REFERENCE && (got_logit[c] !== exp_logit[img*D3 + c])) begin
                     $display("  ERROR image %0d logit %0d = %0d, expected %0d", img, c,
                              got_logit[c], exp_logit[img*D3 + c]);
                     errors++;
                 end
-            if (pred_class !== exp_pred[img]) begin
+            if (CHECK_REFERENCE && (pred_class !== exp_pred[img])) begin
                 $display("  ERROR image %0d pred_class %0d, expected %0d", img, pred_class,
                          exp_pred[img]);
                 errors++;
             end
             true_label = label[img];
-            golden_pred = exp_pred[img];
+            golden_pred = CHECK_REFERENCE ? exp_pred[img] : 0;
             correct = (pred_class == label[img]);
             result_valid = 1;
             if (pred_class == label[img]) n_correct++;
@@ -169,12 +193,13 @@ module tb_correctness_1;
         img = NUM_IMG - 1;
 
         errors += h1_bad + h2_bad + logit_bad;
-        $display("mismatches vs python: h1 %0d, h2 %0d, logits %0d", h1_bad, h2_bad, logit_bad);
+        if (CHECK_REFERENCE) $display("mismatches vs python: h1 %0d, h2 %0d, logits %0d", h1_bad, h2_bad, logit_bad);
         $display("%0d/%0d images classified correctly", n_correct, NUM_IMG);
-        if (errors == 0)
+        if (errors == 0 && CHECK_REFERENCE)
             $display("PASS mlp net P=%0d, %0d images, %0d cycles per image", P, NUM_IMG,
                      total_cycles / NUM_IMG);
-        else $display("FAIL mlp net: %0d errors", errors);
+        else if (errors != 0) $fatal(1,"FAIL mlp net: %0d errors", errors);
+        $display("HDL_OUTPUT_READY: compare printed logits/tokens with local Python");
         $finish;
     end
 endmodule
