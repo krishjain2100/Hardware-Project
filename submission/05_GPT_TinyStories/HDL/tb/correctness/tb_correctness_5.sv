@@ -76,7 +76,6 @@ module tb_correctness_5;
     // Golden and capture memories
     logic [15:0]         expected_tokens   [0:SEQ_LEN-1];
     logic [15:0]         prompt_file_tokens[0:SEQ_LEN-1];
-    logic [15:0]         tokens_no_cache   [0:SEQ_LEN-1];
     logic [15:0]         tokens_kv_cache   [0:SEQ_LEN-1];
     logic [63:0]         cycles_kv_cache;
 
@@ -141,7 +140,7 @@ module tb_correctness_5;
         end
         if (dut.state == dut.S_LM_HEAD && dut.lm_done && !dut.lm_busy) begin
             $display("    [Token %0d Generated] at cur_pos=%0d: token_id=%0d (cycle %0d)",
-                     gen_tokens_count + 1, cur_pos_out, last_gen_token, total_cycles);
+                     gen_tokens_count + 1, cur_pos_out, dut.next_token_id, total_cycles);
             $fflush;
         end
     end

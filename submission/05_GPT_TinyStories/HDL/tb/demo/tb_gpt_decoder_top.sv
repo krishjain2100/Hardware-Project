@@ -65,9 +65,6 @@ module tb_gpt_decoder_top;
 
     // Prompt and capture memories
     logic [15:0]         prompt_file_tokens[0:SEQ_LEN-1];
-    logic [15:0]         tokens_no_cache   [0:SEQ_LEN-1];
-    logic [15:0]         tokens_kv_cache   [0:SEQ_LEN-1];
-    logic [63:0]         cycles_kv_cache;
 
     // Device Under Test (DUT)
     gpt_decoder_top #(
@@ -120,7 +117,7 @@ module tb_gpt_decoder_top;
     );
 
 
-    logic [3:0] prev_state;
+    logic [3:0] prev_state = 4'hf;
     always @(posedge clk) begin
         if (dut.state !== prev_state) begin
             $display("    [FSM] cycle %0d: state -> %0d (cur_pos=%0d)", total_cycles, dut.state, cur_pos_out);
@@ -129,7 +126,7 @@ module tb_gpt_decoder_top;
         end
         if (dut.state == dut.S_LM_HEAD && dut.lm_done && !dut.lm_busy) begin
             $display("    [Token %0d Generated] at cur_pos=%0d: token_id=%0d (cycle %0d)",
-                     gen_tokens_count + 1, cur_pos_out, last_gen_token, total_cycles);
+                     gen_tokens_count + 1, cur_pos_out, dut.next_token_id, total_cycles);
             $fflush;
         end
     end
@@ -171,19 +168,12 @@ module tb_gpt_decoder_top;
 
         while (!ap_done) @(posedge clk);
 
-        cycles_kv_cache = total_cycles;
-        for (int i = 0; i < MAX_GEN; i++) begin
-            // Icarus does not propagate this unpacked output-array port to the
-            // testbench net and reports X. Read the same DUT output storage
-            // hierarchically for the Icarus regression; XSIM should continue
-            // to verify the external port connection.
-            tokens_kv_cache[i] = dut.gen_token_ids[i];
-        end
-
-        $display(">>> [GENERATION COMPLETED] Total Cycles: %0d", cycles_kv_cache);
+        $display(">>> [GENERATION COMPLETED] Total Cycles: %0d", total_cycles);
         $write("    Generated Tokens: [");
         for (int i = 0; i < MAX_GEN; i++) begin
-            $write("%0d%s", tokens_kv_cache[i], (i == MAX_GEN-1) ? "" : ", ");
+            // Read the DUT storage directly because Icarus cannot propagate
+            // this unpacked output array through the testbench port.
+            $write("%0d%s", dut.gen_token_ids[i], (i == MAX_GEN-1) ? "" : ", ");
         end
         $display("]");
         $fflush;

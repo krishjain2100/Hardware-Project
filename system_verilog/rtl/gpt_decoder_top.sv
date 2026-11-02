@@ -108,7 +108,6 @@ module gpt_decoder_top #(
     // lm head
     logic lm_start, lm_busy, lm_done;
     logic [15:0] next_token_id;
-    assign last_gen_token = next_token_id;
 
     // x_we: the last layer's row for this token is the head's input
     lm_head #(.D_MODEL(D_MODEL), .VOCAB_SIZE(VOCAB_SIZE), .P(P), .W_LM_FILE(W_LM_FILE), .B_LM_FILE(B_LM_FILE))
@@ -134,6 +133,7 @@ module gpt_decoder_top #(
             dec_layer_id <= 1'b0;
             lm_start <= 1'b0;
             gen_tokens_count <= '0;
+            last_gen_token <= '0;
         end else begin
             embed_start <= 1'b0;
             dec_start <= 1'b0;
@@ -144,6 +144,7 @@ module gpt_decoder_top #(
                         prompt_len_reg <= (prompt_len_in != 0) ? prompt_len_in : 16'(PROMPT_LEN);
                         max_gen_len_reg <= (max_gen_len_in != 0) ? max_gen_len_in : 16'(SEQ_LEN);
                         gen_tokens_count <= 16'd0;
+                        last_gen_token <= 16'd0;
                         for (int i = 0; i < SEQ_LEN; i++) begin
                             gen_token_ids[i] <= prompt_token_ids[i];
                         end
@@ -192,6 +193,7 @@ module gpt_decoder_top #(
                             gen_token_ids[cur_pos + 1] <= next_token_id[VOCAB_AW-1:0];
                         end
                         gen_tokens_count <= gen_tokens_count + 1'b1;
+                        last_gen_token <= next_token_id;
                         state <= S_STEP_TOKEN;
                     end
                 end

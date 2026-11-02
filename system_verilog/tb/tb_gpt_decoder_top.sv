@@ -109,7 +109,7 @@ module tb_gpt_decoder_top;
         end
         if (dut.state == dut.S_LM_HEAD && dut.lm_done && !dut.lm_busy) begin
             $display("    [Token %0d Generated] at cur_pos=%0d: token_id=%0d (cycle %0d)",
-                     gen_tokens_count + 1, cur_pos_out, last_gen_token, total_cycles);
+                     gen_tokens_count + 1, cur_pos_out, dut.next_token_id, total_cycles);
             $fflush;
         end
     end
