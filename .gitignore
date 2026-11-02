@@ -5,6 +5,7 @@ verilog/MLP_v2/out/
 __pycache__/
 *.vvp
 *.vcd
+*.fst
 *.hex
 *.txt
 !TODO.txt
@@ -36,3 +37,11 @@ ssh.md
 *.gtkw
 # Transformer demo GTKWave state filters, written by demo/run_transformer_opt_sweep.sh
 system_verilog/demo/gtkw/tx_*.flt
+
+# GTKWave translation filters
+*.flt
+
+# Submission memory initialization files are required deliverables.
+!/submission/**/*.hex
+!/submission/**/*.mem
+/submission/results/
