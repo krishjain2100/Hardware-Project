@@ -2,23 +2,17 @@
 [sst_expanded] 0
 [sst_width] 250
 [signals_width] 280
-@200
--Host and admission
 @28
 tb_audio_stream.clk
 tb_audio_stream.start
 tb_audio_stream.input_ready
 tb_audio_stream.busy
-@200
--Compute stages
 @24
 tb_audio_stream.dut.stage[0][3:0]
 tb_audio_stream.dut.stage[1][3:0]
 tb_audio_stream.dut.stage[2][3:0]
 @28
 tb_audio_stream.dut.stage_done[2:0]
-@200
--Ordered result
 @28
 tb_audio_stream.result_valid
 tb_audio_stream.result_ready
@@ -30,3 +24,16 @@ tb_audio_stream.received[31:0]
 tb_audio_stream.overlap_cycles[31:0]
 tb_audio_stream.out_group_addr
 tb_audio_stream.out_group_mask[7:0]
+@424
+tb_audio_stream.rtl_logit_0[31:0]
+tb_audio_stream.rtl_logit_1[31:0]
+tb_audio_stream.rtl_logit_2[31:0]
+tb_audio_stream.rtl_logit_3[31:0]
+tb_audio_stream.rtl_logit_4[31:0]
+tb_audio_stream.rtl_logit_5[31:0]
+tb_audio_stream.rtl_logit_6[31:0]
+tb_audio_stream.rtl_logit_7[31:0]
+tb_audio_stream.rtl_logit_8[31:0]
+tb_audio_stream.rtl_logit_9[31:0]
+tb_audio_stream.rtl_logit_10[31:0]
+tb_audio_stream.rtl_logit_11[31:0]

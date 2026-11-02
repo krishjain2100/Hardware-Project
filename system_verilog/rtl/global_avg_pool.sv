@@ -1,7 +1,5 @@
-// Streaming global average for one group of nonnegative feature channels.
-// The caller supplies up to K_PAR positions per valid cycle, then reads the
-// averaged group after the last valid cycle. start resets the group sum.
-module audio_global_avg_pool #(
+// Streaming global average for one group of nonnegative feature channels
+module global_avg_pool #(
     parameter int P=8,
     parameter int K_PAR=16,
     parameter int POSITIONS=125

@@ -1,5 +1,7 @@
 # Fixing `[Synth 8-4767]` in `flatten_hwc`
 
+> Historical note: `flatten_hwc.sv` belonged to the retired AudioCNN design and has been removed
+
 ## Warning being fixed
 
 Vivado reported that `flatten_hwc.flat_mem_reg` could not be implemented as

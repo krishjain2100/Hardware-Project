@@ -146,6 +146,9 @@ pooled value, logit, and class against its integer reference. Read the four
 simulation throughput; there is no completed full-width audio FPGA timing
 report.
 
+The twelve `rtl_logit_*` traces come only from the DUT. Read them when
+`result_valid` is high; Python reference logits are kept out of the waveform.
+
 ### 4. BERT SST-2
 
 `fsm_state`, `embed_busy`, `enc_busy`, and `cls_busy` show embedding, two
