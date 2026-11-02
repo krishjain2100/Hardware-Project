@@ -36,7 +36,11 @@ run() {
     *) src=$MLP_SRC ;;
   esac
   iverilog -g2012 -I include -s "$top" "$@" -o "demo/out/$name.vvp" "demo/tb/$top.sv" $src
-  vvp -n "demo/out/$name.vvp" -fst "+vcd=demo/waves/$name.fst" > "demo/logs/$name.log"
+  if [ -n "${VIEW:-}" ]; then
+    vvp -n "demo/out/$name.vvp" -fst "+vcd=demo/waves/$name.fst" "+view=$VIEW" > "demo/logs/$name.log"
+  else
+    vvp -n "demo/out/$name.vvp" -fst "+vcd=demo/waves/$name.fst" > "demo/logs/$name.log"
+  fi
   if ! grep '^PASS' "demo/logs/$name.log"; then
     echo "FAIL $name, see demo/logs/$name.log"
     status=1

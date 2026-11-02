@@ -7,6 +7,7 @@
 module tb_demo_mlp_net;
     parameter int P = 16;
     parameter int NUM_IMG = 4;
+    parameter INPUT_DIR = "01_MLP_FashionMNIST/HDL/mem/p16";
     parameter int M0 = `MLP_M0, S0 = `MLP_S0, M1 = `MLP_M1, S1 = `MLP_S1;
     parameter L0_W = "01_MLP_FashionMNIST/HDL/mem/p16/l0_w_p16.hex", L0_B = "01_MLP_FashionMNIST/HDL/mem/p16/l0_b_p16.hex";
     parameter L1_W = "01_MLP_FashionMNIST/HDL/mem/p16/l1_w_p16.hex", L1_B = "01_MLP_FashionMNIST/HDL/mem/p16/l1_b_p16.hex";
@@ -91,19 +92,53 @@ module tb_demo_mlp_net;
     end
 
     string vcd;
+    reg [255:0] wave_view;
     initial begin
         if (!$value$plusargs("vcd=%s", vcd)) vcd = "wave.fst";
         if (!$test$plusargs("nodump")) begin
             $dumpfile(vcd);
-            $dumpvars(0, tb_demo_mlp_net);
+            // Match the selected existing GTKWave view; never dump the DUT hierarchy.
+            if (!$value$plusargs("view=%s", wave_view)) wave_view = "overview";
+            case (wave_view)
+                "overview": begin
+                    $dumpvars(0, reset, start, busy, done,
+                                 net_state, img, l0_busy, l1_busy,
+                                 l2_busy, l0_out_we, l1_out_we, l2_out_we,
+                                 pred_class, golden_pred, true_label, result_valid,
+                                 correct, h1_bad, h2_bad, logit_bad);
+                end
+                "layers": begin
+                    $dumpvars(0, reset, start, busy, done,
+                                 net_state, img, in_group_we, l0_start,
+                                 l0_busy, l0_done, l0_neuron, l0_out_we,
+                                 l0_out_addr, l1_start, l1_busy, l1_done,
+                                 l1_neuron, l1_out_we, l1_out_addr, l2_start,
+                                 l2_busy, l2_done, l2_out_we, pred_class);
+                end
+                "handoff": begin
+                    $dumpvars(0, clk, net_state, l0_busy, l0_done,
+                                 l0_k, l0_neuron, l0_out_we, l0_out_addr,
+                                 h1_0, h1_1, l1_start, l1_busy,
+                                 l1_k, l1_neuron, h1_bad);
+                end
+                "result": begin
+                    $dumpvars(0, clk, net_state, l2_busy, l2_k,
+                                 l2_out_we, l2_done, done, logit[0].value,
+                                 logit[1].value, logit[2].value, logit[3].value, logit[4].value,
+                                 logit[5].value, logit[6].value, logit[7].value, logit[8].value,
+                                 logit[9].value, pred_class, golden_pred, true_label,
+                                 correct);
+                end
+                default: $fatal(1, "Unknown waveform view: %s", wave_view);
+            endcase
         end
         $timeformat(-9, 0, " ns", 0);
-        $readmemh("01_MLP_FashionMNIST/HDL/mem/p16/net_img.hex", image);
-        $readmemh("01_MLP_FashionMNIST/HDL/mem/p16/net_h1.hex", exp_h1);
-        $readmemh("01_MLP_FashionMNIST/HDL/mem/p16/net_h2.hex", exp_h2);
-        $readmemh("01_MLP_FashionMNIST/HDL/mem/p16/net_logits.hex", exp_logit);
-        $readmemh("01_MLP_FashionMNIST/HDL/mem/p16/net_pred.hex", exp_pred);
-        $readmemh("01_MLP_FashionMNIST/HDL/mem/p16/net_label.hex", label);
+        $readmemh({INPUT_DIR, "/net_img.hex"}, image);
+        $readmemh({INPUT_DIR, "/net_h1.hex"}, exp_h1);
+        $readmemh({INPUT_DIR, "/net_h2.hex"}, exp_h2);
+        $readmemh({INPUT_DIR, "/net_logits.hex"}, exp_logit);
+        $readmemh({INPUT_DIR, "/net_pred.hex"}, exp_pred);
+        $readmemh({INPUT_DIR, "/net_label.hex"}, label);
 
         $display("mlp net demo: %0d -> %0d -> %0d -> %0d, P=%0d, trained FashionMNIST weights",
                  D0, D1, D2, D3, P);

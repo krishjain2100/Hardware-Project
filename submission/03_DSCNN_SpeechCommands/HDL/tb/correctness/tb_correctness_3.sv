@@ -7,7 +7,8 @@ module tb_correctness_3 #(
     parameter int STALL = 1,
     parameter int RESET_MID = 1,
     parameter int S0=10, S1=6, S2=7, S3=6, S4=7, S5=6, S6=7, S7=6, S8=7,
-    parameter ROM_DIR = "03_DSCNN_SpeechCommands/HDL/mem/p8"
+    parameter ROM_DIR = "03_DSCNN_SpeechCommands/HDL/mem/p8",
+    parameter INPUT_DIR = ROM_DIR
 );
     localparam int INPUT_GROUPS = (490+P-1)/P;
     localparam int INPUT_AW = (INPUT_GROUPS>1) ? $clog2(INPUT_GROUPS) : 1;
@@ -177,10 +178,10 @@ module tb_correctness_3 #(
     endtask
 
     initial begin
-        $readmemh({ROM_DIR,"/audio_input.hex"}, inputs);
-        $readmemh({ROM_DIR,"/audio_expected.hex"}, expected);
-        $readmemh({ROM_DIR,"/audio_final_feature.hex"}, expected_feature);
-        $readmemh({ROM_DIR,"/audio_gap.hex"}, expected_gap);
+        $readmemh({INPUT_DIR,"/audio_input.hex"}, inputs);
+        $readmemh({INPUT_DIR,"/audio_expected.hex"}, expected);
+        $readmemh({INPUT_DIR,"/audio_final_feature.hex"}, expected_feature);
+        $readmemh({INPUT_DIR,"/audio_gap.hex"}, expected_gap);
         repeat (4) @(negedge clk);
         reset = 0;
 

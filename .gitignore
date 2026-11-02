@@ -44,4 +44,6 @@ system_verilog/demo/gtkw/tx_*.flt
 # Submission memory initialization files are required deliverables.
 !/submission/**/*.hex
 !/submission/**/*.mem
+!/submission/04_BERT_SST2/Miscellaneous/inputs/*.txt
+!/submission/05_GPT_TinyStories/Miscellaneous/inputs/*.txt
 /submission/results/

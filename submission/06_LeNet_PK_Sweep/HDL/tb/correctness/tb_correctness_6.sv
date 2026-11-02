@@ -4,6 +4,7 @@
 // ring wraparound, input bubbles, output backpressure, and reset cancellation.
 module tb_correctness_6 #(
     parameter ROM_DIR="06_LeNet_PK_Sweep/HDL/mem/p8_k8_8_8",
+    parameter INPUT_DIR = ROM_DIR,
     parameter int P=8, K_PAR=8, C1_K_PAR=K_PAR, C2_K_PAR=K_PAR, C3_K_PAR=K_PAR,
     parameter int IMAGE_SLOTS=3, MEMORY_OPT=2, IMAGES=4,
     parameter bit PACK_ACTIVATIONS=1, STALLS=1, RESET_TEST=1
@@ -165,10 +166,10 @@ module tb_correctness_6 #(
     endtask
     initial begin
         if(IMAGES<2) $fatal(1,"stream regression requires at least two images to measure overlap and interval");
-        $readmemh({ROM_DIR,"/tb_stream_input.hex"},inputs);
-        $readmemh({ROM_DIR,"/tb_stream_logits.hex"},logits);
-        $readmemh({ROM_DIR,"/tb_stream_pool1.hex"},pool1);
-        $readmemh({ROM_DIR,"/tb_stream_pool2.hex"},pool2);
+        $readmemh({INPUT_DIR,"/tb_stream_input.hex"},inputs);
+        $readmemh({INPUT_DIR,"/tb_stream_logits.hex"},logits);
+        $readmemh({INPUT_DIR,"/tb_stream_pool1.hex"},pool1);
+        $readmemh({INPUT_DIR,"/tb_stream_pool2.hex"},pool2);
         for(integer i=0;i<IMAGES;i++)begin p1_count[i]=0;p2_count[i]=0;end
         repeat(3)@(negedge clk);reset=0;
         if(RESET_TEST) begin

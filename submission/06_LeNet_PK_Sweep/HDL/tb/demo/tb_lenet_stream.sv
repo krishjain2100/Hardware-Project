@@ -4,6 +4,7 @@
 // ring wraparound, input bubbles, output backpressure, and reset cancellation.
 module tb_lenet_stream #(
     parameter ROM_DIR="06_LeNet_PK_Sweep/HDL/mem/p8_k8_8_8",
+    parameter INPUT_DIR = ROM_DIR,
     parameter int P=8, K_PAR=8, C1_K_PAR=K_PAR, C2_K_PAR=K_PAR, C3_K_PAR=K_PAR,
     parameter int IMAGE_SLOTS=3, MEMORY_OPT=2, IMAGES=4,
     parameter bit PACK_ACTIVATIONS=1, STALLS=0, RESET_TEST=0
@@ -59,15 +60,11 @@ module tb_lenet_stream #(
         reg [1023:0] wave_file;
         if ($value$plusargs("wave=%s", wave_file)) begin
             $dumpfile(wave_file);
-            $dumpvars(0, clk, reset, start, input_ready, busy,
-                      result_valid, result_ready, result_id, ticks,
-                      accepted, received, out_group_addr, out_group_data,
-                      out_group_mask, pred_group_addr, pred_group_lane,
-                      dut.c1_busy, dut.c2_busy, c2_guard, c2_committed,
-                      c2_waiting, c2_working,
-                      dut.c3_busy, dut.fc1_busy, dut.fc2_busy, dut.c1_bank, dut.c2_bank,
-                      dut.logits_valid, logit_0, logit_1, logit_2, logit_3, logit_4,
-                      logit_5, logit_6, logit_7, logit_8, logit_9);
+            $dumpvars(0, clk, start, input_ready, busy,
+                         accepted, dut.c1_busy, dut.c2_busy, dut.c3_busy,
+                         dut.fc1_busy, dut.fc2_busy, dut.c1_bank, dut.c2_bank,
+                         result_valid, result_ready, result_id, ticks,
+                         received);
         end
     end
     lenet #(.P(P),.K_PAR(K_PAR),.C1_K_PAR(C1_K_PAR),.C2_K_PAR(C2_K_PAR),.C3_K_PAR(C3_K_PAR),
@@ -165,10 +162,10 @@ module tb_lenet_stream #(
     endtask
     initial begin
         if(IMAGES<2) $fatal(1,"stream regression requires at least two images to measure overlap and interval");
-        $readmemh({ROM_DIR,"/tb_stream_input.hex"},inputs);
-        $readmemh({ROM_DIR,"/tb_stream_logits.hex"},logits);
-        $readmemh({ROM_DIR,"/tb_stream_pool1.hex"},pool1);
-        $readmemh({ROM_DIR,"/tb_stream_pool2.hex"},pool2);
+        $readmemh({INPUT_DIR,"/tb_stream_input.hex"},inputs);
+        $readmemh({INPUT_DIR,"/tb_stream_logits.hex"},logits);
+        $readmemh({INPUT_DIR,"/tb_stream_pool1.hex"},pool1);
+        $readmemh({INPUT_DIR,"/tb_stream_pool2.hex"},pool2);
         for(integer i=0;i<IMAGES;i++)begin p1_count[i]=0;p2_count[i]=0;end
         repeat(3)@(negedge clk);reset=0;
         if(RESET_TEST) begin

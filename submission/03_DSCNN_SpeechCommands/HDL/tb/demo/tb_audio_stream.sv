@@ -7,7 +7,8 @@ module tb_audio_stream #(
     parameter int STALL = 0,
     parameter int RESET_MID = 0,
     parameter int S0=10, S1=6, S2=7, S3=6, S4=7, S5=6, S6=7, S7=6, S8=7,
-    parameter ROM_DIR = "03_DSCNN_SpeechCommands/HDL/mem/p8"
+    parameter ROM_DIR = "03_DSCNN_SpeechCommands/HDL/mem/p8",
+    parameter INPUT_DIR = ROM_DIR
 );
     localparam int INPUT_GROUPS = (490+P-1)/P;
     localparam int INPUT_AW = (INPUT_GROUPS>1) ? $clog2(INPUT_GROUPS) : 1;
@@ -52,14 +53,14 @@ module tb_audio_stream #(
         reg [1023:0] wave_file;
         if ($value$plusargs("wave=%s", wave_file)) begin
             $dumpfile(wave_file);
-            $dumpvars(0, clk, reset, start, input_ready, busy,
-                      result_valid, result_ready, result_id, pred_class,
-                      out_group_addr, out_group_data, out_group_mask,
-                      ticks, received, overlap_cycles,
-                      rtl_logit_0, rtl_logit_1, rtl_logit_2, rtl_logit_3,
-                      rtl_logit_4, rtl_logit_5, rtl_logit_6, rtl_logit_7,
-                      rtl_logit_8, rtl_logit_9, rtl_logit_10, rtl_logit_11,
-                      dut.stage_done, dut.stage[0], dut.stage[1], dut.stage[2]);
+            $dumpvars(0, clk, start, input_ready, busy,
+                         dut.stage[0], dut.stage[1], dut.stage[2], dut.stage_done,
+                         result_valid, result_ready, result_id, pred_class,
+                         ticks, received, overlap_cycles, out_group_addr,
+                         out_group_mask, rtl_logit_0, rtl_logit_1, rtl_logit_2,
+                         rtl_logit_3, rtl_logit_4, rtl_logit_5, rtl_logit_6,
+                         rtl_logit_7, rtl_logit_8, rtl_logit_9, rtl_logit_10,
+                         rtl_logit_11);
         end
     end
     always #5 clk = ~clk;
@@ -177,10 +178,10 @@ module tb_audio_stream #(
     endtask
 
     initial begin
-        $readmemh({ROM_DIR,"/audio_input.hex"}, inputs);
-        $readmemh({ROM_DIR,"/audio_expected.hex"}, expected);
-        $readmemh({ROM_DIR,"/audio_final_feature.hex"}, expected_feature);
-        $readmemh({ROM_DIR,"/audio_gap.hex"}, expected_gap);
+        $readmemh({INPUT_DIR,"/audio_input.hex"}, inputs);
+        $readmemh({INPUT_DIR,"/audio_expected.hex"}, expected);
+        $readmemh({INPUT_DIR,"/audio_final_feature.hex"}, expected_feature);
+        $readmemh({INPUT_DIR,"/audio_gap.hex"}, expected_gap);
         repeat (4) @(negedge clk);
         reset = 0;
 

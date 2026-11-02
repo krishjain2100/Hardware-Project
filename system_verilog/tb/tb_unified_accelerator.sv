@@ -49,11 +49,11 @@ module tb_unified_accelerator;
         if ($value$plusargs("wave=%s", wave_file)) begin
             $dumpfile(wave_file);
             $dumpvars(0, clk, reset, model_sel, dut.active_model,
-                      dut.wrap_state, start, in_we, in_addr, input_ready,
-                      busy, done, result_valid, result_ready, result_id,
-                      pred_class, gen_tokens_count, last_gen_token,
-                      total_cycles, dut.mlp_busy, dut.lenet_busy,
-                      dut.audio_busy, dut.bert_busy, dut.gpt_busy);
+                         dut.wrap_state, start, in_we, input_ready,
+                         busy, dut.mlp_busy, dut.lenet_busy, dut.audio_busy,
+                         dut.bert_busy, dut.gpt_busy, done, result_valid,
+                         result_ready, result_id, pred_class, gen_tokens_count,
+                         last_gen_token, total_cycles);
         end
     end
 

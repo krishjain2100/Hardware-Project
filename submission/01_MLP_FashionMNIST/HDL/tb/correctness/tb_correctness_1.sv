@@ -7,6 +7,7 @@
 module tb_correctness_1;
     parameter int P = 16;
     parameter int NUM_IMG = 4;
+    parameter INPUT_DIR = "01_MLP_FashionMNIST/HDL/mem/p16";
     parameter int M0 = `MLP_M0, S0 = `MLP_S0, M1 = `MLP_M1, S1 = `MLP_S1;
     parameter L0_W = "01_MLP_FashionMNIST/HDL/mem/p16/l0_w_p16.hex", L0_B = "01_MLP_FashionMNIST/HDL/mem/p16/l0_b_p16.hex";
     parameter L1_W = "01_MLP_FashionMNIST/HDL/mem/p16/l1_w_p16.hex", L1_B = "01_MLP_FashionMNIST/HDL/mem/p16/l1_b_p16.hex";
@@ -98,12 +99,12 @@ module tb_correctness_1;
             $dumpvars(0, tb_correctness_1);
         end
         $timeformat(-9, 0, " ns", 0);
-        $readmemh("01_MLP_FashionMNIST/HDL/mem/p16/net_img.hex", image);
-        $readmemh("01_MLP_FashionMNIST/HDL/mem/p16/net_h1.hex", exp_h1);
-        $readmemh("01_MLP_FashionMNIST/HDL/mem/p16/net_h2.hex", exp_h2);
-        $readmemh("01_MLP_FashionMNIST/HDL/mem/p16/net_logits.hex", exp_logit);
-        $readmemh("01_MLP_FashionMNIST/HDL/mem/p16/net_pred.hex", exp_pred);
-        $readmemh("01_MLP_FashionMNIST/HDL/mem/p16/net_label.hex", label);
+        $readmemh({INPUT_DIR, "/net_img.hex"}, image);
+        $readmemh({INPUT_DIR, "/net_h1.hex"}, exp_h1);
+        $readmemh({INPUT_DIR, "/net_h2.hex"}, exp_h2);
+        $readmemh({INPUT_DIR, "/net_logits.hex"}, exp_logit);
+        $readmemh({INPUT_DIR, "/net_pred.hex"}, exp_pred);
+        $readmemh({INPUT_DIR, "/net_label.hex"}, label);
 
         $display("mlp net demo: %0d -> %0d -> %0d -> %0d, P=%0d, trained FashionMNIST weights",
                  D0, D1, D2, D3, P);

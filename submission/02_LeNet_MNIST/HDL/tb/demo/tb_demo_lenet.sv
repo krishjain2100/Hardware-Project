@@ -9,6 +9,10 @@ module tb_demo_lenet;
     parameter int NUM_IMG = 4;
     parameter int IMAGE_SLOTS = 3;
     parameter ROM = "02_LeNet_MNIST/HDL/mem/p8_k5_8_3";
+    parameter REFERENCE_DIR = ROM;
+    parameter INPUT_FILE = {REFERENCE_DIR, "/lenet_input.hex"};
+    // Set to 0 for Vivado's native Wave window; it does not need a VCD/FST dump.
+    parameter bit DUMP_WAVES = 1;
     localparam int P = 8, IG = `CNN_IN_DEPTH / P, IAW = $clog2(IG);
     localparam int P1R = 14*14, P2R = 5*5*2, C3G = 15, F1G = 11, F2G = 2;
 
@@ -129,6 +133,7 @@ module tb_demo_lenet;
     end
 
     string vcd;
+    reg [255:0] wave_view;
     int cycles = 0, n_correct = 0, first_start = 0;
     int first_latency_cycles = 0, result_gap_cycles = 0, result_cycle = 0;
     int last_result_cycle = 0;
@@ -137,19 +142,79 @@ module tb_demo_lenet;
 
     initial begin
         if (!$value$plusargs("vcd=%s", vcd)) vcd = "wave.fst";
-        if (!$test$plusargs("nodump")) begin
+        if (DUMP_WAVES && !$test$plusargs("nodump")) begin
             $dumpfile(vcd);
-            $dumpvars(0, tb_demo_lenet);
+            // Match the selected existing GTKWave view; never dump the DUT hierarchy.
+            if (!$value$plusargs("view=%s", wave_view)) wave_view = "pipeline";
+            case (wave_view)
+                "pipeline": begin
+                    $dumpvars(0, clk, in_group_we, start, input_ready,
+                                 img_in, allocated, c1_busy, c2_busy,
+                                 c2_waiting, c2_working, c1_c2_overlap, cross_image_overlap,
+                                 c1_img, c2_img, p1_we, c2_stream_guard,
+                                 c2_read_issue, c2_mac_issue, p1_committed, c2_read_row,
+                                 c3_busy, fc1_busy, fc2_busy, result_valid,
+                                 result_ready, result_id, result_cycle, first_latency_cycles,
+                                 result_gap_cycles, best_class, pred, golden_pred,
+                                 correct, dut.logits_valid, logit[0].value, logit[1].value,
+                                 logit[2].value, logit[3].value, logit[4].value, logit[5].value,
+                                 logit[6].value, logit[7].value, logit[8].value, logit[9].value);
+                end
+                "result": begin
+                    $dumpvars(0, clk, tail_state, fc2_we, fc2_addr,
+                                 logit[0].value, logit[1].value, logit[2].value, logit[3].value,
+                                 logit[4].value, logit[5].value, logit[6].value, logit[7].value,
+                                 logit[8].value, logit[9].value, best_class, result_valid,
+                                 result_id, pred, golden_pred, true_label,
+                                 correct);
+                end
+                "overview": begin
+                    $dumpvars(0, start, input_ready, img_in, allocated,
+                                 c1_busy, c1_img, c2_busy, c2_img,
+                                 tail_state, c3_busy, fc1_busy, fc2_busy,
+                                 result_valid, result_ready, result_id, pred,
+                                 golden_pred, true_label, correct, p1_bad,
+                                 p2_bad, c3_bad, fc1_bad, logit_bad);
+                end
+                "streaming": begin
+                    $dumpvars(0, c1_busy, c1_img, c1_out_y, p1_committed,
+                                 c2_busy, c2_img, c2_read_row, c2_out_y,
+                                 p2_we, p2_addr, c3_busy, p1_bad,
+                                 p2_bad);
+                end
+                "conv1": begin
+                    $dumpvars(0, clk, c1_busy, c1_out_y, c1_out_x,
+                                 c1_kernel_row, c1_term[0].x, c1_term[1].x, c1_term[2].x,
+                                 c1_term[3].x, c1_term[4].x, c1_mac_first, c1_lane[0].acc,
+                                 c1_lane[1].acc, c1_lane[2].acc, c1_lane[3].acc, c1_lane[4].acc,
+                                 c1_lane[5].acc, c1_out_we, c1_lane[0].conv, c1_lane[1].conv,
+                                 c1_lane[2].conv);
+                end
+                "pool1": begin
+                    $dumpvars(0, clk, c1_out_y, c1_out_x, c1_out_we,
+                                 c1_lane[0].conv, c1_lane[1].conv, c1_lane[2].conv, c1_relu_valid,
+                                 c1_lane[0].relu, c1_lane[1].relu, c1_lane[2].relu, p1_we,
+                                 p1_addr, c1_lane[0].pool, c1_lane[1].pool, c1_lane[2].pool,
+                                 p1_n, p1_bad);
+                end
+                "tail": begin
+                    $dumpvars(0, tail_state, c3_busy, c3_we, c3_addr,
+                                 c3_lane0, fc1_busy, fc1_we, fc1_addr,
+                                 fc1_lane0, fc2_busy, fc2_we, result_valid,
+                                 pred, c3_bad, fc1_bad);
+                end
+                default: $fatal(1, "Unknown waveform view: %s", wave_view);
+            endcase
         end
         $timeformat(-9, 0, " ns", 0);
-        $readmemh("02_LeNet_MNIST/HDL/mem/p8_k5_8_3/lenet_input.hex", image);
-        $readmemh("02_LeNet_MNIST/HDL/mem/p8_k5_8_3/lenet_pool1.hex", exp_p1);
-        $readmemh("02_LeNet_MNIST/HDL/mem/p8_k5_8_3/lenet_pool2.hex", exp_p2);
-        $readmemh("02_LeNet_MNIST/HDL/mem/p8_k5_8_3/lenet_c3.hex", exp_c3);
-        $readmemh("02_LeNet_MNIST/HDL/mem/p8_k5_8_3/lenet_fc1.hex", exp_fc1);
-        $readmemh("02_LeNet_MNIST/HDL/mem/p8_k5_8_3/lenet_logits.hex", exp_logit);
-        $readmemh("02_LeNet_MNIST/HDL/mem/p8_k5_8_3/lenet_pred.hex", exp_pred);
-        $readmemh("02_LeNet_MNIST/HDL/mem/p8_k5_8_3/lenet_label.hex", label);
+        $readmemh(INPUT_FILE, image);
+        $readmemh({REFERENCE_DIR, "/lenet_pool1.hex"}, exp_p1);
+        $readmemh({REFERENCE_DIR, "/lenet_pool2.hex"}, exp_p2);
+        $readmemh({REFERENCE_DIR, "/lenet_c3.hex"}, exp_c3);
+        $readmemh({REFERENCE_DIR, "/lenet_fc1.hex"}, exp_fc1);
+        $readmemh({REFERENCE_DIR, "/lenet_logits.hex"}, exp_logit);
+        $readmemh({REFERENCE_DIR, "/lenet_pred.hex"}, exp_pred);
+        $readmemh({REFERENCE_DIR, "/lenet_label.hex"}, label);
         $display("lenet demo: trained MNIST LeNet-5, P=%0d, conv K_PAR 5/8/3, %0d images", P, NUM_IMG);
 
         repeat (3) @(negedge clk);

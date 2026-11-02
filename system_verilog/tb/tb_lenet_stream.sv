@@ -58,15 +58,11 @@ module tb_lenet_stream #(
         reg [1023:0] wave_file;
         if ($value$plusargs("wave=%s", wave_file)) begin
             $dumpfile(wave_file);
-            $dumpvars(0, clk, reset, start, input_ready, busy,
-                      result_valid, result_ready, result_id, ticks,
-                      accepted, received, out_group_addr, out_group_data,
-                      out_group_mask, pred_group_addr, pred_group_lane,
-                      dut.c1_busy, dut.c2_busy, c2_guard, c2_committed,
-                      c2_waiting, c2_working,
-                      dut.c3_busy, dut.fc1_busy, dut.fc2_busy, dut.c1_bank, dut.c2_bank,
-                      dut.logits_valid, logit_0, logit_1, logit_2, logit_3, logit_4,
-                      logit_5, logit_6, logit_7, logit_8, logit_9);
+            $dumpvars(0, clk, start, input_ready, busy,
+                         accepted, dut.c1_busy, dut.c2_busy, dut.c3_busy,
+                         dut.fc1_busy, dut.fc2_busy, dut.c1_bank, dut.c2_bank,
+                         result_valid, result_ready, result_id, ticks,
+                         received);
         end
     end
     lenet #(.P(P),.K_PAR(K_PAR),.C1_K_PAR(C1_K_PAR),.C2_K_PAR(C2_K_PAR),.C3_K_PAR(C3_K_PAR),

@@ -16,6 +16,7 @@ run_one() {
  shift 2
  local folder=${folders[$i]} top=${tops[$i]}
  if [[ $mode == correctness ]]; then top=tb_correctness_$i; fi
+ if [[ $i == 7 && -n ${MODEL:-} ]]; then label="$label/$MODEL"; fi
  local out="${OUTPUT_DIR:-results}/$folder/$mode/$label"
  mkdir -p "$out"
  local flags=() arg
@@ -24,6 +25,8 @@ run_one() {
    -o "$out/simulation.vvp" "$folder/HDL/tb/$mode/$top.sv" "${sources[@]}" > "$out/compile.log" 2>&1 || { cat "$out/compile.log" >&2; return 1; }
  local wave=(+nodump)
  if [[ $mode == demo ]]; then wave=(-fst "+wave=$out/wave.fst" "+vcd=$out/wave.fst"); fi
+ if [[ -n ${VIEW:-} ]]; then wave+=("+view=$VIEW"); fi
+ if [[ $i == 7 && -n ${MODEL:-} ]]; then wave+=("+MODEL=$MODEL"); fi
  if ! timeout "${SIM_TIMEOUT:-1800}" vvp -n -i "$out/simulation.vvp" "${wave[@]}" > "$out/simulation.log" 2>&1; then
    cat "$out/simulation.log" >&2; return 1
  fi

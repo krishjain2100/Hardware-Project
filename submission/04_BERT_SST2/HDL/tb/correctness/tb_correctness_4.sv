@@ -26,7 +26,8 @@ module tb_correctness_4 #(
     parameter int D_FF             = `BERT_D_FF,
     parameter int P                = `BERT_P,
     parameter int VOCAB_AW         = `BERT_VOCAB_AW,
-    parameter MEM_DIR              = `BERT_MEM_DIR
+    parameter MEM_DIR              = `BERT_MEM_DIR,
+    parameter INPUT_DIR            = MEM_DIR
 );
 
     logic clk = 0;
@@ -179,10 +180,10 @@ module tb_correctness_4 #(
 
         begin
             int tf;
-            tf = $fopen({MEM_DIR, "/input_tokens.mem"}, "r");
+            tf = $fopen({INPUT_DIR, "/input_tokens.mem"}, "r");
             if (tf != 0) begin
                 $fclose(tf);
-                $readmemh({MEM_DIR, "/input_tokens.mem"}, token_ids);
+                $readmemh({INPUT_DIR, "/input_tokens.mem"}, token_ids);
             end
         end
 
@@ -260,8 +261,8 @@ module tb_correctness_4 #(
             int                 cls_errors;
 
             cls_errors = 0;
-            $readmemh({MEM_DIR, "/expected_cls_vec.mem"}, expected_cls_vec);
-            $readmemh({MEM_DIR, "/expected_logits.mem"},  expected_logits);
+            $readmemh({INPUT_DIR, "/expected_cls_vec.mem"}, expected_cls_vec);
+            $readmemh({INPUT_DIR, "/expected_logits.mem"},  expected_logits);
             expected_pred = (expected_logits[1] > expected_logits[0]) ? 1'b1 : 1'b0;
 
             for (int i = 0; i < D_MODEL; i++) begin

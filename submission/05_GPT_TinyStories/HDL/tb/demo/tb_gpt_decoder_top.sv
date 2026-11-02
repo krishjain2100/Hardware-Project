@@ -20,6 +20,7 @@ module tb_gpt_decoder_top;
     localparam int PROMPT_LEN = `GPT_PROMPT_LEN;
     localparam int MAX_GEN    = `GPT_MAX_GEN; // Generate up to MAX_GEN tokens total (prompt + generated)
     parameter MEM_DIR         = `GPT_MEM_DIR;
+    parameter INPUT_DIR       = MEM_DIR;
     parameter int P           = `GPT_P;   // other values need repacked tables in MEM_DIR
     int kv = 1;                           // +kv=0 runs without the KV cache
 
@@ -134,8 +135,8 @@ module tb_gpt_decoder_top;
         $display("==================================================================");
 
         // Load prompt and expected tokens
-        $readmemh({MEM_DIR, "/", `GPT_PROMPT_TOKENS_FILE}, prompt_file_tokens);
-        $readmemh({MEM_DIR, "/", `GPT_EXPECTED_TOKENS_FILE}, expected_tokens);
+        $readmemh({INPUT_DIR, "/", `GPT_PROMPT_TOKENS_FILE}, prompt_file_tokens);
+        $readmemh({INPUT_DIR, "/", `GPT_EXPECTED_TOKENS_FILE}, expected_tokens);
 
         for (int i = 0; i < SEQ_LEN; i++) begin
             prompt_token_ids[i] = prompt_file_tokens[i][VOCAB_AW-1:0];

@@ -21,7 +21,8 @@ Each workload folder contains Python inference sources, HDL memories, and separa
 
 All HDL is hand-written SystemVerilog, compiled in IEEE 1800-2012 mode. HLS was not used.
 
-- HDL validation: Icarus Verilog/vvp 12.0 (stable), Bash 5.2.21 and GNU `timeout`.
+- HDL GUI: AMD/Xilinx Vivado for project setup, behavioral simulation with XSim, and waveform viewing.
+- Command-line HDL validation: Icarus Verilog/vvp 12.0 (stable), Bash 5.2.21 and GNU `timeout`.
 - Python validation: Python 3.12.3, NumPy 2.4.6 and PyTorch 2.14.1+cpu. Only audio inference requires PyTorch.
 - Earlier project synthesis: Vivado 2022.1. Package validation is behavioral simulation; it does not establish new FPGA area or timing results.
 
@@ -37,33 +38,26 @@ PYTHON=python3 bash run_python.sh
 
 Each workload folder also has its own `run_demo.sh` and `run_correctness.sh` for running that workload individually. The scripts locate the package root automatically.
 
+### Preparing another input
+
+`prepare_inputs.py` is included and works from this package alone. It uses the supplied weights, converts your input, and generates matching expected outputs in a new copy of the package. It does not train or generate new model weights. Python preparation needs NumPy, Pillow for images, and PyTorch for audio.
+
+```bash
+python3 prepare_inputs.py --model lenet --image /path/to/digit.png --output /tmp/lenet-test
+bash /tmp/lenet-test/run_custom.sh
+```
+
+Use `--model mlp|lenet|audio|bert|gpt|sweep` and `--case 1`, `2`, or `3` for the supplied choices. For your own inputs, use `--image`, `--wav`, `--text-file`, or `--tokens-file` with the corresponding model. Add `--unified` to prepare one of the five models for the unified wrapper. LeNet places the selected image first and keeps the other three images fixed. The output directory must be new and outside the source package/repository.
+
+For Vivado, use the prepared copy and set the testbench's memory paths to absolute paths accessible to Vivado. LeNet uses `ROM` for weights, `INPUT_FILE` for pixels, and `REFERENCE_DIR` for expected outputs; the other standalone benches use `INPUT_DIR` for inputs/reference files and their existing weight-path parameters. Relaunch after changing paths. `run_custom.sh demo` optionally generates a waveform through Icarus.
+
+BERT's matching word vocabulary is included in `Miscellaneous/vocab.json` for text preparation. GPT accepts six decimal token IDs from its 512-token vocabulary; the matching GPT word vocabulary is not bundled. The optional historical BERT comparison is available only when the full repository is present; current-model input preparation needs only this package.
+
 HDL simulation uses only the bundled memories and needs no Python, training, downloads or checkpoints. Python inference loads the HDL memories and compares its results with the included golden tensors. The audio inference script also preprocesses the four supplied WAV clips. MLP/audio calibration constants are defined directly in their Python models and matching HDL settings.
 
-Demo benches are self-checking and produce an FST waveform. Correctness benches suppress dumping; audio streaming and the LeNet parameter tests additionally exercise stalls and reset cancellation. The standalone GPT bench retains the existing Icarus workaround of reading DUT token storage hierarchically; the unified bench checks the propagated wrapper token outputs.
+Demo benches are self-checking. The shell demo runners produce FST waveforms; Vivado provides its native Wave window for GUI simulation. Correctness benches suppress dumping; audio streaming and the LeNet parameter tests additionally exercise stalls and reset cancellation. The standalone GPT bench retains the existing Icarus workaround of reading DUT token storage hierarchically; the unified bench checks the propagated wrapper token outputs.
 
 Generated files go under `results/`. `OUTPUT_DIR` changes that location; `SIM_TIMEOUT` sets the per-simulation timeout in seconds (default 1800). The runner fails on compilation/simulation errors, missing PASS banners, memory-loading warnings and timeouts. Generated waveforms, executables, logs and viewer presets are not included in this package.
-
-## Memory configurations
-
-| Design configuration | Parameters |
-|---|---|
-| MLP | P=16; M0=25711, S0=25, M1=24668, S1=24 |
-| Trained LeNet | P=8; convolution K_PAR=5/8/3; three slots; Conv1/Conv2/Conv3/FC1 shifts=0/2/4/3 |
-| LeNet parameter comparison | P=4/8/16 with K_PAR=8/8/8; P=8 with K_PAR=5/8/3 and 5/8/2; three slots; zero activation shifts |
-| Audio | P=8; K_PAR=16; three slots; S0..S8=10,6,7,6,7,6,7,6,7 |
-| BERT and GPT | P=16; complete fixed-point settings are in their HDL parameter headers |
-| Unified | Host/MLP/CNN P=8; transformer P=16; audio K_PAR=16; LeNet K_PAR=5/5/5 with zero activation shifts |
-
-Every P/K combination has matching ROMs and packed input/golden files. The LeNet comparison uses deterministic validation fixtures with seed 104729, separately from the trained MNIST model. The unified wrapper has separate P=8 MLP/CNN memories and reuses the P=16 transformer memories. Do not change P or K without repacking the corresponding files.
-
-All packed words place lane 0 in the least significant bits. Weights and activations are signed INT8; biases and logits are signed INT32, represented in two's complement.
-
-- **MLP:** weight order is output group, input term, lane. Bias order is group, lane. Its standalone input and expected activation/logit files contain scalar entries.
-- **LeNet:** for C output channels, groups=ceil(C/P) and local lanes=ceil(C/groups). Convolution weights are ordered by output group, kernel row, K_PAR chunk, term, local lane. Bias and FC memories use the layer's local lane count. Padding is included where needed.
-- **Audio:** weights and biases are scalar files. Inputs, feature maps, pooled values and expected logits are packed for P=8; each feature pixel starts its own channel group.
-- **Transformers:** embeddings are ordered by token/position, column group, lane. Projection and FFN weights are ordered by layer/head slice, output group, input term, lane. LayerNorm parameters are scalar. BERT classifier weights are scalar and class-major; GPT LM weights use output group, hidden term, lane. Token IDs are scalar 16-bit values.
-
-Exponential and reciprocal-square-root lookup tables are initialized inside the HDL for the selected parameters. Quantized parameters are included as required HDL memory files; separate trained checkpoint files and training code are omitted.
 
 ## Archive name
 

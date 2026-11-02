@@ -9,6 +9,8 @@ module tb_correctness_2;
     parameter int NUM_IMG = 4;
     parameter int IMAGE_SLOTS = 3;
     parameter ROM = "02_LeNet_MNIST/HDL/mem/p8_k5_8_3";
+    parameter REFERENCE_DIR = ROM;
+    parameter INPUT_FILE = {REFERENCE_DIR, "/lenet_input.hex"};
     localparam int P = 8, IG = `CNN_IN_DEPTH / P, IAW = $clog2(IG);
     localparam int P1R = 14*14, P2R = 5*5*2, C3G = 15, F1G = 11, F2G = 2;
 
@@ -142,14 +144,14 @@ module tb_correctness_2;
             $dumpvars(0, tb_correctness_2);
         end
         $timeformat(-9, 0, " ns", 0);
-        $readmemh("02_LeNet_MNIST/HDL/mem/p8_k5_8_3/lenet_input.hex", image);
-        $readmemh("02_LeNet_MNIST/HDL/mem/p8_k5_8_3/lenet_pool1.hex", exp_p1);
-        $readmemh("02_LeNet_MNIST/HDL/mem/p8_k5_8_3/lenet_pool2.hex", exp_p2);
-        $readmemh("02_LeNet_MNIST/HDL/mem/p8_k5_8_3/lenet_c3.hex", exp_c3);
-        $readmemh("02_LeNet_MNIST/HDL/mem/p8_k5_8_3/lenet_fc1.hex", exp_fc1);
-        $readmemh("02_LeNet_MNIST/HDL/mem/p8_k5_8_3/lenet_logits.hex", exp_logit);
-        $readmemh("02_LeNet_MNIST/HDL/mem/p8_k5_8_3/lenet_pred.hex", exp_pred);
-        $readmemh("02_LeNet_MNIST/HDL/mem/p8_k5_8_3/lenet_label.hex", label);
+        $readmemh(INPUT_FILE, image);
+        $readmemh({REFERENCE_DIR, "/lenet_pool1.hex"}, exp_p1);
+        $readmemh({REFERENCE_DIR, "/lenet_pool2.hex"}, exp_p2);
+        $readmemh({REFERENCE_DIR, "/lenet_c3.hex"}, exp_c3);
+        $readmemh({REFERENCE_DIR, "/lenet_fc1.hex"}, exp_fc1);
+        $readmemh({REFERENCE_DIR, "/lenet_logits.hex"}, exp_logit);
+        $readmemh({REFERENCE_DIR, "/lenet_pred.hex"}, exp_pred);
+        $readmemh({REFERENCE_DIR, "/lenet_label.hex"}, label);
         $display("lenet demo: trained MNIST LeNet-5, P=%0d, conv K_PAR 5/8/3, %0d images", P, NUM_IMG);
 
         repeat (3) @(negedge clk);
