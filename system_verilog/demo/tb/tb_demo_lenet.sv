@@ -99,7 +99,7 @@ module tb_demo_lenet;
         wire signed [31:0] value = dut.logits_flat[c*32 +: 32];
     end
     wire [3:0] best_class = dut.best_class;
-    logic [3:0] pred = 0, true_label = 0, golden_pred = 0;
+    logic [3:0] pred = 0, true_label = 0;
     logic correct = 0;
 
     // checkers: each stream is written in image order, so a running count
@@ -155,7 +155,7 @@ module tb_demo_lenet;
                                  c2_read_issue, c2_mac_issue, p1_committed, c2_read_row,
                                  c3_busy, fc1_busy, fc2_busy, result_valid,
                                  result_ready, result_id, result_cycle, first_latency_cycles,
-                                 result_gap_cycles, best_class, pred, golden_pred,
+                                 result_gap_cycles, best_class, pred,
                                  correct, dut.logits_valid, logit[0].value, logit[1].value,
                                  logit[2].value, logit[3].value, logit[4].value, logit[5].value,
                                  logit[6].value, logit[7].value, logit[8].value, logit[9].value);
@@ -165,7 +165,7 @@ module tb_demo_lenet;
                                  logit[0].value, logit[1].value, logit[2].value, logit[3].value,
                                  logit[4].value, logit[5].value, logit[6].value, logit[7].value,
                                  logit[8].value, logit[9].value, best_class, result_valid,
-                                 result_id, pred, golden_pred, true_label,
+                                 result_id, pred, true_label,
                                  correct);
                 end
                 "overview": begin
@@ -173,7 +173,7 @@ module tb_demo_lenet;
                                  c1_busy, c1_img, c2_busy, c2_img,
                                  tail_state, c3_busy, fc1_busy, fc2_busy,
                                  result_valid, result_ready, result_id, pred,
-                                 golden_pred, true_label, correct, p1_bad,
+                                 true_label, correct, p1_bad,
                                  p2_bad, c3_bad, fc1_bad, logit_bad);
                 end
                 "streaming": begin
@@ -258,7 +258,6 @@ module tb_demo_lenet;
                     errors++;
                 end
                 true_label = label[n];
-                golden_pred = exp_pred[n];
                 correct = (pred == label[n]);
                 if (correct) n_correct++;
                 $display("  image %0d: done at cycle %0d (t=%0t), predicted %0d, label %0d, %s",

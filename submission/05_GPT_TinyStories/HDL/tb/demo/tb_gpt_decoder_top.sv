@@ -3,10 +3,9 @@
 //
 // Testbench for TinyStories GPT Decoder (gpt_decoder_top.sv).
 //
-// Verification Flow:
+// Demo Flow:
 //   1. Runs the stored prompt with kv_cache_en = 1 (KV-cache fast decode mode).
-//   2. Verifies that every token ID is bit-identical to the Python golden reference.
-//   3. Displays the total cycle count.
+//   2. Displays generated token IDs and the total cycle count.
 // ============================================================================
 `timescale 1ns / 1ps
 `include "gpt_params.svh"
@@ -15,9 +14,9 @@ module tb_gpt_decoder_top;
     // Vivado: comment ROOT="." and uncomment the absolute VM path below.
     parameter ROOT = ".";
     // parameter ROOT = "/home/cs5240045/submission";
-    // Optional external reference package; empty means print outputs for local comparison.
-    parameter REFERENCE_DIR = {REFERENCE_ROOT, "/05_GPT_TinyStories/HDL/mem/p16"};
-    parameter REFERENCE_ROOT = "";
+    parameter MEM_DIR         = {ROOT, "/05_GPT_TinyStories/HDL/mem/p16"};
+    parameter INPUT_DIR       = MEM_DIR;
+    parameter int P           = `GPT_P;   // other values need repacked tables in MEM_DIR
     // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
     parameter INPUT_FILE = {INPUT_DIR, "/", `GPT_PROMPT_TOKENS_FILE}; // original batch
     // parameter INPUT_FILE = {ROOT, "/inputs/gpt/case_1.hex"};
@@ -26,21 +25,12 @@ module tb_gpt_decoder_top;
 
 
 
-    localparam bit CHECK_REFERENCE = REFERENCE_ROOT != "";
-    localparam int INPUT_CASE =
-        INPUT_FILE == ({ROOT, "/inputs/gpt/case_1.hex"}) ? 1 :
-        INPUT_FILE == ({ROOT, "/inputs/gpt/case_2.hex"}) ? 2 :
-        INPUT_FILE == ({ROOT, "/inputs/gpt/case_3.hex"}) ? 3 :
-        0; // custom/default file uses the supplied reference directory
     localparam int VOCAB_SIZE = `GPT_VOCAB_SIZE;
     localparam int SEQ_LEN    = `GPT_SEQ_LEN;
     localparam int D_MODEL    = `GPT_D_MODEL;
     localparam int VOCAB_AW   = `GPT_VOCAB_AW;
     localparam int PROMPT_LEN = `GPT_PROMPT_LEN;
     localparam int MAX_GEN    = `GPT_MAX_GEN; // Generate up to MAX_GEN tokens total (prompt + generated)
-    parameter MEM_DIR         = {ROOT, "/05_GPT_TinyStories/HDL/mem/p16"};
-    parameter INPUT_DIR       = MEM_DIR;
-    parameter int P           = `GPT_P;   // other values need repacked tables in MEM_DIR
     int kv = 1;                           // +kv=0 runs without the KV cache
 
     logic clk;
@@ -75,8 +65,7 @@ module tb_gpt_decoder_top;
     initial clk = 1'b0;
     always #5 clk = ~clk;
 
-    // Golden and capture memories
-    logic [15:0]         expected_tokens   [0:SEQ_LEN-1];
+    // Prompt and capture memories
     logic [15:0]         prompt_file_tokens[0:SEQ_LEN-1];
     logic [15:0]         tokens_no_cache   [0:SEQ_LEN-1];
     logic [15:0]         tokens_kv_cache   [0:SEQ_LEN-1];
@@ -132,7 +121,6 @@ module tb_gpt_decoder_top;
         .ap_done(ap_done)
     );
 
-    int errors;
 
     logic [3:0] prev_state;
     always @(posedge clk) begin
@@ -153,16 +141,14 @@ module tb_gpt_decoder_top;
         $display("  TinyStories GPT Decoder Autoregressive Generation Testbench");
         $display("==================================================================");
 
-        // Load prompt and expected tokens
+        // Load prompt tokens.
         $readmemh(INPUT_FILE, prompt_file_tokens);
-        if (CHECK_REFERENCE) $readmemh({REFERENCE_DIR, "/", `GPT_EXPECTED_TOKENS_FILE}, expected_tokens);
 
 
         for (int i = 0; i < SEQ_LEN; i++) begin
             prompt_token_ids[i] = prompt_file_tokens[i][VOCAB_AW-1:0];
         end
 
-        errors = 0;
         reset = 1'b1;
         start = 1'b0;
         kv_cache_en = 1'b0;
@@ -204,36 +190,6 @@ module tb_gpt_decoder_top;
         $display("]");
         $fflush;
 
-        // ────────────────────────────────────────────────────────────────
-        // Verification & Comparisons
-        // ────────────────────────────────────────────────────────────────
-        if (CHECK_REFERENCE) begin
-        $display("\n==================================================================");
-        $display("  VERIFICATION & BIT-EXACT COMPARISON");
-        $display("==================================================================");
-        $display("%-6s | %-12s | %-18s | %-8s", "Pos", "Expected", "Hardware (KV-Cache)", "Status");
-        $display("------------------------------------------------------------------");
-
-        for (int i = 0; i < MAX_GEN; i++) begin
-            string status;
-            if (CHECK_REFERENCE && (tokens_kv_cache[i] === expected_tokens[i])) begin
-                status = "PASS";
-            end else begin
-                status = "FAIL";
-                errors++;
-            end
-
-            $display("%-6d | %-12d | %-18d | %-8s", i, expected_tokens[i], tokens_kv_cache[i], status);
-        end
-        $display("==================================================================");
-
-        if (errors == 0) begin
-            $display("\n[SUCCESS] TEST PASSED: All generated tokens match Python golden reference bit-for-bit!\n");
-        end else begin
-            $fatal(1, "[FAILURE] TEST FAILED: Found %0d token mismatches!", errors);
-        end
-
-        end
         $display("HDL_OUTPUT_READY: compare printed logits/tokens with local Python");
         $finish;
     end

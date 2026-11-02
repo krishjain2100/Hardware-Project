@@ -11,6 +11,7 @@ module tb_correctness_2;
     // parameter ROOT = "/home/cs5240045/submission";
     // Optional external reference package; empty means print outputs for local comparison.
     parameter REFERENCE_ROOT = "";
+    parameter ROM = {ROOT, "/02_LeNet_MNIST/HDL/mem/p8_k5_8_3"};
     // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
     parameter INPUT_FILE = {ROM, "/lenet_input.hex"}; // original batch
     // parameter INPUT_FILE = {ROOT, "/inputs/lenet/case_1.hex"};
@@ -19,7 +20,6 @@ module tb_correctness_2;
 
     parameter int NUM_IMG = 4;
     parameter int IMAGE_SLOTS = 3;
-    parameter ROM = {ROOT, "/02_LeNet_MNIST/HDL/mem/p8_k5_8_3"};
     parameter REFERENCE_DIR = {REFERENCE_ROOT, "/02_LeNet_MNIST/HDL/mem/p8_k5_8_3"};
 
     localparam bit CHECK_REFERENCE = REFERENCE_ROOT != "";

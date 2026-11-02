@@ -4,8 +4,10 @@ module tb_correctness_3 #(
     parameter ROOT = ".",
     // parameter ROOT = "/home/cs5240045/submission",
     // Optional external reference package; empty means print outputs for local comparison.
-    parameter REFERENCE_DIR = {REFERENCE_ROOT, "/03_DSCNN_SpeechCommands/HDL/mem/p8"},
     parameter REFERENCE_ROOT = "",
+    parameter REFERENCE_DIR = {REFERENCE_ROOT, "/03_DSCNN_SpeechCommands/HDL/mem/p8"},
+    parameter ROM_DIR = {ROOT, "/03_DSCNN_SpeechCommands/HDL/mem/p8"},
+    parameter INPUT_DIR = ROM_DIR,
     // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
     parameter INPUT_FILE = {INPUT_DIR,"/audio_input.hex"}, // original batch
     // parameter INPUT_FILE = {ROOT, "/inputs/audio/case_1.hex"},
@@ -18,9 +20,7 @@ module tb_correctness_3 #(
     parameter int IMAGES = 4,
     parameter int STALL = 1,
     parameter int RESET_MID = 1,
-    parameter int S0=10, S1=6, S2=7, S3=6, S4=7, S5=6, S6=7, S7=6, S8=7,
-    parameter ROM_DIR = {ROOT, "/03_DSCNN_SpeechCommands/HDL/mem/p8"},
-    parameter INPUT_DIR = ROM_DIR
+    parameter int S0=10, S1=6, S2=7, S3=6, S4=7, S5=6, S6=7, S7=6, S8=7
 );
     localparam bit CHECK_REFERENCE = REFERENCE_ROOT != "";
     localparam int INPUT_CASE =

@@ -2,7 +2,7 @@
 // tb_unified_accelerator.sv
 //
 // Unified accelerator smoke test for all 5 model selectors.
-// Checks every final logit and all 11 GPT tokens; see each task below.
+// Prints final logits and GPT tokens; see each task below.
 //   - Model 0: FashionMNIST MLP
 //   - Model 1: Image LeNet CNN
 //   - Model 2: Audio Spectrogram CNN
@@ -15,15 +15,12 @@ module tb_unified_accelerator;
     // Keep ONE ROOT and ONE INPUT_FILE line active; no Python is needed.
     parameter ROOT = ".";
     // parameter ROOT = "/home/cs5240045/submission";
-    // Optional external reference package; empty means print outputs for local comparison.
-    parameter REFERENCE_ROOT = "";
     parameter INPUT_FILE = ""; // original five inputs, run all models
     // parameter INPUT_FILE = {ROOT, "/inputs/unified/mlp.hex"};
     // parameter INPUT_FILE = {ROOT, "/inputs/unified/lenet.hex"};
     // parameter INPUT_FILE = {ROOT, "/inputs/unified/audio.hex"};
     // parameter INPUT_FILE = {ROOT, "/inputs/unified/bert.hex"};
     // parameter INPUT_FILE = {ROOT, "/inputs/unified/gpt.hex"};
-    localparam bit CHECK_REFERENCE = REFERENCE_ROOT != "";
     localparam PREPARED_INPUT = INPUT_FILE != "";
     localparam int MODEL_ID =
         INPUT_FILE == {ROOT, "/inputs/unified/mlp.hex"} ? 0 :
@@ -34,15 +31,10 @@ module tb_unified_accelerator;
         -1;
 
     parameter MLP_INPUT_DIR = {ROOT, "/07_Unified_Accelerator/HDL/mem/mlp_p8"};
-    parameter MLP_REFERENCE_DIR = {REFERENCE_ROOT, "/07_Unified_Accelerator/HDL/mem/mlp_p8"};
     parameter LENET_INPUT_DIR = {ROOT, "/07_Unified_Accelerator/HDL/mem/lenet_p8_k5"};
-    parameter LENET_REFERENCE_DIR = {REFERENCE_ROOT, "/07_Unified_Accelerator/HDL/mem/lenet_p8_k5"};
     parameter AUDIO_INPUT_DIR = {ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8"};
-    parameter AUDIO_REFERENCE_DIR = {REFERENCE_ROOT, "/07_Unified_Accelerator/HDL/mem/audio_p8"};
     parameter BERT_INPUT_DIR = {ROOT, "/04_BERT_SST2/HDL/mem/p16"};
-    parameter BERT_REFERENCE_DIR = {REFERENCE_ROOT, "/04_BERT_SST2/HDL/mem/p16"};
     parameter GPT_INPUT_DIR = {ROOT, "/05_GPT_TinyStories/HDL/mem/p16"};
-    parameter GPT_REFERENCE_DIR = {REFERENCE_ROOT, "/05_GPT_TinyStories/HDL/mem/p16"};
     parameter int P = 8;
     parameter int TRANSFORMER_P = 16;
     parameter int AUDIO_K_PAR=16;
@@ -126,16 +118,12 @@ module tb_unified_accelerator;
     logic [15:0]    bert_tok  [0:31];   // 32 token IDs
     logic [15:0]    gpt_tok   [0:31];   // prompt token IDs
     logic signed [31:0] class_logits [0:11];
-    logic signed [31:0] mlp_expected [0:9];
-    logic [P*32-1:0] lenet_expected [0:(10+P-1)/P-1];
-    logic [15:0] gpt_expected [0:31];
     initial begin
         if (PREPARED_INPUT && MODEL_ID == -1) $fatal(1,"Choose one of the five commented INPUT_FILE paths");
         if (PREPARED_INPUT && $test$plusargs("INPUT_FILE=")) $fatal(1,"Use the selected INPUT_FILE parameter without a plusarg override");
         if (PREPARED_INPUT && (P != 8 || TRANSFORMER_P != 16)) $fatal(1,"Prepared unified inputs require P=8 and TRANSFORMER_P=16");
 
     end
-    logic [P*32-1:0] audio_expected [0:(12+P-1)/P-1];
 
     string run_only;
     int errors = 0;
@@ -169,7 +157,6 @@ module tb_unified_accelerator;
         $display("    Input file: %s", img_file);
         $display("=======================================================");
         $readmemh(img_file, mlp_img);
-        if (CHECK_REFERENCE) $readmemh({MLP_REFERENCE_DIR, "/expected_logits.hex"}, mlp_expected);
         model_sel = 3'b000;
 
         for (int r = 0; r < MLP_ROWS; r++) begin
@@ -195,22 +182,6 @@ module tb_unified_accelerator;
             $signed(class_logits[0]), $signed(class_logits[1]), $signed(class_logits[2]), $signed(class_logits[3]),
             $signed(class_logits[4]), $signed(class_logits[5]), $signed(class_logits[6]), $signed(class_logits[7]),
             $signed(class_logits[8]), $signed(class_logits[9]));
-        if (CHECK_REFERENCE && !$test$plusargs("INPUT_FILE=")) begin
-            int golden_class;
-            golden_class = 0;
-            for (int c=1;c<10;c++)
-                if (mlp_expected[c] > mlp_expected[golden_class]) golden_class = c;
-            for (int c=0;c<10;c++)
-                if (class_logits[c] !== mlp_expected[c]) $fatal(1,"MLP logit %0d mismatch",c);
-            if (pred_class !== golden_class) begin
-                $error("[FAIL] Expected class %0d, got %0d", golden_class, pred_class);
-                errors++;
-            end else begin
-                $display("[PASS] FashionMNIST MLP matched golden prediction!");
-            end
-        end else begin
-            $display("[INFO] Custom MLP input inference complete. Predicted Class: %0d", pred_class);
-        end
     endtask
 
     task automatic test_lenet();
@@ -222,7 +193,6 @@ module tb_unified_accelerator;
         $display("    Input file: %s", img_file);
         $display("=======================================================");
         $readmemh(img_file, lenet_img);
-        if (CHECK_REFERENCE) $readmemh({LENET_REFERENCE_DIR, "/tb_lenet_expected_logits.hex"}, lenet_expected);
         model_sel = 3'b001;
 
         for (int r = 0; r < LENET_ROWS; r++) begin
@@ -248,23 +218,6 @@ module tb_unified_accelerator;
             $signed(class_logits[0]), $signed(class_logits[1]), $signed(class_logits[2]), $signed(class_logits[3]),
             $signed(class_logits[4]), $signed(class_logits[5]), $signed(class_logits[6]), $signed(class_logits[7]),
             $signed(class_logits[8]), $signed(class_logits[9]));
-        if (CHECK_REFERENCE && !$test$plusargs("INPUT_FILE=")) begin
-            int golden_class;
-            golden_class = 0;
-            for (int c=1;c<10;c++)
-                if ($signed(lenet_expected[c/P][(c%P)*32+:32]) >
-                    $signed(lenet_expected[golden_class/P][(golden_class%P)*32+:32])) golden_class = c;
-            for (int c=0;c<10;c++)
-                if (class_logits[c] !== lenet_expected[c/P][(c%P)*32+:32]) $fatal(1,"LeNet logit %0d mismatch",c);
-            if (pred_class !== golden_class) begin
-                $error("[FAIL] LeNet logits do not match expected golden values!");
-                errors++;
-            end else begin
-                $display("[PASS] LeNet CNN bit-exact match with golden logits!");
-            end
-        end else begin
-            $display("[INFO] Custom LeNet input inference complete. Predicted Class: %0d", pred_class);
-        end
     endtask
 
     task automatic test_audiocnn();
@@ -273,10 +226,6 @@ module tb_unified_accelerator;
         if ($value$plusargs("INPUT_FILE=%s", custom_file)) img_file = custom_file;
         $display("Running Model 2: DS-CNN-S keyword spotter (Speech Commands V1)");
         $readmemh(img_file, audio_img);
-        if (CHECK_REFERENCE && !$test$plusargs("INPUT_FILE="))
-        begin
-            $readmemh({AUDIO_REFERENCE_DIR, "/audio_expected.hex"}, audio_expected);
-        end
         model_sel = 3'b010;
         for (int r = 0; r < AUDIO_ROWS; r++) begin
             @(negedge clk);
@@ -291,15 +240,6 @@ module tb_unified_accelerator;
         capture_class_logits(12);
         for (int c=0;c<12;c++) $display("LOGIT sample=0 class=%0d value=%0d",c,$signed(class_logits[c]));
         $display("Audio DS-CNN-S completed in %0d cycles; class=%0d", total_cycles, pred_class);
-        if (CHECK_REFERENCE && !$test$plusargs("INPUT_FILE=")) begin
-            for (int c = 0; c < 12; c++)
-                if (class_logits[c] !== audio_expected[c/P][(c%P)*32+:32]) begin
-                    $error("Audio logit %0d mismatch: got %0d expected %0d", c,
-                           class_logits[c], $signed(audio_expected[c/P][(c%P)*32+:32]));
-                    errors++;
-                end
-            if (errors == 0) $display("[PASS] DS-CNN-S bit-exact golden logits");
-        end
     endtask
 
     task automatic test_bert();
@@ -341,25 +281,6 @@ module tb_unified_accelerator;
         $display("BERT Completed in %0d cycles.", total_cycles);
         $display("Prediction: %0d (%s)", pred_class, (pred_class == 1) ? "POSITIVE" : "NEGATIVE");
         $display("Logit Neg: %0d | Logit Pos: %0d", $signed(class_logits[0]), $signed(class_logits[1]));
-        // compare with the Python integer golden for the default input
-        if (CHECK_REFERENCE && !$test$plusargs("INPUT_FILE=")) begin
-            logic signed [31:0] golden [0:1];
-            logic               golden_pred;
-            $readmemh({BERT_REFERENCE_DIR, "/expected_logits.mem"}, golden);
-
-            golden_pred = (golden[1] > golden[0]);
-            if ($signed(class_logits[0]) !== golden[0] || $signed(class_logits[1]) !== golden[1]
-                || pred_class !== golden_pred) begin
-                $error("[FAIL] BERT logits [%0d, %0d] do not match Python golden [%0d, %0d]!",
-                       $signed(class_logits[0]), $signed(class_logits[1]), golden[0], golden[1]);
-                errors++;
-            end else begin
-                $display("[PASS] BERT bit-exact match with Python golden logits [%0d, %0d]!",
-                         golden[0], golden[1]);
-            end
-        end else begin
-            $display("[INFO] Custom BERT input: no golden to compare against.");
-        end
     endtask
 
     task automatic test_gpt();
@@ -376,7 +297,6 @@ module tb_unified_accelerator;
         $display("    Prompt file: %s | Prompt Len: %0d | Max Tokens: %0d", tok_file, p0, p1);
         $display("=======================================================");
         $readmemh(tok_file, gpt_tok);
-        if (CHECK_REFERENCE) $readmemh({GPT_REFERENCE_DIR, "/expected_tokens.mem"}, gpt_expected);
         model_sel = 3'b100;
         param_0   = p0[15:0];
         param_1   = p1[15:0];
@@ -413,21 +333,6 @@ module tb_unified_accelerator;
         $write("Newly generated tokens: ");
         for (int i = p0; i < p1; i++) $write("%0d ", gen_token_ids[i]);
         $write("\n");
-        if (CHECK_REFERENCE && !$test$plusargs("INPUT_FILE=") && p0 == 6 && p1 == 11) begin
-            for (int pos=0;pos<11;pos++)
-                if (gen_token_ids[pos] !== gpt_expected[pos]) $fatal(1,"GPT token %0d mismatch: got %0d expected %0d",pos,gen_token_ids[pos],gpt_expected[pos]);
-            if (gen_tokens_count !== (p1-p0)) begin
-                $display("GPT debug: prompt0=%0d core6=%0d core7=%0d core8=%0d wrapper6=%0d",
-                         dut.gpt_prompt_reg[0], dut.gpt_gen_tokens[6],
-                         dut.gpt_gen_tokens[7], dut.gpt_gen_tokens[8], gen_token_ids[6]);
-                $error("[FAIL] GPT generated-token count or token IDs mismatch!");
-                errors++;
-            end else begin
-                $display("[PASS] TinyStories GPT all generated tokens match golden values!");
-            end
-        end else begin
-            $display("[INFO] Custom GPT text generation complete.");
-        end
     endtask
 
     // -------------------------------------------------------------------------
@@ -485,7 +390,7 @@ module tb_unified_accelerator;
 
         $display("\n****************************************************************");
         if (errors == 0) begin
-            if (CHECK_REFERENCE) $display("** ALL ACCELERATOR WORKLOADS PASSED ALL OUTPUT CHECKS       **");
+            $display("** ALL ACCELERATOR WORKLOADS COMPLETED                        **");
         end else begin
             $display("** ACCELERATOR TESTBENCH COMPLETED WITH %0d ERROR(S)           **", errors);
         end

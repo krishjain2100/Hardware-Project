@@ -10,7 +10,7 @@ At the top of **every demo and correctness testbench**, there is a `ROOT` choice
 
 1. Comment out `parameter ROOT = "."` and uncomment `parameter ROOT = "/home/cs5240045/submission"`.
 2. Comment out the active default `INPUT_FILE` line. Uncomment **exactly one** of the example `INPUT_FILE` lines. Keep its punctuation: some benches use `;`, others use `,` inside their parameter list.
-3. Leave the weight directory parameters at their supplied defaults: they follow `ROOT` automatically. Leave `REFERENCE_ROOT=""` for the normal demo workflow; no expected-output files will be loaded.
+3. Leave the weight directory parameters at their supplied defaults: they follow `ROOT` automatically. Demo testbenches print hardware outputs without loading expected-output files.
 4. Set the intended bench as the simulation top. **Relaunch Simulation**, then **Run All** after changing a path or configuration.
 
 For example, in `02_LeNet_MNIST/HDL/tb/demo/tb_demo_lenet.sv`, choosing digit 2 looks like:
@@ -97,9 +97,9 @@ These are deterministic synthetic fixtures 0, 1 and 2, used for hardware validat
 For example, P=8 and K=5/8/3 uses:
 
 ```systemverilog
+parameter int P=8, K_PAR=8, C1_K_PAR=5, C2_K_PAR=8, C3_K_PAR=3,
 parameter ROM_DIR = {ROOT, "/06_LeNet_PK_Sweep/HDL/mem/p8_k5_8_3"},
 parameter INPUT_DIR = ROM_DIR,
-parameter int P=8, K_PAR=8, C1_K_PAR=5, C2_K_PAR=8, C3_K_PAR=3,
 ```
 
 The three P=8 configurations share the input files, but each uses its own correctly packed weight directory and configuration-specific local Python inference.
@@ -132,7 +132,7 @@ An ordinary run ends with `HDL_OUTPUT_READY`; this means outputs are available, 
 
 ## Exact weight paths
 
-After setting `ROOT`, the model weights follow it automatically. **Do not change them when choosing a supplied input.** No weights are copied per example. `REFERENCE_ROOT`/`REFERENCE_DIR` are optional checker settings and should stay at their defaults for the normal workflow.
+After setting `ROOT`, the model weights follow it automatically. **Do not change them when choosing a supplied input.** No weights are copied per example. `REFERENCE_ROOT`/`REFERENCE_DIR` appear only in correctness benches for optional numerical checks; leave them at their defaults for the normal workflow.
 
 | Bench | Weight parameter(s) | Resolved directory on this VM |
 |---|---|---|
@@ -231,7 +231,7 @@ Its four rows correspond to digits `[2,2,1,0]`. The Vivado console prints the sa
 
 ### Optional automatic correctness checking with external references
 
-Normal demo/correctness runs keep `REFERENCE_ROOT=""` and print `HDL_OUTPUT_READY`. They perform their runtime/protocol checks, but do **not** claim a Python numerical match. For automatic bit-exact checking, generate references locally into a temporary copy outside the submission:
+Normal demo runs and correctness runs with `REFERENCE_ROOT=""` print `HDL_OUTPUT_READY`. They perform their runtime/protocol checks, but do **not** claim a Python numerical match. For automatic bit-exact checking, generate references locally into a temporary copy outside the submission:
 
 ```bash
 python3 testing/prepare_inputs.py --model lenet --case 2 --output /tmp/check-lenet-2
@@ -257,9 +257,9 @@ The original GTKWave layouts are in `system_verilog/demo/gtkw/`. The demo testbe
 
 To show only one original layout in Vivado, delete all entries from the Wave window's signal-name pane, select the demo testbench in **Scopes**, and add the individual signals from **Objects**. Do not add the whole scope. After selecting them, use **File → Simulation Waveform → Save Configuration As** to keep this selection in the Vivado project, then Restart and Run All to capture their history from time zero. For LeNet's native Vivado waveform, set `DUMP_WAVES=0` to suppress its separate VCD file.
 
-For the compact original `lenet_result.gtkw` view, add exactly these 21 objects from `tb_demo_lenet`: `clk`, `tail_state`, `fc2_we`, `fc2_addr`, `logit[0].value` through `logit[9].value`, `best_class`, `result_valid`, `result_id`, `pred`, `golden_pred`, `true_label`, and `correct`. The original `lenet_pipeline.gtkw` intentionally contains 44 signals; select that larger set only when showing pipeline overlap. `golden_pred` is meaningful when an external reference package is enabled.
+For the compact result view, add these 20 objects from `tb_demo_lenet`: `clk`, `tail_state`, `fc2_we`, `fc2_addr`, `logit[0].value` through `logit[9].value`, `best_class`, `result_valid`, `result_id`, `pred`, `true_label`, and `correct`. Select the larger pipeline view only when showing pipeline overlap.
 
-The LeNet **demo** bench no longer declares `exp_p1`, `exp_p2`, `exp_c3`, `exp_fc1`, or `exp_logit`. If Vivado still shows those old red/X signals, **Relaunch Simulation** to recompile the changed testbench, then remove the old entries from Wave. The separate correctness bench retains optional checker arrays; with `REFERENCE_ROOT=""`, they are unloaded and should not be added to Wave. Neither set feeds the accelerator.
+The demo benches no longer declare expected-output arrays or `golden_pred`. If Vivado still shows old red/X signals, **Relaunch Simulation** to recompile the changed testbench, then remove the old entries from Wave. The separate correctness benches retain optional checker arrays; with `REFERENCE_ROOT=""`, they are unloaded and should not be added to Wave. Neither set feeds the accelerator.
 
 For a compact LeNet view, add `clk`, `start`, `result_valid`, `result_id`, `pred`, `true_label`, and `correct`. Add `c1_busy`, `c2_busy`, `c3_busy`, `fc1_busy`, `fc2_busy` for pipeline activity. Add each `logit[n].value` only if showing logits, displayed as signed decimal.
 

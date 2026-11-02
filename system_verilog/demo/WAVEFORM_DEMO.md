@@ -48,7 +48,7 @@ Commands clips. BERT and GPT require their exported ROMs.
 
 Point to `start`, then the nonoverlapping `l0_busy`, `l1_busy`, and `l2_busy`
 intervals: the same engine processes FC1, FC2, and FC3 in order. At
-`result_valid`, `pred_class`, `golden_pred`, and `true_label` agree, `correct`
+`result_valid`, `pred_class`, and `true_label` agree, `correct`
 is high, and `h1_bad`, `h2_bad`, and `logit_bad` remain zero. In the result
 view, the ten signed logits show that the chosen class is the largest logit.
 The `PASS` line in `demo/logs/mlp_net_p16.log` checks all four images.
@@ -83,7 +83,7 @@ The pipeline and result views show all ten RTL logits. Read them when
 `result_valid` is high and all bits of `logits_valid` are set.
 `result_id` changes when the next image enters the Conv3/FC tail; the
 testbench updates `pred` only after that image reaches `result_valid`.
-At each result, `pred` equals `golden_pred` and the label, and `correct` is
+At each result, `pred` equals the label, and `correct` is
 high. The checker counters (`p1_bad`, `p2_bad`, `c3_bad`, `fc1_bad`,
 `logit_bad`) stay zero. The result view exposes all ten signed logits.
 
@@ -109,7 +109,7 @@ trace used by the P/K sweep has its own focused signal list.
 | `result_cycle`, `first_latency_cycles`, `result_gap_cycles` | Testbench cycle measurements at result completion; the steady gap is 4,176 cycles here |
 | `fc2_we`, `fc2_addr` in the result preset | FC2 writes logits in two groups of five; address 0 fills classes 0–4, then address 1 fills classes 5–9 |
 | `logits_valid[9:0]`, `logit[0..9].value` | Bits mark which signed INT32 logits have arrived; classes 0–4 and 5–9 arrive in two FC2 groups |
-| `best_class`, `pred`, `golden_pred`, `true_label`, `correct` | Hardware running argmax, testbench readback class, Python expected class, MNIST label, and whether the prediction matches that label |
+| `best_class`, `pred`, `true_label`, `correct` | Hardware running argmax, testbench readback class, MNIST label, and whether the prediction matches that label |
 
 `pred` and `correct` update after the testbench reads a valid result. The
 `logit[0..9].value` probes show only RTL values; Python logits stay in the

@@ -21,8 +21,10 @@ module tb_correctness_4 #(
     parameter ROOT = ".",
     // parameter ROOT = "/home/cs5240045/submission",
     // Optional external reference package; empty means print outputs for local comparison.
-    parameter REFERENCE_DIR = {REFERENCE_ROOT, "/04_BERT_SST2/HDL/mem/p16"},
     parameter REFERENCE_ROOT = "",
+    parameter REFERENCE_DIR = {REFERENCE_ROOT, "/04_BERT_SST2/HDL/mem/p16"},
+    parameter MEM_DIR              = {ROOT, "/04_BERT_SST2/HDL/mem/p16"},
+    parameter INPUT_DIR            = MEM_DIR,
     // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
     parameter INPUT_FILE = {INPUT_DIR, "/input_tokens.mem"}, // original batch
     // parameter INPUT_FILE = {ROOT, "/inputs/bert/case_1.hex"},
@@ -37,9 +39,7 @@ module tb_correctness_4 #(
     parameter int D_V              = `BERT_D_V,
     parameter int D_FF             = `BERT_D_FF,
     parameter int P                = `BERT_P,
-    parameter int VOCAB_AW         = `BERT_VOCAB_AW,
-    parameter MEM_DIR              = {ROOT, "/04_BERT_SST2/HDL/mem/p16"},
-    parameter INPUT_DIR            = MEM_DIR
+    parameter int VOCAB_AW         = `BERT_VOCAB_AW
 );
     localparam bit CHECK_REFERENCE = REFERENCE_ROOT != "";
     localparam int INPUT_CASE =

@@ -16,8 +16,11 @@ module tb_correctness_5;
     parameter ROOT = ".";
     // parameter ROOT = "/home/cs5240045/submission";
     // Optional external reference package; empty means print outputs for local comparison.
-    parameter REFERENCE_DIR = {REFERENCE_ROOT, "/05_GPT_TinyStories/HDL/mem/p16"};
     parameter REFERENCE_ROOT = "";
+    parameter REFERENCE_DIR = {REFERENCE_ROOT, "/05_GPT_TinyStories/HDL/mem/p16"};
+    parameter MEM_DIR         = {ROOT, "/05_GPT_TinyStories/HDL/mem/p16"};
+    parameter INPUT_DIR       = MEM_DIR;
+    parameter int P           = `GPT_P;   // other values need repacked tables in MEM_DIR
     // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
     parameter INPUT_FILE = {INPUT_DIR, "/", `GPT_PROMPT_TOKENS_FILE}; // original batch
     // parameter INPUT_FILE = {ROOT, "/inputs/gpt/case_1.hex"};
@@ -38,9 +41,6 @@ module tb_correctness_5;
     localparam int VOCAB_AW   = `GPT_VOCAB_AW;
     localparam int PROMPT_LEN = `GPT_PROMPT_LEN;
     localparam int MAX_GEN    = `GPT_MAX_GEN; // Generate up to MAX_GEN tokens total (prompt + generated)
-    parameter MEM_DIR         = {ROOT, "/05_GPT_TinyStories/HDL/mem/p16"};
-    parameter INPUT_DIR       = MEM_DIR;
-    parameter int P           = `GPT_P;   // other values need repacked tables in MEM_DIR
     int kv = 1;                           // +kv=0 runs without the KV cache
 
     logic clk;

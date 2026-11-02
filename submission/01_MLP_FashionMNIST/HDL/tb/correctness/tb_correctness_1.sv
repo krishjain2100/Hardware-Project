@@ -9,8 +9,9 @@ module tb_correctness_1;
     parameter ROOT = ".";
     // parameter ROOT = "/home/cs5240045/submission";
     // Optional external reference package; empty means print outputs for local comparison.
-    parameter REFERENCE_DIR = {REFERENCE_ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16"};
     parameter REFERENCE_ROOT = "";
+    parameter INPUT_DIR = {ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16"};
+    parameter REFERENCE_DIR = {REFERENCE_ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16"};
     // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
     parameter INPUT_FILE = {INPUT_DIR, "/net_img.hex"}; // original batch
     // parameter INPUT_FILE = {ROOT, "/inputs/mlp/case_1.hex"};
@@ -19,7 +20,6 @@ module tb_correctness_1;
 
     parameter int P = 16;
     parameter int NUM_IMG = 4;
-    parameter INPUT_DIR = {ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16"};
     parameter int M0 = `MLP_M0, S0 = `MLP_S0, M1 = `MLP_M1, S1 = `MLP_S1;
     parameter L0_W = {ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16/l0_w_p16.hex"}, L0_B = {ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16/l0_b_p16.hex"};
     parameter L1_W = {ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16/l1_w_p16.hex"}, L1_B = {ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16/l1_b_p16.hex"};

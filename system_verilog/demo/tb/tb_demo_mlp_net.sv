@@ -72,7 +72,7 @@ module tb_demo_mlp_net;
     for (genvar c = 0; c < D3; c++) begin : logit
         wire signed [31:0] value = dut.logits_flat[c*32 +: 32];
     end
-    logic [3:0] true_label = 0, golden_pred = 0;
+    logic [3:0] true_label = 0;
     logic result_valid = 0, correct = 0;
 
     // checker: hidden layers as they stream out, then the logits
@@ -103,7 +103,7 @@ module tb_demo_mlp_net;
                     $dumpvars(0, reset, start, busy, done,
                                  net_state, img, l0_busy, l1_busy,
                                  l2_busy, l0_out_we, l1_out_we, l2_out_we,
-                                 pred_class, golden_pred, true_label, result_valid,
+                                 pred_class, true_label, result_valid,
                                  correct, h1_bad, h2_bad, logit_bad);
                 end
                 "layers": begin
@@ -125,7 +125,7 @@ module tb_demo_mlp_net;
                                  l2_out_we, l2_done, done, logit[0].value,
                                  logit[1].value, logit[2].value, logit[3].value, logit[4].value,
                                  logit[5].value, logit[6].value, logit[7].value, logit[8].value,
-                                 logit[9].value, pred_class, golden_pred, true_label,
+                                 logit[9].value, pred_class, true_label,
                                  correct);
                 end
                 default: $fatal(1, "Unknown waveform view: %s", wave_view);
@@ -186,7 +186,6 @@ module tb_demo_mlp_net;
                 errors++;
             end
             true_label = label[img];
-            golden_pred = exp_pred[img];
             correct = (pred_class == label[img]);
             result_valid = 1;
             if (pred_class == label[img]) n_correct++;

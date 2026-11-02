@@ -36,7 +36,7 @@ run_one() {
  mkdir -p "$out"
  local flags=() arg
  if [[ -n $input_file ]]; then flags+=("-P$top.INPUT_FILE=\"$input_file\""); fi
- if [[ -n ${REFERENCES:-} ]]; then flags+=("-P$top.REFERENCE_ROOT=\"$REFERENCES\""); fi
+ if [[ $mode == correctness && -n ${REFERENCES:-} ]]; then flags+=("-P$top.REFERENCE_ROOT=\"$REFERENCES\""); fi
  for arg in "$@"; do flags+=("-P$top.$arg"); done
  iverilog -g2012 -I common/HDL/include -s "$top" "${flags[@]}" \
    -o "$out/simulation.vvp" "$folder/HDL/tb/$mode/$top.sv" "${sources[@]}" > "$out/compile.log" 2>&1 || { cat "$out/compile.log" >&2; return 1; }
