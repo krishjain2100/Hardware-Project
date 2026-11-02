@@ -1,5 +1,4 @@
-// packed_row_ram with a second read-only port, used to fetch two adjacent rows
-// in one cycle (port a reads/writes, port b only reads).
+// packed_row_ram with a second read port, reads two adjacent rows in one cycle
 module packed_row_ram_2r #(
     parameter int ELEMENT_WIDTH = 8,
     parameter int P = 16,
@@ -30,7 +29,7 @@ module packed_row_ram_2r #(
         row_out <= memory[row_addr];
     end
 
-    // a row past the end can only feed masked lanes, so its value never matters
+    // a row past the end only feeds masked lanes
     always_ff @(posedge clk) begin
         row_out_b <= memory[row_addr_b];
     end

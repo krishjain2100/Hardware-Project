@@ -1,5 +1,4 @@
-// packed_row_ram with one write enable per element, so a write can update a
-// single lane of a row. Maps to block RAM byte-write enables.
+// packed_row_ram with one write enable per lane (block ram byte writes)
 module packed_row_ram_bwe #(
     parameter int ELEMENT_WIDTH = 8,
     parameter int P = 16,

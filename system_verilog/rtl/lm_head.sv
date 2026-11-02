@@ -1,48 +1,31 @@
-// ============================================================================
-// lm_head.sv
-//
-// Language Model Head for TinyStories GPT Decoder.
-//
-// Computes vocabulary logits and extracts the predicted next_token_id:
-//   1. Logits = X_final · W_lm + B_lm  (shape 1 × VOCAB_SIZE)
-//      Uses matmul_v2.sv (1 × D_MODEL · D_MODEL × VOCAB_SIZE).
-//   2. Streaming Argmax:
-//      Continuously compares incoming logit groups across P parallel lanes
-//      to find argmax_{v} Logits[v].
-//   3. Emits predicted next_token_id and best_logit.
-// ============================================================================
+// gpt lm head: logits = x * w_lm + b_lm, then argmax over all groups
 `timescale 1ns / 1ps
 
 module lm_head #(
-    parameter int D_MODEL     = 64,
-    parameter int VOCAB_SIZE  = 512,
-    parameter int P           = 16,
-    parameter W_LM_FILE       = "",
-    parameter B_LM_FILE       = ""
+    parameter int D_MODEL = 64,
+    parameter int VOCAB_SIZE = 512,
+    parameter int P = 16,
+    parameter W_LM_FILE = "",
+    parameter B_LM_FILE = ""
 )(
-    input  logic                      clk,
-    input  logic                      reset,
-    input  logic                      start,
-
-    // X, one P-lane group per write (x_base = index of the group's first element)
-    input  logic                      x_we,
-    input  logic [15:0]               x_base,
-    input  logic signed [P-1:0][7:0]  x_wdata,
-
-    // Output prediction
-    output logic [15:0]               next_token_id,
-    output logic signed [31:0]        best_logit,
-    output logic                      out_valid,
-    output logic                      busy,
-    output logic                      done
+    input logic clk,
+    input logic reset,
+    input logic start,
+    // x, one group per write
+    input logic x_we,
+    input logic [15:0] x_base,
+    input logic signed [P-1:0][7:0] x_wdata,
+    output logic [15:0] next_token_id,
+    output logic signed [31:0] best_logit,
+    output logic out_valid,
+    output logic busy,
+    output logic done
 );
-
     localparam int VOCAB_GROUPS = (VOCAB_SIZE + P - 1) / P;
-    localparam int W_LM_DEPTH   = VOCAB_GROUPS * D_MODEL;
-    localparam int AW           = 16;
-    localparam int LP           = (P > 1) ? $clog2(P) : 1;
+    localparam int W_LM_DEPTH = VOCAB_GROUPS * D_MODEL;
+    localparam int AW = 16;
+    localparam int LP = (P > 1) ? $clog2(P) : 1;
 
-    // ─── Input Token Vector Storage ─────────────────────────────────────────
     logic signed [7:0] x_reg [0:D_MODEL-1];
 
     always_ff @(posedge clk) begin
@@ -54,18 +37,11 @@ module lm_head #(
         end
     end
 
-    // ─── Weights and Biases Storage ─────────────────────────────────────────
-    logic [15:0]       w_b_addr;
+    logic [15:0] w_b_addr;
     logic [P-1:0][7:0] w_b_data;
 
-    packed_row_rom #(
-        .ELEMENT_WIDTH(8), .ELEMENTS_PER_ROW(P),
-        .NUM_ROWS(W_LM_DEPTH), .ADDR_WIDTH(AW), .INIT_FILE(W_LM_FILE)
-    ) u_w_lm_rom (
-        .clk(clk),
-        .row_addr(w_b_addr),
-        .row_data(w_b_data)
-    );
+    packed_row_rom #(.ELEMENT_WIDTH(8), .ELEMENTS_PER_ROW(P), .NUM_ROWS(W_LM_DEPTH), .ADDR_WIDTH(AW), .INIT_FILE(W_LM_FILE))
+    u_w_lm_rom (.clk(clk), .row_addr(w_b_addr), .row_data(w_b_data));
 
     logic signed [31:0] b_mem [0:VOCAB_SIZE-1];
     initial begin
@@ -73,12 +49,11 @@ module lm_head #(
         if (B_LM_FILE != "") $readmemh(B_LM_FILE, b_mem);
     end
 
-    // ─── matmul_v2 Engine ───────────────────────────────────────────────────
-    logic         mm_start, mm_busy, mm_done;
+    logic mm_start, mm_busy, mm_done;
     logic [AW-1:0] mm_a_addr;
     logic signed [7:0] mm_a_data;
-    logic         mm_c_valid;
-    logic [15:0]  mm_c_row, mm_c_base;
+    logic mm_c_valid;
+    logic [15:0] mm_c_row, mm_c_base;
     logic [P-1:0] mm_c_mask;
     logic signed [P-1:0][31:0] mm_c_data;
 
@@ -89,72 +64,45 @@ module lm_head #(
             mm_a_data <= 8'sd0;
     end
 
-    matmul_v2 #(.P(P), .AW(AW), .BW(AW)) u_matmul_lm (
-        .clk(clk),
-        .reset(reset),
-        .start(mm_start),
-        .m_dim(16'd1),
-        .k_dim(16'(D_MODEL)),
-        .n_dim(16'(VOCAB_SIZE)),
-        .a_addr(mm_a_addr),
-        .a_data(mm_a_data),
-        .a_row(),
-        .a_ready(1'b1),
-        .b_base(16'd0),
-        .b_addr(w_b_addr),
-        .b_data(w_b_data),
-        .c_group_valid(mm_c_valid),
-        .c_group_row(mm_c_row),
-        .c_group_base_col(mm_c_base),
-        .c_group_mask(mm_c_mask),
-        .c_group_data(mm_c_data),
-        .busy(mm_busy),
-        .done(mm_done)
-    );
+    matmul_v2 #(.P(P), .AW(AW), .BW(AW))
+    u_matmul_lm (.clk(clk), .reset(reset), .start(mm_start), .m_dim(16'd1), .k_dim(16'(D_MODEL)), .n_dim(16'(VOCAB_SIZE)), .a_addr(mm_a_addr), .a_data(mm_a_data), .a_row(), .a_ready(1'b1), .b_base(16'd0), .b_addr(w_b_addr), .b_data(w_b_data), .c_group_valid(mm_c_valid), .c_group_row(mm_c_row), .c_group_base_col(mm_c_base), .c_group_mask(mm_c_mask), .c_group_data(mm_c_data), .busy(mm_busy), .done(mm_done));
 
-    // ─── Bias Add (registered) ───────────────────────────────────────────────
-    // Groups always start at a multiple of P, so lane l reads entry
-    // grp*P + l: each lane's bias is a small function of the group index
-    // instead of a full VOCAB_SIZE-way mux on mm_c_base + l.
-    logic                      s1_valid;
-    logic [15:0]               s1_base;
-    logic [P-1:0]              s1_ok;
+    // bias add. groups start at a multiple of P, so lane l reads grp*P + l
+    logic s1_valid;
+    logic [15:0] s1_base;
+    logic [P-1:0] s1_ok;
     logic signed [P-1:0][31:0] s1_logit;
 
     always_ff @(posedge clk) begin
         if (reset) s1_valid <= 1'b0;
-        else       s1_valid <= mm_c_valid;
+        else s1_valid <= mm_c_valid;
         s1_base <= mm_c_base;
         for (int l = 0; l < P; l++) begin
-            s1_ok[l]    <= (int'(mm_c_base) + l < VOCAB_SIZE);
+            s1_ok[l] <= (int'(mm_c_base) + l < VOCAB_SIZE);
             s1_logit[l] <= mm_c_data[l] + b_mem[(int'(mm_c_base >> LP) * P + l) % VOCAB_SIZE];
         end
     end
 
-    // ─── Intra-group Argmax Tree (registered) ───────────────────────────────
-    // tree_argmax keeps the serial scan's tie rule: the lowest index wins.
+    // best of this group, lowest index wins ties
     logic signed [31:0] grp_best_logit;
-    logic [15:0]        grp_best_idx;
-    logic [LP-1:0]      grp_best_lane;
+    logic [15:0] grp_best_idx;
+    logic [LP-1:0] grp_best_lane;
 
-    tree_argmax #(.N(P), .W(32), .IW(LP)) u_argmax (
-        .val(s1_logit), .ok(s1_ok),
-        .max_val(grp_best_logit), .max_idx(grp_best_lane), .max_ok()
-    );
+    tree_argmax #(.N(P), .W(32), .IW(LP))
+    u_argmax (.val(s1_logit), .ok(s1_ok), .max_val(grp_best_logit), .max_idx(grp_best_lane), .max_ok());
     assign grp_best_idx = s1_base + 16'(grp_best_lane);
 
-    logic               s2_valid;
+    logic s2_valid;
     logic signed [31:0] s2_best_logit;
-    logic [15:0]        s2_best_idx;
+    logic [15:0] s2_best_idx;
 
     always_ff @(posedge clk) begin
         if (reset) s2_valid <= 1'b0;
-        else       s2_valid <= s1_valid;
+        else s2_valid <= s1_valid;
         s2_best_logit <= grp_best_logit;
-        s2_best_idx   <= grp_best_idx;
+        s2_best_idx <= grp_best_idx;
     end
 
-    // ─── Streaming Argmax Registers & Control FSM ───────────────────────────
     typedef enum logic [1:0] {
         IDLE,
         COMPUTE,
@@ -167,58 +115,53 @@ module lm_head #(
 
     always_ff @(posedge clk) begin
         if (reset) begin
-            state         <= IDLE;
-            mm_start      <= 1'b0;
-            busy          <= 1'b0;
-            done          <= 1'b0;
-            out_valid     <= 1'b0;
-            next_token_id <= '0;
-            best_logit    <= '0;
-            first_group   <= 1'b1;
-            mm_finished   <= 1'b0;
-        end else begin
-            mm_start  <= 1'b0;
-            done      <= 1'b0;
+            state <= IDLE;
+            mm_start <= 1'b0;
+            busy <= 1'b0;
+            done <= 1'b0;
             out_valid <= 1'b0;
-
+            next_token_id <= '0;
+            best_logit <= '0;
+            first_group <= 1'b1;
+            mm_finished <= 1'b0;
+        end else begin
+            mm_start <= 1'b0;
+            done <= 1'b0;
+            out_valid <= 1'b0;
             case (state)
                 IDLE: begin
                     if (start) begin
-                        state       <= COMPUTE;
-                        mm_start    <= 1'b1;
-                        busy        <= 1'b1;
+                        state <= COMPUTE;
+                        mm_start <= 1'b1;
+                        busy <= 1'b1;
                         first_group <= 1'b1;
                         mm_finished <= 1'b0;
                     end else begin
                         busy <= 1'b0;
                     end
                 end
-
                 COMPUTE: begin
                     if (s2_valid) begin
                         if (first_group || (s2_best_logit > best_logit)) begin
-                            best_logit    <= s2_best_logit;
+                            best_logit <= s2_best_logit;
                             next_token_id <= s2_best_idx;
-                            first_group   <= 1'b0;
+                            first_group <= 1'b0;
                         end
                     end
-                    // finish once the last group has left the bias/tree stages
+                    // finish once the last group has left the bias and tree stages
                     if (mm_done) mm_finished <= 1'b1;
                     if ((mm_done || mm_finished) && !mm_c_valid && !s1_valid && !s2_valid) begin
                         state <= DONE_STATE;
                     end
                 end
-
                 DONE_STATE: begin
-                    done      <= 1'b1;
+                    done <= 1'b1;
                     out_valid <= 1'b1;
-                    busy      <= 1'b0;
-                    state     <= IDLE;
+                    busy <= 1'b0;
+                    state <= IDLE;
                 end
-
                 default: state <= IDLE;
             endcase
         end
     end
-
 endmodule
