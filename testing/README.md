@@ -25,7 +25,7 @@ parameter INPUT_FILE = {ROOT, "/inputs/lenet/case_2.hex"};
 
 `{ROOT, "/inputs/lenet/case_2.hex"}` forms the exact filename **`/home/cs5240045/submission/inputs/lenet/case_2.hex`**. Use the provided choice lines. For MLP/LeNet, the bench also selects the corresponding dataset label for display; labels describe the input, not a precomputed model prediction.
 
-Leave `NUM_IMG=4`: trained LeNet sends four different digits through its pipeline. Choices 1–3 run `[7,2,1,0]`, `[2,1,0,7]`, and `[1,0,7,2]` respectively; all four predictions differ in every run. They use `IMAGE_SLOTS=3`. Audio sends four different clips in each run: choice 1 is `[yes, no, on, off]`, choice 2 is `[no, on, off, yes]`, and choice 3 is `[on, off, yes, no]`. The synthetic sweep likewise uses four inputs with different predicted classes. MLP repeats its selected image four times.
+Leave `NUM_IMG=4`: trained LeNet sends four different digits through its pipeline. Choices 1–3 run `[7,2,1,0]`, `[2,1,0,7]`, and `[1,0,7,2]` respectively; all four predictions differ in every run. They use `IMAGE_SLOTS=3`. Audio sends four different clips in each run: choice 1 is `[yes, no, on, off]`, choice 2 is `[off, on, no, yes]`, and choice 3 is `[on, off, yes, no]`. The synthetic sweep likewise uses four inputs with different predicted classes. MLP repeats its selected image four times.
 
 In Vivado, use **Run All** to reach the testbench's `$finish`. If using **Run For** instead, enter **250 µs** from time zero for LeNet. A completed local P=8 run produced its first image result near 93 µs and its fourth near 218 µs; the exact time can shift slightly with simulator scheduling. Advancing by 10 µs at a time stops long before all four results.
 
@@ -62,7 +62,7 @@ Each filename below is an `INPUT_FILE` choice in both corresponding testbenches.
 | LeNet | 2 | Digit 2 first | `/home/cs5240045/submission/inputs/lenet/case_2.hex` |
 | LeNet | 3 | Digit 1 first | `/home/cs5240045/submission/inputs/lenet/case_3.hex` |
 | Audio | 1 | “yes” first; then no, on, off | `/home/cs5240045/submission/inputs/audio/case_1.hex` |
-| Audio | 2 | “no” first; then on, off, yes | `/home/cs5240045/submission/inputs/audio/case_2.hex` |
+| Audio | 2 | “off” first; then on, no, yes | `/home/cs5240045/submission/inputs/audio/case_2.hex` |
 | Audio | 3 | “on” first; then off, yes, no | `/home/cs5240045/submission/inputs/audio/case_3.hex` |
 | BERT | 1 | A great movie for the whole family. | `/home/cs5240045/submission/inputs/bert/case_1.hex` |
 | BERT | 2 | This movie is terrible and boring. | `/home/cs5240045/submission/inputs/bert/case_2.hex` |
@@ -290,7 +290,7 @@ bash /tmp/custom-lenet/run_custom.sh
 
 Use the submitted case 1 testbench choices before preparing a custom copy. Each `--output` must be a new directory outside the repository. For Vivado on the VM, copy the complete prepared directory there, set its testbench `ROOT` to the destination, and keep its generated `INPUT_FILE` line: the helper redirects that temporary copy to its generated input memories and references. Keep `REFERENCE_ROOT=""` for printed-output comparison, or set it to the prepared copy's destination for automatic numerical checks. For unified custom preparation add `--unified`; the helper selects the generated input inside its temporary copy, and `run_custom.sh` supplies the matching model filter.
 
-Input images become grayscale 28×28; add `--invert` for a dark digit on white. MLP uses 0…127 quantized pixels; trained LeNet uses 0…15 with padding to 32×32. `--label` is optional truth for reporting, not a forced prediction. LeNet adds three bundled images whose predictions differ from the selected image. Audio takes mono 16-bit PCM WAV and produces the model's 49×10 MFCC tensor. A supplied audio `--case` rotates the four bundled clips; a custom `--wav` adds three bundled clips with different predictions. BERT uses the supplied vocabulary with CLS/SEP/padding and up to 30 text tokens. GPT needs exactly six decimal token IDs from 0 to 511; do not use an unrelated tokenizer.
+Input images become grayscale 28×28; add `--invert` for a dark digit on white. MLP uses 0…127 quantized pixels; trained LeNet uses 0…15 with padding to 32×32. `--label` is optional truth for reporting, not a forced prediction. LeNet adds three bundled images whose predictions differ from the selected image. Audio takes mono 16-bit PCM WAV and produces the model's 49×10 MFCC tensor. A supplied audio `--case` selects one of the four-clip orders listed above; a custom `--wav` adds three bundled clips with different predictions. BERT uses the supplied vocabulary with CLS/SEP/padding and up to 30 text tokens. GPT needs exactly six decimal token IDs from 0 to 511; do not use an unrelated tokenizer.
 
 To download the original MNIST/FashionMNIST test splits and extract the same six PNGs locally:
 

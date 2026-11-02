@@ -216,7 +216,8 @@ def prepare(args, root):
         else:
             original = SOURCE / 'inputs/audio/case_1.hex'
             clips = read(original, 8).reshape(4, 496)[:, :490].reshape(4, 49, 10)
-            order = [(args.case - 1 + offset) % 4 for offset in range(4)]
+            order = ([3, 2, 1, 0] if args.case == 2 else
+                     [(args.case - 1 + offset) % 4 for offset in range(4)])
             batch = [clips[i] for i in order]
             sample_paths = [model.SAMPLES[i] for i in order]
         outputs = ([first_output, *(model.integer_reference(sample, weights) for sample in batch[1:])]
