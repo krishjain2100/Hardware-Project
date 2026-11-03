@@ -1,17 +1,10 @@
 `timescale 1ns/1ps
 `include "mlp_params.svh"
 
-// demo: full trained FashionMNIST MLP (mlp_net, 784 -> 256 -> 128 -> 10).
-// runs NUM_IMG real test images back to back and prints the output logits.
 module tb_demo_mlp_net;
-    // Vivado: comment ROOT="." and uncomment the absolute VM path below.
-    parameter ROOT = ".";
-    // parameter ROOT = "/home/cs5240045/submission";
+    parameter ROOT = "/home/cs5240045/submission";
     parameter INPUT_DIR = {ROOT, "/01_MLP_FashionMNIST/HDL/mem/p16"};
-    // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
     parameter INPUT_FILE = {ROOT, "/inputs/mlp/case_1.hex"};
-    // parameter INPUT_FILE = {ROOT, "/inputs/mlp/case_2.hex"};
-    // parameter INPUT_FILE = {ROOT, "/inputs/mlp/case_3.hex"};
 
     parameter int P = 16;
     parameter int NUM_IMG = 4;
@@ -24,7 +17,7 @@ module tb_demo_mlp_net;
         INPUT_FILE == ({ROOT, "/inputs/mlp/case_1.hex"}) ? 1 :
         INPUT_FILE == ({ROOT, "/inputs/mlp/case_2.hex"}) ? 2 :
         INPUT_FILE == ({ROOT, "/inputs/mlp/case_3.hex"}) ? 3 :
-        0; // custom/default file uses the supplied reference directory
+        0; // custom input file
     localparam int D0 = `MLP_D0, D1 = `MLP_D1, D2 = `MLP_D2, D3 = `MLP_D3;
     localparam int IG = (D0 + P - 1) / P, OG = (D3 + P - 1) / P;
     localparam int IAW = (IG > 1) ? $clog2(IG) : 1, OAW = (OG > 1) ? $clog2(OG) : 1;
@@ -62,72 +55,11 @@ module tb_demo_mlp_net;
         endcase
     endfunction
 
-    // readable copies of internal signals for the waveform
     int img = 0;
-    wire [2:0] net_state = dut.state;
-    wire l0_start = dut.l0_start, l0_busy = dut.l0_busy, l0_done = dut.l0_done;
-    wire l1_start = dut.l1_start, l1_busy = dut.l1_busy, l1_done = dut.l1_done;
-    wire l2_start = dut.l2_start, l2_busy = dut.l2_busy, l2_done = dut.l2_done;
-    wire [15:0] l0_k = dut.u_layer0.u_matmul.j;
-    wire [15:0] l0_neuron = dut.u_layer0.u_matmul.cb;
-    wire [15:0] l1_k = dut.u_layer1.u_matmul.j;
-    wire [15:0] l1_neuron = dut.u_layer1.u_matmul.cb;
-    wire [15:0] l2_k = dut.u_layer2.u_matmul.j;
-    wire l0_out_we = dut.l0_out_we, l1_out_we = dut.l1_out_we, l2_out_we = dut.l2_out_we;
-    wire [15:0] l0_out_addr = dut.l0_out_addr;
-    wire [15:0] l1_out_addr = dut.l1_out_addr;
-    wire signed [7:0] h1_0 = dut.l0_out_data[0], h1_1 = dut.l0_out_data[1];
-    wire signed [7:0] h2_0 = dut.l1_out_data[0], h2_1 = dut.l1_out_data[1];
-    // logits as stored inside mlp_net (written group by group)
-    for (genvar c = 0; c < D3; c++) begin : logit
-        wire signed [31:0] value = dut.logits_flat[c*32 +: 32];
-    end
-    logic [3:0] true_label = 0;
-    logic result_valid = 0, correct = 0;
-
     int n_correct = 0;
     int cycles = 0, total_cycles = 0;
 
-    string vcd;
-    reg [255:0] wave_view;
     initial begin
-        if (!$value$plusargs("vcd=%s", vcd)) vcd = "wave.fst";
-        if (!$test$plusargs("nodump")) begin
-            $dumpfile(vcd);
-            // Match the selected existing GTKWave view; never dump the DUT hierarchy.
-            if (!$value$plusargs("view=%s", wave_view)) wave_view = "overview";
-            case (wave_view)
-                "overview": begin
-                    $dumpvars(0, reset, start, busy, done,
-                                 net_state, img, l0_busy, l1_busy,
-                                 l2_busy, l0_out_we, l1_out_we, l2_out_we,
-                                 pred_class, true_label, result_valid, correct);
-                end
-                "layers": begin
-                    $dumpvars(0, reset, start, busy, done,
-                                 net_state, img, in_group_we, l0_start,
-                                 l0_busy, l0_done, l0_neuron, l0_out_we,
-                                 l0_out_addr, l1_start, l1_busy, l1_done,
-                                 l1_neuron, l1_out_we, l1_out_addr, l2_start,
-                                 l2_busy, l2_done, l2_out_we, pred_class);
-                end
-                "handoff": begin
-                    $dumpvars(0, clk, net_state, l0_busy, l0_done,
-                                 l0_k, l0_neuron, l0_out_we, l0_out_addr,
-                                 h1_0, h1_1, l1_start, l1_busy,
-                                 l1_k, l1_neuron);
-                end
-                "result": begin
-                    $dumpvars(0, clk, net_state, l2_busy, l2_k,
-                                 l2_out_we, l2_done, done, logit[0].value,
-                                 logit[1].value, logit[2].value, logit[3].value, logit[4].value,
-                                 logit[5].value, logit[6].value, logit[7].value, logit[8].value,
-                                 logit[9].value, pred_class, true_label,
-                                 correct);
-                end
-                default: $fatal(1, "Unknown waveform view: %s", wave_view);
-            endcase
-        end
         $timeformat(-9, 0, " ns", 0);
         $readmemh(INPUT_FILE, image);
         $readmemh({INPUT_DIR, "/net_label.hex"}, label);
@@ -135,10 +67,6 @@ module tb_demo_mlp_net;
             for (int j=0;j<4;j++) label[j]=label[INPUT_CASE-1];
         end
 
-
-
-        $display("mlp net demo: %0d -> %0d -> %0d -> %0d, P=%0d, trained FashionMNIST weights",
-                 D0, D1, D2, D3, P);
         repeat (3) @(negedge clk);
         reset = 0;
 
@@ -172,25 +100,11 @@ module tb_demo_mlp_net;
                     if (g*P + l < D3) got_logit[g*P + l] = out_group_data[l];
             end
             out_group_addr = 0;
-            true_label = label[img];
-            correct = (pred_class == label[img]);
-            result_valid = 1;
             if (pred_class == label[img]) n_correct++;
-            $display("  image %0d: %0d cycles (t=%0t) predicted %0d (%s), label %0d (%s), %s",
-                     img, cycles, $time, pred_class, name(pred_class), label[img],
-                     name(label[img]), (pred_class == label[img]) ? "correct" : "WRONG");
-            $display("    logits: %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d",
-                     got_logit[0], got_logit[1], got_logit[2], got_logit[3], got_logit[4],
-                     got_logit[5], got_logit[6], got_logit[7], got_logit[8], got_logit[9]);
             repeat (4) @(negedge clk);
-            result_valid = 0;
         end
         img = NUM_IMG - 1;
 
-        $display("%0d/%0d images classified correctly", n_correct, NUM_IMG);
-        $display("PASS mlp net P=%0d, %0d images, %0d cycles per image", P, NUM_IMG,
-                 total_cycles / NUM_IMG);
-        $display("HDL_OUTPUT_READY: compare printed logits/tokens with local Python");
         $finish;
     end
 endmodule

@@ -1,25 +1,8 @@
-// ==============================================================================
-// tb_unified_accelerator.sv
-//
-// Unified accelerator smoke test for all 5 model selectors.
-// Prints final logits and GPT tokens; see each task below.
-//   - Model 0: FashionMNIST MLP
-//   - Model 1: Image LeNet CNN
-//   - Model 2: Audio Spectrogram CNN
-//   - Model 3: SST-2 Sentiment BERT
-//   - Model 4: TinyStories Generative GPT
-// ==============================================================================
 `timescale 1ns / 1ps
 
 module tb_unified_accelerator;
-    // Keep ONE ROOT and ONE INPUT_FILE line active; no Python is needed.
-    parameter ROOT = ".";
-    // parameter ROOT = "/home/cs5240045/submission";
+    parameter ROOT = "/home/cs5240045/submission";
     parameter INPUT_FILE = {ROOT, "/inputs/unified/mlp.hex"};
-    // parameter INPUT_FILE = {ROOT, "/inputs/unified/lenet.hex"};
-    // parameter INPUT_FILE = {ROOT, "/inputs/unified/audio.hex"};
-    // parameter INPUT_FILE = {ROOT, "/inputs/unified/bert.hex"};
-    // parameter INPUT_FILE = {ROOT, "/inputs/unified/gpt.hex"};
     localparam PREPARED_INPUT = INPUT_FILE != "";
     localparam int MODEL_ID =
         INPUT_FILE == {ROOT, "/inputs/unified/mlp.hex"} ? 0 :
@@ -65,43 +48,12 @@ module tb_unified_accelerator;
 
     always #5 clk = ~clk;
 
-    // Focused wrapper trace: the five workload transitions without ROM arrays.
-    initial begin : demo_wave
-        reg [1023:0] wave_file;
-        if ($value$plusargs("wave=%s", wave_file)) begin
-            $dumpfile(wave_file);
-            $dumpvars(0, clk, reset, model_sel, dut.active_model,
-                         dut.wrap_state, start, in_we, input_ready,
-                         busy, dut.mlp_busy, dut.lenet_busy, dut.audio_busy,
-                         dut.bert_busy, dut.gpt_busy, done, result_valid,
-                         result_ready, result_id, pred_class, gen_tokens_count,
-                         last_gen_token, total_cycles);
-        end
-    end
-
     // Instantiate Unified Accelerator Top
     unified_accelerator_top #(.ROOT(ROOT),.P(P),.TRANSFORMER_P(TRANSFORMER_P),.AUDIO_K_PAR(AUDIO_K_PAR),
         .AUDIO_S0(AUDIO_S0),.AUDIO_S1(AUDIO_S1),
         .AUDIO_S2(AUDIO_S2),.AUDIO_S3(AUDIO_S3),.AUDIO_S4(AUDIO_S4),
         .AUDIO_S5(AUDIO_S5),.AUDIO_S6(AUDIO_S6),.AUDIO_S7(AUDIO_S7),
         .AUDIO_S8(AUDIO_S8)) dut (.*);
-
-    always @(posedge clk) begin
-        if (dut.wrap_state == dut.WRAP_RUN) begin
-            // progress heartbeat: reports only the model that is running
-            if (dut.cycle_cnt % 20000 == 0 && dut.cycle_cnt > 0) begin
-                case (dut.active_model)
-                    0: $display("  [PROGRESS] Cycle %0d | MLP running   | busy=%b", dut.cycle_cnt, dut.mlp_busy);
-                    1: $display("  [PROGRESS] Cycle %0d | LeNet running | busy=%b state=%0d", dut.cycle_cnt, dut.lenet_busy, dut.u_lenet.state);
-                    2: $display("  [PROGRESS] Cycle %0d | Audio running | busy=%b tail_state=%0d", dut.cycle_cnt, dut.audio_busy, dut.u_audiocnn.state[2]);
-                    3: $display("  [PROGRESS] Cycle %0d | BERT running", dut.cycle_cnt);
-                    4: $display("  [PROGRESS] Cycle %0d | GPT running", dut.cycle_cnt);
-                    default: $display("  [PROGRESS] Cycle %0d | model=%0d", dut.cycle_cnt, dut.active_model);
-                endcase
-                $fflush();
-            end
-        end
-    end
 
     localparam int MLP_ELEMENTS   = 784;
     localparam int LENET_ELEMENTS = 1024;
@@ -118,18 +70,9 @@ module tb_unified_accelerator;
     logic [15:0]    gpt_tok   [0:31];   // prompt token IDs
     logic signed [31:0] class_logits [0:11];
     initial begin
-        if (PREPARED_INPUT && MODEL_ID == -1) $fatal(1,"Choose one of the five commented INPUT_FILE paths");
-        if (PREPARED_INPUT && $test$plusargs("INPUT_FILE=")) $fatal(1,"Use the selected INPUT_FILE parameter without a plusarg override");
+        if (PREPARED_INPUT && MODEL_ID == -1) $fatal(1,"Set INPUT_FILE to a prepared unified input path, or leave it empty to run all models");
         if (PREPARED_INPUT && (P != 8 || TRANSFORMER_P != 16)) $fatal(1,"Prepared unified inputs require P=8 and TRANSFORMER_P=16");
-
     end
-
-    string run_only;
-    int errors = 0;
-
-    string custom_file = "";
-    int    custom_param_0 = -1;
-    int    custom_param_1 = -1;
 
     task automatic capture_class_logits(input int class_count);
         for (int c = 0; c < 12; c++) class_logits[c] = '0;
@@ -144,17 +87,9 @@ module tb_unified_accelerator;
         out_group_addr = '0;
     endtask
 
-    // -------------------------------------------------------------------------
-    // Tasks to test each model
-    // -------------------------------------------------------------------------
     task automatic test_mlp();
         string img_file = {MLP_INPUT_DIR, "/test_img.hex"};
         if (PREPARED_INPUT) img_file = INPUT_FILE;
-        if ($value$plusargs("INPUT_FILE=%s", custom_file)) img_file = custom_file;
-        $display("\n=======================================================");
-        $display("==> Running Model 0: FashionMNIST 3-Layer MLP");
-        $display("    Input file: %s", img_file);
-        $display("=======================================================");
         $readmemh(img_file, mlp_img);
         model_sel = 3'b000;
 
@@ -175,22 +110,11 @@ module tb_unified_accelerator;
 
         while (!done) @(negedge clk);
         capture_class_logits(10);
-        $display("MLP Completed in %0d cycles.", total_cycles);
-        $display("Predicted Class: %0d", pred_class);
-        $display("Output Logits: %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d",
-            $signed(class_logits[0]), $signed(class_logits[1]), $signed(class_logits[2]), $signed(class_logits[3]),
-            $signed(class_logits[4]), $signed(class_logits[5]), $signed(class_logits[6]), $signed(class_logits[7]),
-            $signed(class_logits[8]), $signed(class_logits[9]));
     endtask
 
     task automatic test_lenet();
         string img_file = {LENET_INPUT_DIR, "/tb_lenet_input.hex"};
         if (PREPARED_INPUT) img_file = INPUT_FILE;
-        if ($value$plusargs("INPUT_FILE=%s", custom_file)) img_file = custom_file;
-        $display("\n=======================================================");
-        $display("==> Running Model 1: Image LeNet-5 CNN");
-        $display("    Input file: %s", img_file);
-        $display("=======================================================");
         $readmemh(img_file, lenet_img);
         model_sel = 3'b001;
 
@@ -211,19 +135,11 @@ module tb_unified_accelerator;
 
         while (!done) @(negedge clk);
         capture_class_logits(10);
-        $display("LeNet Completed in %0d cycles.", total_cycles);
-        $display("Predicted Class: %0d", pred_class);
-        $display("Output Logits: %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d",
-            $signed(class_logits[0]), $signed(class_logits[1]), $signed(class_logits[2]), $signed(class_logits[3]),
-            $signed(class_logits[4]), $signed(class_logits[5]), $signed(class_logits[6]), $signed(class_logits[7]),
-            $signed(class_logits[8]), $signed(class_logits[9]));
     endtask
 
     task automatic test_audiocnn();
         string img_file = {AUDIO_INPUT_DIR, "/audio_input.hex"};
         if (PREPARED_INPUT) img_file = INPUT_FILE;
-        if ($value$plusargs("INPUT_FILE=%s", custom_file)) img_file = custom_file;
-        $display("Running Model 2: DS-CNN-S keyword spotter (Speech Commands V1)");
         $readmemh(img_file, audio_img);
         model_sel = 3'b010;
         for (int r = 0; r < AUDIO_ROWS; r++) begin
@@ -237,18 +153,11 @@ module tb_unified_accelerator;
         @(negedge clk); start = 0;
         while (!done) @(negedge clk);
         capture_class_logits(12);
-        for (int c=0;c<12;c++) $display("LOGIT sample=0 class=%0d value=%0d",c,$signed(class_logits[c]));
-        $display("Audio DS-CNN-S completed in %0d cycles; class=%0d", total_cycles, pred_class);
     endtask
 
     task automatic test_bert();
         string tok_file = {BERT_INPUT_DIR, "/input_tokens.mem"};
         if (PREPARED_INPUT) tok_file = INPUT_FILE;
-        if ($value$plusargs("INPUT_FILE=%s", custom_file)) tok_file = custom_file;
-        $display("\n=======================================================");
-        $display("==> Running Model 3: SST-2 Sentiment BERT Transformer");
-        $display("    Input file: %s", tok_file);
-        $display("=======================================================");
         $readmemh(tok_file, bert_tok);
         model_sel = 3'b011;
 
@@ -277,9 +186,6 @@ module tb_unified_accelerator;
 
         while (!done) @(negedge clk);
         capture_class_logits(2);
-        $display("BERT Completed in %0d cycles.", total_cycles);
-        $display("Prediction: %0d (%s)", pred_class, (pred_class == 1) ? "POSITIVE" : "NEGATIVE");
-        $display("Logit Neg: %0d | Logit Pos: %0d", $signed(class_logits[0]), $signed(class_logits[1]));
     endtask
 
     task automatic test_gpt();
@@ -287,14 +193,6 @@ module tb_unified_accelerator;
         int p0 = 6;
         int p1 = 11;
         if (PREPARED_INPUT) tok_file = INPUT_FILE;
-        if ($value$plusargs("INPUT_FILE=%s", custom_file)) tok_file = custom_file;
-        if ($value$plusargs("PARAM_0=%d", custom_param_0)) p0 = custom_param_0;
-        if ($value$plusargs("PARAM_1=%d", custom_param_1)) p1 = custom_param_1;
-
-        $display("\n=======================================================");
-        $display("==> Running Model 4: TinyStories GPT Transformer Decoder");
-        $display("    Prompt file: %s | Prompt Len: %0d | Max Tokens: %0d", tok_file, p0, p1);
-        $display("=======================================================");
         $readmemh(tok_file, gpt_tok);
         model_sel = 3'b100;
         param_0   = p0[15:0];
@@ -324,79 +222,36 @@ module tb_unified_accelerator;
         start = 1'b0;
 
         while (!done) @(negedge clk);
-        $display("GPT Completed in %0d cycles.", total_cycles);
-        $display("Total tokens generated: %0d", gen_tokens_count);
-        $write("Full token sequence: ");
-        for (int i = 0; i < p1; i++) $write("%0d ", gen_token_ids[i]);
-        $write("\n");
-        $write("Newly generated tokens: ");
-        for (int i = p0; i < p1; i++) $write("%0d ", gen_token_ids[i]);
-        $write("\n");
     endtask
 
-    // -------------------------------------------------------------------------
-    // Main Test Sequence
-    // -------------------------------------------------------------------------
     initial begin
-        $display("****************************************************************");
-        $display("** UNIFIED HARDWARE ACCELERATOR TESTBENCH (COL-8085)          **");
-        $display("****************************************************************");
 
         repeat (4) @(negedge clk);
         reset = 0;
 
         case (MODEL_ID)
-            0: run_only = "mlp";
-            1: run_only = "lenet";
-            2: run_only = "audio";
-            3: run_only = "bert";
-            4: run_only = "gpt";
-            default: run_only = "all";
-        endcase
-        if ($value$plusargs("MODEL=%s", run_only)) begin end
-        if (PREPARED_INPUT && !((MODEL_ID==0 && run_only=="mlp") ||
-            (MODEL_ID==1 && run_only=="lenet") || (MODEL_ID==2 && run_only=="audio") ||
-            (MODEL_ID==3 && run_only=="bert") || (MODEL_ID==4 && run_only=="gpt"))) $fatal(1,"MODEL must match selected INPUT_FILE");
-        if (run_only != "all") begin
-            $display("Filter requested: MODEL=%s", run_only);
-            if (run_only == "mlp")       test_mlp();
-            else if (run_only == "lenet") test_lenet();
-            else if (run_only == "audio") test_audiocnn();
-            else if (run_only == "bert")  test_bert();
-            else if (run_only == "gpt")   test_gpt();
-            else begin
-                // an unknown name must not end in "ALL ... PASSED" with nothing run
-                $error("[FAIL] Unknown model filter: %s (use mlp, lenet, audio, bert, gpt or all)", run_only);
-                errors++;
+            0: test_mlp();
+            1: test_lenet();
+            2: test_audiocnn();
+            3: test_bert();
+            4: test_gpt();
+            default: begin
+                test_mlp();
+                repeat (10) @(negedge clk); reset = 1; repeat (5) @(negedge clk); reset = 0; repeat (5) @(negedge clk);
+                test_lenet();
+                repeat (10) @(negedge clk); reset = 1; repeat (5) @(negedge clk); reset = 0; repeat (5) @(negedge clk);
+                test_audiocnn();
+                repeat (10) @(negedge clk); reset = 1; repeat (5) @(negedge clk); reset = 0; repeat (5) @(negedge clk);
+                test_bert();
+                repeat (10) @(negedge clk); reset = 1; repeat (5) @(negedge clk); reset = 0; repeat (5) @(negedge clk);
+                test_gpt();
             end
-        end else begin
-            // Run all 5 workloads sequentially with inter-workload resets
-            test_mlp();
-            $fflush();
-            repeat (10) @(negedge clk); reset = 1; repeat (5) @(negedge clk); reset = 0; repeat (5) @(negedge clk);
-            test_lenet();
-            $fflush();
-            repeat (10) @(negedge clk); reset = 1; repeat (5) @(negedge clk); reset = 0; repeat (5) @(negedge clk);
-            test_audiocnn();
-            $fflush();
-            repeat (10) @(negedge clk); reset = 1; repeat (5) @(negedge clk); reset = 0; repeat (5) @(negedge clk);
-            test_bert();
-            $fflush();
-            repeat (10) @(negedge clk); reset = 1; repeat (5) @(negedge clk); reset = 0; repeat (5) @(negedge clk);
-            test_gpt();
-            $fflush();
-        end
-
-        $display("\n****************************************************************");
-        if (errors == 0) begin
-            $display("** ALL ACCELERATOR WORKLOADS COMPLETED                        **");
-        end else begin
-            $display("** ACCELERATOR TESTBENCH COMPLETED WITH %0d ERROR(S)           **", errors);
-        end
-        $display("****************************************************************\n");
-        $display("HDL_OUTPUT_READY: compare printed logits/tokens with local Python");
+        endcase
         $finish;
     end
 
-initial begin #200000000; $fatal(1,"submission watchdog timeout"); end
+    initial begin
+        #200000000;
+        $fatal(1, "Simulation timed out");
+    end
 endmodule

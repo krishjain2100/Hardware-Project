@@ -1,13 +1,8 @@
 `timescale 1ns/1ps
 module tb_audio_stream #(
-    // Vivado: comment ROOT="." and uncomment the absolute VM path below.
-    parameter ROOT = ".",
-    // parameter ROOT = "/home/cs5240045/submission",
+    parameter ROOT = "/home/cs5240045/submission",
     parameter ROM_DIR = {ROOT, "/03_DSCNN_SpeechCommands/HDL/mem/p8"},
-    // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
     parameter INPUT_FILE = {ROOT, "/inputs/audio/case_1.hex"},
-    // parameter INPUT_FILE = {ROOT, "/inputs/audio/case_2.hex"},
-    // parameter INPUT_FILE = {ROOT, "/inputs/audio/case_3.hex"},
 
     parameter int P = 8,
     parameter int K_PAR = 16,
@@ -53,35 +48,6 @@ module tb_audio_stream #(
         endcase
     endfunction
 
-    // These are DUT outputs only.
-    wire signed [31:0] rtl_logit_0 = dut.logits[0];
-    wire signed [31:0] rtl_logit_1 = dut.logits[1];
-    wire signed [31:0] rtl_logit_2 = dut.logits[2];
-    wire signed [31:0] rtl_logit_3 = dut.logits[3];
-    wire signed [31:0] rtl_logit_4 = dut.logits[4];
-    wire signed [31:0] rtl_logit_5 = dut.logits[5];
-    wire signed [31:0] rtl_logit_6 = dut.logits[6];
-    wire signed [31:0] rtl_logit_7 = dut.logits[7];
-    wire signed [31:0] rtl_logit_8 = dut.logits[8];
-    wire signed [31:0] rtl_logit_9 = dut.logits[9];
-    wire signed [31:0] rtl_logit_10 = dut.logits[10];
-    wire signed [31:0] rtl_logit_11 = dut.logits[11];
-
-    // Dump only the signals used in the demo
-    initial begin : demo_wave
-        reg [1023:0] wave_file;
-        if ($value$plusargs("wave=%s", wave_file)) begin
-            $dumpfile(wave_file);
-            $dumpvars(0, clk, start, input_ready, busy,
-                         dut.stage[0], dut.stage[1], dut.stage[2], dut.stage_done,
-                         result_valid, result_ready, result_id, pred_class,
-                         ticks, received, overlap_cycles, out_group_addr,
-                         out_group_mask, rtl_logit_0, rtl_logit_1, rtl_logit_2,
-                         rtl_logit_3, rtl_logit_4, rtl_logit_5, rtl_logit_6,
-                         rtl_logit_7, rtl_logit_8, rtl_logit_9, rtl_logit_10,
-                         rtl_logit_11);
-        end
-    end
     always #5 clk = ~clk;
     audioCNN #(
         .P(P), .K_PAR(K_PAR), .IMAGE_SLOTS(IMAGE_SLOTS), .OUTPUT_BACKPRESSURE(1),
@@ -160,8 +126,6 @@ module tb_audio_stream #(
             out_group_addr = OUTPUT_AW'(g);
             #1;
             for (integer lane=0; lane<P; lane++) if (g*P+lane<12) begin
-                $display("LOGIT sample=%0d class=%0d value=%0d",
-                         id,g*P+lane,$signed(out_group_data[lane]));
                 if (best_class<0 || $signed(out_group_data[lane])>best_value) begin
                     best_class = g*P+lane;
                     best_value = $signed(out_group_data[lane]);
@@ -170,9 +134,6 @@ module tb_audio_stream #(
         end
         if (pred_class!==best_class)
             $fatal(1, "argmax mismatch got=%0d expected=%0d",pred_class,best_class);
-        $display("RESULT sample=%0d class=%0d word=%s latency=%0d interval=%0d",
-                 id,best_class,class_name(best_class),completed_tick-submit_tick[id],
-                 id==0 ? 0 : completed_tick-last_result_tick);
         last_result_tick = completed_tick;
         @(negedge clk);
         result_ready = 1;
@@ -183,7 +144,6 @@ module tb_audio_stream #(
 
     initial begin
         $readmemh(INPUT_FILE, inputs);
-
 
         repeat (4) @(negedge clk);
         reset = 0;
@@ -208,9 +168,6 @@ module tb_audio_stream #(
             $fatal(1, "stream did not drain");
         if (IMAGES>1 && overlap_cycles==0)
             $fatal(1, "independent audio stages did not overlap");
-        $display("PIPELINE overlap_cycles=%0d",overlap_cycles);
-        $display("PASS audio stream samples=%0d stalls=%0d reset=%0d",IMAGES,STALL,RESET_MID);
-        $display("HDL_OUTPUT_READY: compare printed logits/tokens with local Python");
         $finish;
     end
 endmodule

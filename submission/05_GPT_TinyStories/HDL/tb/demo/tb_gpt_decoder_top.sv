@@ -1,27 +1,11 @@
-// ============================================================================
-// tb_gpt_decoder_top.sv
-//
-// Testbench for TinyStories GPT Decoder (gpt_decoder_top.sv).
-//
-// Demo Flow:
-//   1. Runs the stored prompt with kv_cache_en = 1 (KV-cache fast decode mode).
-//   2. Displays generated token IDs and the total cycle count.
-// ============================================================================
 `timescale 1ns / 1ps
 `include "gpt_params.svh"
 
 module tb_gpt_decoder_top;
-    // Vivado: comment ROOT="." and uncomment the absolute VM path below.
-    parameter ROOT = ".";
-    // parameter ROOT = "/home/cs5240045/submission";
+    parameter ROOT = "/home/cs5240045/submission";
     parameter MEM_DIR         = {ROOT, "/05_GPT_TinyStories/HDL/mem/p16"};
     parameter int P           = `GPT_P;   // other values need repacked tables in MEM_DIR
-    // Keep ONE INPUT_FILE line active. Compare the printed outputs with local Python.
     parameter INPUT_FILE = {ROOT, "/inputs/gpt/case_1.hex"};
-    // parameter INPUT_FILE = {ROOT, "/inputs/gpt/case_2.hex"};
-    // parameter INPUT_FILE = {ROOT, "/inputs/gpt/case_3.hex"};
-
-
 
     localparam int VOCAB_SIZE = `GPT_VOCAB_SIZE;
     localparam int SEQ_LEN    = `GPT_SEQ_LEN;
@@ -29,7 +13,7 @@ module tb_gpt_decoder_top;
     localparam int VOCAB_AW   = `GPT_VOCAB_AW;
     localparam int PROMPT_LEN = `GPT_PROMPT_LEN;
     localparam int MAX_GEN    = `GPT_MAX_GEN; // Generate up to MAX_GEN tokens total (prompt + generated)
-    int kv = 1;                           // +kv=0 runs without the KV cache
+    parameter bit KV_CACHE = 1;
 
     logic clk;
     logic reset;
@@ -47,17 +31,6 @@ module tb_gpt_decoder_top;
     logic [3:0]          fsm_state;
 
     logic ap_idle, ap_ready, ap_done;
-    // Focused GTKWave trace, enabled with +wave=path/to/gpt.fst.
-    initial begin : demo_wave
-        reg [1023:0] wave_file;
-        if ($value$plusargs("wave=%s", wave_file)) begin
-            $dumpfile(wave_file);
-            $dumpvars(0, clk, reset, start, kv_cache_en, fsm_state,
-                      cur_pos_out, gen_tokens_count, last_gen_token,
-                      total_cycles, ap_done, dut.dec_layer_id,
-                      dut.dec_busy, dut.lm_busy, dut.lm_done);
-        end
-    end
 
     // Clock generation (100 MHz, 10ns period)
     initial clk = 1'b0;
@@ -116,29 +89,10 @@ module tb_gpt_decoder_top;
         .ap_done(ap_done)
     );
 
-
-    logic [3:0] prev_state = 4'hf;
-    always @(posedge clk) begin
-        if (dut.state !== prev_state) begin
-            $display("    [FSM] cycle %0d: state -> %0d (cur_pos=%0d)", total_cycles, dut.state, cur_pos_out);
-            $fflush;
-            prev_state <= dut.state;
-        end
-        if (dut.state == dut.S_LM_HEAD && dut.lm_done && !dut.lm_busy) begin
-            $display("    [Token %0d Generated] at cur_pos=%0d: token_id=%0d (cycle %0d)",
-                     gen_tokens_count + 1, cur_pos_out, dut.next_token_id, total_cycles);
-            $fflush;
-        end
-    end
-
     initial begin
-        $display("==================================================================");
-        $display("  TinyStories GPT Decoder Autoregressive Generation Testbench");
-        $display("==================================================================");
 
         // Load prompt tokens.
         $readmemh(INPUT_FILE, prompt_file_tokens);
-
 
         for (int i = 0; i < SEQ_LEN; i++) begin
             prompt_token_ids[i] = prompt_file_tokens[i][VOCAB_AW-1:0];
@@ -154,13 +108,7 @@ module tb_gpt_decoder_top;
         reset = 1'b0;
         repeat (5) @(posedge clk);
 
-        // ────────────────────────────────────────────────────────────────
-        // Fast Hardware Inference: kv_cache_en = 1 (KV-Cache Fast Decode)
-        // ────────────────────────────────────────────────────────────────
-        if (!$value$plusargs("kv=%d", kv)) kv = 1;
-        $display("\n>>> Starting Generation with kv_cache_en = %0d...", kv != 0);
-        $fflush;
-        kv_cache_en = (kv != 0);
+        kv_cache_en = (KV_CACHE);
         @(posedge clk);
         start <= 1'b1;
         @(posedge clk);
@@ -168,19 +116,11 @@ module tb_gpt_decoder_top;
 
         while (!ap_done) @(posedge clk);
 
-        $display(">>> [GENERATION COMPLETED] Total Cycles: %0d", total_cycles);
-        $write("    Generated Tokens: [");
-        for (int i = 0; i < MAX_GEN; i++) begin
-            // Read the DUT storage directly because Icarus cannot propagate
-            // this unpacked output array through the testbench port.
-            $write("%0d%s", dut.gen_token_ids[i], (i == MAX_GEN-1) ? "" : ", ");
-        end
-        $display("]");
-        $fflush;
-
-        $display("HDL_OUTPUT_READY: compare printed logits/tokens with local Python");
         $finish;
     end
 
-initial begin #200000000; $fatal(1,"submission watchdog timeout"); end
+    initial begin
+        #200000000;
+        $fatal(1, "Simulation timed out");
+    end
 endmodule
