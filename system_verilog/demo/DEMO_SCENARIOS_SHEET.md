@@ -1,9 +1,7 @@
 # Demo Sheet
 
 Names and Entry Numbers:
-**Arjav Jain (2024CS10254), 
-Harit Mangal (2024CS50497), 
-Krish Jain  (2024CS50045)**
+**Arjav Jain (2024CS10254), Harit Mangal (2024CS50497), Krish Jain (2024CS50045)**
 
 
 | No. | Scenario (Diff. models etc.) | Type (Behav./Postsynth.) | Purpose (msg/benefit) + any useful information | Remarks (for instructor) |
