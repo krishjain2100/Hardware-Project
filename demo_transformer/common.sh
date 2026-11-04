@@ -24,9 +24,7 @@ run() {
   mkdir -p "waves/$name" build
   iverilog -g2012 -I "$src/include" -s "$tb" "-P$tb.MEM_DIR=\"$mem\"" \
     -o "build/$name.vvp" "tb/$tb.sv" "$src"/rtl/*.sv 2>/dev/null || { echo "BUILD FAILED: $name"; exit 1; }
-  echo "Simulating $name ..."
   vvp "build/$name.vvp" -fst "+wave=waves/$name/trace.fst" "$@" > "waves/$name/simulation.log" || { echo "SIM FAILED: $name"; exit 1; }
-  echo "== Hardware ($name)"; grep '^RESULT' "waves/$name/simulation.log" | grep -v 'cls_vec\|tokens\|kv_cache'
 }
 
 # [CLS] optimisation off: a copy of the RTL with one line changed (rtl/ is not edited)
