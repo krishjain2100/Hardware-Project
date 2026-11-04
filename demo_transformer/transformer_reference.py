@@ -2,8 +2,9 @@
 """
 Integer reference for the BERT/GPT waveform demo.
 Computes the model outputs for the input in the given tables (the same .mem files the RTL loads) with a Python integer model of the datapath, and prints them in the same RESULT format as tb_demo_bert / tb_demo_gpt.
-  transformer_reference.py bert --mem-dir out/transformer_opt/tables/bert
-  transformer_reference.py gpt  --mem-dir out/transformer_opt/tables/gpt
+  python3 transformer_reference.py bert     (input from input.txt, weights from mem/bert)
+  python3 transformer_reference.py gpt      (input from input.txt, weights from mem/gpt)
+  --mem-dir DIR  use the weights and token file in DIR instead (input.txt is then ignored)
 """
 
 import argparse
@@ -253,12 +254,15 @@ def main():
 
     # Same RESULT format as tb_demo_bert / tb_demo_gpt
     for key, vals in out.items():
+        if a.model == "bert" and key in ("tokens", "cls_vec"):
+            continue
         print(f"RESULT {key} {' '.join(map(str, vals))}")
-    text = words(out["tokens"] if a.model == "bert" else out["prompt"] + out["generated"], a.vocab)
-    if text:
-        print(f"text: {text}")
     if a.model == "bert":
         print(f"label: {'POSITIVE' if out['prediction'][0] else 'NEGATIVE'}")
+    else:
+        text = words(out["prompt"] + out["generated"], a.vocab)
+        if text:
+            print(f"text: {text}")
 
 
 if __name__ == "__main__":
