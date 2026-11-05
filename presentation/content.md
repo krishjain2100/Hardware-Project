@@ -2,7 +2,9 @@
 
 **Format:** editable Beamer, 16:9, static PDF. **Talk:** 23 main slides, exactly 15:00 planned; five backup slides outside the clock.
 
-Revision: all models and datasets appear on slide 1; LeNet/matmul occupies slides 4–12; AudioCNN occupies slides 13–15; transformer architecture is slide 16, shared hardware transformations are slides 17–20, paired CLS/KV comparisons are slide 21, combined results are slide 22, followed directly by the closing slide 23. The 15-minute schedule reserves 1:10 for the opening, 5:40 for LeNet/matmul, 1:40 for audio, 6:10 for transformer architecture/shared changes/combined results, and 0:20 for closing. No live demo or separate Q&A is included.
+Revision: all models and datasets appear on slide 1; LeNet/matmul occupies slides 4–11; AudioCNN occupies slides 12–14; transformer architecture is slide 15, shared hardware transformations are slides 16–19, paired CLS/KV comparisons are slide 20, combined results are slide 21, followed directly by the closing slide 22. The 15-minute schedule reserves 1:10 for the opening, 5:40 for LeNet/matmul, 1:40 for audio, 6:10 for transformer architecture/shared changes/combined results, and 0:20 for closing. No live demo or separate Q&A is included.
+
+LeNet/matmul slides 4–12 now follow the transformer section’s visual style: compact tables, body-sized comparisons, aligned diagrams and restrained highlights. Recent pipeline, buffer, BRAM and centering edits are preserved.
 
 The Markdown holds slide content, notes, and evidence. Update visible content in `slides.tex` too; `prepare_notes.py` regenerates notes only. Historical milestones, controlled comparisons, predictive accuracy and RTL correctness are explicitly distinguished.
 
@@ -85,7 +87,7 @@ Duration: 40 seconds | Window: 01:10–01:50
 - Paired software accuracy: FP32 98.88%, INT8 98.87%, −0.01 percentage points, n=10,000.
 
 ### Visual
-A digit image feeds drawn stacks of feature maps whose spatial sizes shrink through convolution and pooling. Channel dimensions are labelled; a neuron-and-connection diagram represents the dense layers. Depth is schematic, not one drawn sheet per channel.
+A centered editable tensor/channel diagram shows the complete LeNet model. The lower quantization section stays centered and uses a compact FP32 / INT8 / change table instead of a large metric headline. Only the paired software accuracies appear; no deployed-checkpoint figure is added.
 
 ### Speaker notes
 LeNet is small enough to trace end to end. A padded digit passes through three five-by-five convolutions; the first two feed ReLU and max pooling. The third produces 120 features, then dense layers produce 84 and ten outputs. On ten thousand test digits, a paired software evaluation gives 98.88 percent FP32 and 98.87 percent INT8, a 0.01-point loss. That comparison is separate from the hardware demo checkpoint.
@@ -99,16 +101,15 @@ LeNet is small enough to trace end to end. A padded digit passes through three f
 Duration: 60 seconds | Window: 01:50–02:50
 
 ### On slide
-- Stage 1 streams Conv1 → ReLU → Pool1 into Pool1 RAM: 4,175 standalone service cycles. Stage 2 streams Conv2 → ReLU → Pool2 into Pool2 RAM: approximately 4,111 data-ready cycles. Stage 3 runs Conv3 → FC1 → FC2 sequentially: 3,600 cycles.
-- We do not store a full Conv1 or Conv2 output map before pooling. Conv2 starts from committed Pool1 words while Conv1 is still active.
+- Stage 1 streams Conv1 → ReLU → Pool1 into Pool1 RAM: 4,175 standalone service cycles. Stage 2 streams Conv2 → ReLU → Pool2 into Pool2 RAM: approximately 4,111 total data-ready service cycles, with 1,368 cycles remaining after Stage 1 ends. Stage 3 runs Conv3 → FC1 → FC2 sequentially: 3,600 cycles.
+- The two-lane timeline highlights Conv1/Pool1 and Conv2/Pool2 executing concurrently for the same image.
 - Approximately 2,743 Conv2 cycles are hidden behind Stage 1 in the first-image schedule; this is derived from the approximately 4,111-cycle standalone estimate and 1,368 exposed cycles after Stage 1.
-- First-result latency is 9,148 cycles in the development benchmark; later results are 4,176 cycles apart.
 
 ### Visual
-One centered pipeline diagram shows Stage 1, Pool1 RAM, Stage 2, Pool2 RAM and the sequential Stage 3 tail. The bottleneck stage is amber; the other stage boxes are unfilled. Standalone service counts appear immediately below them. Beneath, two staggered bars illustrate Conv1/Conv2 overlap within one image, with an approximately 2,743-cycle hidden-work callout. Two large numbers show first-result latency and later-result spacing. Image-letter labels, the across-images paragraph, and bottom blue takeaway boxes are removed.
+A centered three-stage pipeline retains Pool1/Pool2 RAM buffers, the amber bottleneck stage and the sequential tail. Compact counts include both approximately 4,111 total Stage 2 cycles and 1,368 cycles after Stage 1 ends. Below, the two-lane overlap timeline retains its shaded common interval, dashed boundaries and approximately 2,743-cycle bracket. The first-result and later-gap figures and committed-words sentence remain off the slide. The timeline is schematic.
 
 ### Speaker notes
-LeNet has three physical pipeline stages. The first streams Conv1 through ReLU and Pool1, storing only pooled results in Pool1 RAM. The second does the same for Conv2 and Pool2; it starts reading Pool1 words as soon as they are committed, while Conv1 continues. In the first-image schedule, this hides about 2,743 cycles of Conv2 work. The third stage runs Conv3, then FC1, then FC2 in sequence, using local buffers for their handoffs. The standalone service counts are 4,175, about 4,111, and 3,600 cycles. The first result takes 9,148 cycles; after the pipeline fills, results arrive 4,176 cycles apart. The first stage sets that rate, so splitting the shorter tail again would add storage without making results arrive faster. The hidden-work figure is approximate because Stage 2's data-ready service count comes from the schedule.
+LeNet has three physical pipeline stages. The first streams Conv1 through ReLU and Pool1, storing only pooled results in Pool1 RAM. The second does the same for Conv2 and Pool2; it starts reading Pool1 words as soon as they are committed, while Conv1 continues. In the first-image schedule, this hides about 2,743 cycles of Conv2 work, leaving 1,368 cycles after Stage 1 finishes. The 1,368 figure is the remaining portion, not the total work performed by Stage 2. The third stage runs Conv3, then FC1, then FC2 in sequence, using local buffers for their handoffs. The standalone service counts are 4,175, about 4,111, and 3,600 cycles. The shaded interval shows both layers running at once, with Conv2 starting before Conv1 finishes. The first stage sets the sustained rate, so splitting the shorter tail again would add storage without making results arrive faster. The hidden-work figure is approximate because Stage 2's data-ready service count comes from the schedule.
 
 ### Evidence
 - ../system_verilog/README_LENET_STREAMING.md — stage accounting, continuous-stream checks and image-slot ownership.
@@ -123,17 +124,17 @@ Duration: 35 seconds | Window: 02:50–03:25
 
 ### On slide
 - Adjacent stride-one 5×5 windows share 20 of 25 spatial positions.
-- Faster reads → prefetch FIFO → pixel assembler → four line buffers + 5×5 window → parallel term selection → MAC array.
+- RAM prefetch → FIFO → pixel assembler → four line buffers → 5×5 window → term selection feeding the MAC array. Group the path into fetching/assembly, local reuse, and computation.
 - Reuse prior rows and the window across output-channel groups; supply parallel terms without multiple random activation reads.
 - One new raster pixel per horizontal advance; row wrap needs extra shifts. The line buffers supply the older rows' values for the new window column.
 - Historical P8/K5 computed traffic: **22,240 → 374 packed input-RAM reads per image, approximately 59× fewer**.
 - These counts are derived from the access schedule, not a power measurement.
 
 ### Visual
-Editable overlapping-window diagram and short read path. A large 59× callout sits above the 22,240 → 374 packed-read counts. Provenance remains here in the source document. No overlays.
+Six connected workflow blocks span the top: RAM prefetch, FIFO, pixel assembly, four line buffers, 5×5 window and term selection/MACs. Group labels identify fetching/assembly, local reuse and computation. Below, the window-overlap illustration is centered on the left; concise explanations and moderately emphasized 22,240 → 374 counts sit on the right. The 59× line remains smaller than the counts.
 
 ### Speaker notes
-Adjacent five-by-five windows share twenty positions. Line buffers retain image rows so the MAC engine sees a sliding window without repeated random reads. A horizontal step brings in one new pixel per row, and the window serves multiple output-channel groups. In the historical P8/K5 schedule, packed reads fell from 22,240 to 374 per image: about 59 times fewer. That is an access count, not measured energy.
+Follow the path across the top: prefetch packed RAM words into a FIFO, assemble the pixel channels, retain four prior rows, then feed the five-by-five window into parallel term selection and the MACs. Adjacent windows share twenty positions, so keeping this data nearby avoids repeated random reads. A horizontal step brings in one new pixel per row, and the window serves multiple output-channel groups. In the historical P8/K5 schedule, packed reads fell from 22,240 to 374 per image: about 59 times fewer. That is an access count, not measured energy.
 
 ### Evidence
 - `../system_verilog/LENET_BENCHMARK.md` — Priority 3 design, cycle model and activation-memory traffic
@@ -143,26 +144,39 @@ Adjacent five-by-five windows share twenty positions. Line buffers retain image 
 Duration: 40 seconds | Window: 03:25–04:05
 
 ### On slide
-- A wide logical word is assembled from several physical BRAM outputs in parallel. If the table is shallow, most of each block's depth is unused.
-- Weight read width = 8 × P × K_PAR bits for the output/reduction lanes, where P counts output lanes and K_PAR counts reduction terms per output lane per cycle: larger P or K requires more read width.
-- Move small wide bias/weight tables into LUT memory; pack image slots into shared activation memories.
-- Select Conv1/Conv2/Conv3 K_PAR = 5/8/3; narrowing Conv3 from K=8 to K=3 cuts its weight memory from 14.5 to 11 BRAM tiles. Keep Conv2's required bandwidth.
-- With three image slots, the selected configuration preserves the 4,176-cycle sustained result interval.
-- Historical memory-policy sweep: 51.5 → 21.5 BRAM tiles with unchanged 4,176-cycle interval.
-- Conv3 narrowing then contributes to the final 18.5-tile design (third slot costs 0.5 tile, so net 21.5 → 18.5).
+- **The clue:** Conv2 biases store only **64 bytes**, yet use **4 BRAM tiles**.
+- **Vivado final memory mapping / Conv2:** biases are **2 × 256 bits → 4 RAMB36, 0 RAMB18**; weights are **40 × 512 bits → 7 RAMB36, 1 RAMB18**. These dimensions and primitive counts are directly reported; 64 bytes is the exact bias payload, not an estimated resource figure.
+- Wide reads require parallel blocks; shallow tables leave their depth unused.
+
+| Memory policy | BRAM tiles | Total LUTs | Area limit |
+|---|---:|---:|---|
+| Original block memories | 51.5 | 20,911 | BRAM |
+| Biases + FC inputs → LUT memory | 35 | 21,532 | BRAM |
+| Small weight ROMs → LUTs; pack image slots | 21.5 | 19,737 | LUT |
+
+- Result interval: **4,176 cycles throughout**. Later Conv3 narrowing + third slot: **18.5 tiles**.
+- Vivado `[Synth 8-7082]`: “The depth (1 address bits) is shallow.” The same message recommends `ram_style = "distributed"`.
 
 ### Visual
-An illustrative 512-bit P8/K8 logical word is divided into eight parallel 64-bit BRAM slices. Each drawn BRAM exposes only a small used depth, making the width-driven tile cost visible. The right side lists LUT mapping, slot packing and Conv3 narrowing.
+Use the transformer slides' restrained typography and two-column layout. Left: a dark report panel matching the BERT hierarchy excerpt, with original RAMB36/RAMB18 counts and the bias row outlined in amber. The exact 64-byte clue sits above it. Right: a 256-bit bias word split across four BRAM blocks, with only two logical rows needed. Below: the three-step synthesis comparison, then a matching dark log excerpt quoting the real Vivado message. This is editable typeset report evidence, not a GUI screenshot; the diagram is schematic rather than depth-scaled.
 
 ### Speaker notes
-The bottleneck was word width, not just stored bytes. At P8/K8, one weight read can be 512 bits wide, spreading a shallow table across several BRAM tiles. We mapped small wide tables into LUT memory and narrowed Conv3's K parallelism from eight to three. Conv3 weight BRAM fell from 14.5 to eleven tiles while the 4,176-cycle result gap held. A separate matched memory-policy sweep cut total BRAM from 51.5 to 21.5 tiles.
+BRAM was the bottleneck, so we checked utilization by memory instance. Conv2's biases held only 64 bytes but used four BRAM blocks. The mapping report explained why: two words deep, but 256 bits wide. Several blocks served each read, leaving most depth unused. Vivado explicitly flagged shallow memory and recommended distributed RAM. Moving biases and FC inputs saved sixteen and a half tiles, with a small LUT increase. Small-ROM mapping and slot packing brought BRAM to 21.5 and shifted the area limit to LUTs, with the same result interval. Later Conv3 narrowing and a third slot brought it to 18.5.
 
 ### Evidence
-- `../system_verilog/README_LENET_STREAMING.md` — Why narrow/deep storage cannot provide a free 512-bit read; deterministic memory-policy sweep; compact 30-tile decomposition; narrow-tail storage accounting.
-- `../Lenet_Optimizations.md` — small-memory mapping and per-layer parallelism.
+- Rendered extracts: `assets/lenet_memory_report_excerpt.png` and `assets/lenet_shallow_memory_message.png`, generated by `render_lenet_report.py` from the saved log, with source assertions. Same colors and monospaced styling as the BERT hierarchy panel.
+- [Vivado final memory mapping](../benchmark_results/lenet_stream_27907eb/scheduler/vivado.log): lines 1425–1426 list `40 x 512`, 7 RAMB36 + 1 RAMB18, and `2 x 256`, 4 RAMB36. A RAMB18 counts as half a tile. The hierarchy identifies these as Conv2 weights and biases.
+- [Vivado synthesis message](../benchmark_results/lenet_stream_27907eb/scheduler/vivado.log): line 818, `[Synth 8-7082]`, explicitly flags shallow memory and recommends distributed RAM. This is evidence supporting the diagnosis; it does not establish the historical order in which a person read the reports.
+- Conv2 bias payload: 16 outputs × 32 bits = 512 bits = 64 bytes. At P8 this is two packed 256-bit words. Diagram block depth is illustrative.
+- Historical deterministic-fixture full-top synthesis, P8, same continuous scheduler, 100 MHz constraint. The table uses `scheduler`, `bias`, and `compact` from `../benchmark_results/lenet_stream_27907eb/`.
+- [Original utilization](../benchmark_results/lenet_stream_27907eb/scheduler/utilization.rpt), [bias/FC-input mapping](../benchmark_results/lenet_stream_27907eb/bias/utilization.rpt), [compact utilization](../benchmark_results/lenet_stream_27907eb/compact/utilization.rpt).
+- [Original hierarchy](../benchmark_results/lenet_stream_27907eb/scheduler/utilization_hierarchical.rpt), [compact hierarchy](../benchmark_results/lenet_stream_27907eb/compact/utilization_hierarchical.rpt): 14.5 bias + 2 FC-input + 10.5 small-weight + 3 activation-bank tiles saved. LUTRAMs exclude the 398 SRL LUTs present in all three runs; Vivado's broader “LUT as Memory” counts are 398 / 1,159 / 1,857.
+- Area limit is derived from device resource capacities, not a timing-critical-path claim or a placed multi-engine measurement. No replica counts are shown on the slide.
+- Total LUTs: 20,911 → 21,532 → 19,737. The initial mapping costs 621 LUTs; combined mapping and packing saves 1,174 overall. Do not attribute the net saving solely to LUTRAM inference.
+- `../system_verilog/README_LENET_STREAMING.md` — historical memory-policy comparison and exact 30-tile decomposition. Later Conv3 weight BRAM 14.5 → 11, plus a 0.5-tile third slot, takes total 21.5 → 18.5. This later step is separate from the three-row table.
 
-## 08 — Matmul · Why LeNet needed K_PAR
-Duration: 35 seconds | Window: 04:05–04:40
+## 08 — LeNet · Parallel MAC computation
+Duration: 75 seconds | Window: 04:05–05:20
 
 ### On slide
 - A convolution can be read logically as A (output-position patches, M×K) × B (weights, K×N) = C (outputs, M×N). Patches are streamed by the RTL; no materialized im2col matrix is claimed.
@@ -174,11 +188,16 @@ Duration: 35 seconds | Window: 04:05–04:40
 | Conv3 | 1×400 | 400×120 | 1×120 |
 - The original matmul consumed one reduction term per cycle while already computing P output channels. The front bottleneck layers have small N (6, 16) but longer K (25, 150), so increasing P alone saturates; K_PAR reduces along K. Conv3 has more output channels, but it was not the original front-stage bottleneck.
 
+- Historical P8 comparison before layer pipelining: **K_PAR=1: 59,510 → K_PAR=5: 15,033 full-image cycles; 3.96× speedup**.
+
 ### Visual
-Three editable matrix grids illustrate the logical Conv2 multiplication. A teal arrow crosses B's N columns for P; amber arrows cross A's K columns and descend the matching B rows for K_PAR. A compact table gives the exact logical A, B and C dimensions of all three LeNet convolutions. A takeaway connects the matrix dimensions to the missing reduction parallelism. No overlays.
+Retain the editable A × B = C matrix diagram with P along output columns and K_PAR along reduction terms. A compact dimensions table follows, then a centered before-and-after line: 59,510 cycles → 15,033 cycles, with small K_PAR=1/5 labels above and 3.96× speedup alongside. No table borders around this single result. The patch matrix remains a logical view of streamed image patches.
 
 ### Speaker notes
-Convolution maps to matrix multiplication: A holds image patches, B weights, and C outputs. P parallelizes output columns, but the original engine advanced only one reduction term per cycle. Conv1 has just six output channels versus 25 terms; Conv2 has sixteen channels versus 150 terms. Increasing P soon leaves lanes idle. K_PAR instead processes several A columns and matching B rows per issue. The patch matrix is conceptual; hardware streams its values.
+Convolution maps to matrix multiplication: A holds image patches, B weights, and C outputs. P parallelizes output columns, but the original engine advanced only one reduction term per cycle. Conv1 has just six output channels versus 25 terms; Conv2 has sixteen channels versus 150 terms. Increasing P soon leaves lanes idle. K_PAR instead processes several A columns and matching B rows per issue. The patch matrix is conceptual; hardware streams its values. In the historical P8 comparison, K_PAR=1 took 59,510 cycles and K_PAR=5 took 15,033: a 3.96-times speedup. Both used counter-based addressing, before layer pipelining.
+
+
+For layer-specific tuning: Here we tune parallelism rather than maximize it. Eight-eight-eight gives a result every 4,176 cycles: about 23,946 images per second per engine at the simulation clock of 100 megahertz. Conv1 only needs five terms per row, so five lanes still finish that row in one issue. Conv2 keeps eight, while Conv3 drops to three. With two image slots, the longer tail causes bubbles; a third slot restores the original result rate. Going down to two in Conv3 increases the gap to 4,581 cycles, dropping throughput to 21,829 images per second. We therefore choose five-eight-three: Conv3 weight BRAM falls from 14.5 to eleven tiles, while sustained rate is preserved.
 
 ### Evidence
 - `../Lenet_Optimizations.md` — original P-only reduction bottleneck and Conv1/2/3 K and N dimensions.
@@ -186,43 +205,18 @@ Convolution maps to matrix multiplication: A holds image patches, B weights, and
 - `../system_verilog/rtl/convLayer.sv` — packed input row width can default to `IN_P=P`, but the matmul receives `K_PAR` A terms and produces `P` output-channel lanes; storage packing and MAC parallelism are distinct.
 - `../system_verilog/LENET_BENCHMARK.md` — convolution output dimensions and reduction order.
 
-## 09 — LeNet · Tuning K_PAR to 5 / 8 / 3
-Duration: 40 seconds | Window: 04:40–05:20
+Parameter-tuning evidence (covered verbally on this slide):
+- Throughput is per engine, calculated from measured steady gaps at the simulation clock: 100,000,000 / gap, rounded to the nearest image/s. `../system_verilog/tb/tb_lenet_stream.sv` uses a 1 ns timescale and toggles the clock every 5 ns (100 MHz). These are simulated steady rates, not board measurements or whole-chip replication projections.
+- `../system_verilog/README_LENET_STREAMING.md` — “Queue depth versus tail width”: measured 12-image P8 simulation with explicit output consumption and no intentional stalls; all four rows pass. These are historical deterministic fixtures, not a model accuracy comparison. The selected configuration also passes 100 distinct images with all 99 intervals equal to 4,176.
+- `../benchmark_results/lenet_stream_27907eb/local/streams_snapshot/p8_k8_8_8_s2_m2_n12_stall0_reset0_pack1/simulation.log` — first=7873, interval_min=max=4176.
+- `../benchmark_results/lenet_stream_27907eb/local/streams_snapshot/p8_k5_8_3_s2_m2_n12_stall0_reset0_pack1/simulation.log` — first=9148, interval_min=4176, interval_max=5230.
+- `../benchmark_results/lenet_stream_27907eb/local/streams_snapshot/p8_k5_8_3_s3_m2_n12_stall0_reset0_pack1/simulation.log` — first=9148, interval_min=max=4176.
+- `../benchmark_results/lenet_stream_27907eb/local/p8_k5_8_2_s3_m2_n12_stall0_reset0_pack1_wsmall/simulation.log` — first=10123, interval_min=max=4581. Timing-only run; no LUT/BRAM claim for this configuration.
+- `../benchmark_results/lenet_stream_27907eb/compact/utilization_hierarchical.rpt` and `../benchmark_results/lenet_stream_27907eb/tail3/utilization_hierarchical.rpt` — Conv3 weight BRAM 14 RAMB36 + 1 RAMB18 → 11 RAMB36. Third slot adds 0.5 activation tile, so the complete design changes 21.5 → 18.5 tiles.
+- `../system_verilog/rtl/convLayer.sv` — row chunks = ceil(KERNEL × IN_C / K_PAR). Chunks do not cross kernel rows; final partial chunks are zero-padded.
+- `../system_verilog/LENET_BENCHMARK.md` — retained background: counter-only changes leave P8 at 59,510 cycles; K_PAR=5 gives 15,033 before later layer-pipeline work.
 
-### On slide
-- Serial K_PAR=1: one product per output lane per cycle, accumulated across K terms. K_PAR=5: five products per output lane feed a registered sum tree before the accumulator update.
-- Matched pre-layer-pipeline full-model result at P=8: **59,510 → 15,033 cycles**, a **3.96× speedup** from K_PAR=1 to K_PAR=5 with the same counter-based addressing in both runs. The earlier counter-only revision had no cycle change; this is not the current three-stage pipeline's latency.
-- Conv1: K_PAR=5 covers its five kernel-row terms in one issue.
-- Conv2: K_PAR=8 covers 30 terms per kernel row in four issues, down from six at K_PAR=5.
-- Conv3: K_PAR=3 keeps the combined tail below the Stage 1 rate when three image slots are available.
-- Selected 5/8/3 with three slots: one result every 4,176 cycles.
-
-### Supporting data (not displayed on slide)
-
-Actual row-chunk schedule: issues/output-channel group = 5×ceil(5×input_channels/K_PAR). Partial final chunks are zero padded; chunks do not cross kernel rows. The historical pair rows below and later continuous-stream rows are different measurement contexts.
-
-| C1/C2/C3 K_PAR | Slots | Completion gap | Interpretation |
-|---|---:|---:|---|
-| 5/5/5 | 2 | 6,111 | Conv2 bottleneck, historical pair |
-| 5/8/5 | 2 | 4,175 | Conv2 widened; Conv1 limit, historical pair |
-| 8/8/8 | 2 | 4,176 | Continuous stream; no better steady rate |
-| 5/8/3 | 2 | 4,176–5,230 | Tail residency causes alternating delays |
-| 5/8/3 | 3 | 4,176 | Selected configuration |
-| 5/8/2 | 3 | 4,581 | Tail now limits throughput |
-
-### Visual
-The left half compares one serial MAC lane with five parallel product lanes feeding an adder tree and accumulator. The right half makes the matched P8 cycle result prominent: 59,510 → 15,033 and 3.96×, explicitly labelled before layer pipelining with counter addresses on both sides. Three compact choices below explain the selected Conv1/2/3 K_PAR values; the 4,176-cycle later-result gap belongs to that later streaming configuration. The detailed sweep remains here in Markdown. No overlays.
-
-### Speaker notes
-The old engine accumulated one term per cycle in each P lane. K_PAR computes several terms and sums them through a registered tree. In a matched P8 test, K1 took 59,510 cycles; K5 took 15,033, about 3.96 times faster. Both used counter-based addresses, and this predates the layer pipeline. We then tuned Conv1, Conv2, and Conv3 to K5, K8, and K3. Narrowing the nonlimiting Conv3 also saved BRAM.
-
-### Evidence
-- `../Lenet_Optimizations.md` — Priority 2 and balancing reduction lanes
-- `../system_verilog/LENET_BENCHMARK.md` — Priority 1 confirms counter-based addresses leave P8 at 59,510 cycles; Priority 2 changes K_PAR=1 to K_PAR=5 on the same counter-address baseline and yields 15,033 cycles at P8, a 74.74% reduction and 3.959× speedup. The layer-pipeline work appears later. This was a historical synthetic fixture, not the final trained checkpoint.
-- `../system_verilog/rtl/mac_tree_array.sv` — five products per output lane, registered partial sum, then accumulator update.
-- `../system_verilog/README_LENET_STREAMING.md` — queue-depth experiment
-
-## 10 — LeNet · Match lanes to each layer
+## 09 — LeNet · Match lanes to each layer
 Duration: 25 seconds | Window: 05:20–05:45
 
 ### On slide
@@ -232,7 +226,7 @@ Duration: 25 seconds | Window: 05:20–05:45
 - Same output-group schedule, fewer MAC lanes, narrower weight and bias words.
 
 ### Visual
-Two editable lane diagrams. Conv1 shows six active plus two idle lanes becoming six active lanes, with one group before and after. FC2 shows an eight-active group and a two-active/six-idle group becoming two five-active groups. Teal marks useful lanes; amber marks idle lanes. No overlays.
+Retain both editable lane diagrams: Conv1 changes six useful plus two idle lanes into six lanes; FC2 changes eight-plus-two output groups into two five-lane groups. Teal marks useful lanes and amber idle lanes. Use compact labels and a plain summary sentence, with no large takeaway box.
 
 ### Speaker notes
 Output-lane width is separate from K_PAR. With global P8, Conv1 has six outputs, so two lanes are idle. We build six. FC2 has ten outputs: two five-lane groups finish in the same two issues as eight plus two. The schedule stays unchanged as arithmetic and weight words narrow. The measured resource result also includes fused pooling.
@@ -241,7 +235,7 @@ Output-lane width is separate from K_PAR. With global P8, Conv1 has six outputs,
 - `../system_verilog/rtl/lenet.sv` — layer-local Conv1 and FC2 lane/group calculations and module instantiations.
 - `../system_verilog/LENET_BENCHMARK.md` — Priorities 4 + 5 were benchmarked together; P8 lane counts 8→6 for Conv1 and 8→5 for FC2; group count and cycles unchanged by layer-local widths. The reported −1,430 LUT and −5.5 BRAM for that revision also include fused pooling and must not be attributed solely to lane narrowing.
 
-## 11 — LeNet · Two ideas that did not pay off
+## 10 — LeNet · Two ideas that did not pay off
 Duration: 30 seconds | Window: 05:45–06:15
 
 ### On slide
@@ -254,7 +248,7 @@ Duration: 30 seconds | Window: 05:45–06:15
 - Sparse test used P8/K5,5,5 random fixture; no synthesis comparison or trained sparse speedup was measured.
 
 ### Visual
-Two columns show the outcome and cause for each rejected idea. The systolic side shows its supported projected throughput percentage; the sparse side says “No cycle gain” because no sparse synthesis-based throughput comparison exists. Absolute cycle and copy counts, gray notes, and the blue takeaway box remain off the slide. No overlays.
+Two aligned columns use small diagrams: systolic fill/feed → MAC tile → drain/collect, and illustrative all-zero versus nonzero K_PAR chunks. Compact outcome lines −9.37% projected throughput and No cycle gain share one baseline below the diagrams. No large callouts, absolute cycle/copy counts, or blue takeaway box.
 
 ### Speaker notes
 Two ideas did not pay off. The systolic Conv2 tile added fill, drain, and collection work; projected whole-chip throughput fell 9.37 percent in the matched comparison. The sparse scheduler skipped only entirely zero chunks. In a two-image test, it had the same result spacing as dense execution, so there was no cycle gain. We did not synthesize that sparse variant; we cannot give its hardware-throughput change.
@@ -265,7 +259,7 @@ Two ideas did not pay off. The systolic Conv2 tile added fill, drain, and collec
 - `../Lenet_Optimizations.md` — Priority 8 (removed bitmap scheduler)
 - `../ideas.md` — separately notes that `matmul_v2` zero skip was removed after worse synthesis results; that is a different experiment from LeNet's all-zero-chunk scheduler and supplies no LeNet sparse-throughput percentage.
 
-## 12 — LeNet · The optimization journey
+## 11 — LeNet · The optimization journey
 Duration: 35 seconds | Window: 06:15–06:50
 
 ### On slide
@@ -289,7 +283,7 @@ Latency, clock details, and projection assumptions remain here for reference; th
 - Historical synthetic milestones versus trained final row: design progression, not a controlled cumulative ablation. No cross-fixture speedup claim.
 
 ### Visual
-Two static, editable TikZ plots with shared milestone labels. Throughput bars use a zero-based 0–4 million images/s scale; the BRAM line uses a zero-based 0–60 tile scale. Every point has its numeric value. No overlays.
+Preserve both aligned graphs and all six milestones. Use the same compact typography as the transformer slides, with restrained teal throughput bars and an amber BRAM line. Values, labels and projection scope stay unchanged; no source footer is added.
 
 ### Speaker notes
 Read the graphs together: teal is projected whole-chip throughput; amber is BRAM per copy. K parallelism cuts compute time but raises memory demand. Line buffers improve reuse, then pooling and pipelining overlap successive images. Packing and LUT mapping reduce BRAM and permit more resource-feasible copies. The final trained design uses 18.5 BRAM tiles and projects 3.754 million images per second. These projections use each revision's estimated clock; they are not board measurements or a controlled ablation across the historical fixtures.
@@ -299,7 +293,7 @@ Read the graphs together: teal is projected whole-chip throughput; amber is BRAM
 - `../system_verilog/README_LENET_STREAMING.md` — deterministic compact-memory row and current trained result
 - `../system_verilog/README_AUDIO_STREAMING.md` — trained LeNet synthesis (only its LeNet section)
 
-## 13 — Audio · DS-CNN-S on Speech Commands
+## 12 — Audio · DS-CNN-S on Speech Commands
 Duration: 35 seconds | Window: 06:50–07:25
 
 ### On slide
@@ -311,7 +305,7 @@ Duration: 35 seconds | Window: 06:50–07:25
 - Paper's 94.4% belongs to its training/evaluation setup, not our RTL checkpoint.
 
 ### Visual
-A schematic waveform and MFCC heatmap feed stacked feature maps, four separately drawn DS blocks, an average-pooled vector and classifier neurons. No generic flowchart boxes. Shapes and channel counts are labelled.
+Use the transformer slides’ compact typography and top alignment. Retain the waveform, MFCC heatmap, stacked feature maps, four DS blocks, pooling vector and classifier diagram, with consistent thin arrows and smaller labels. Beneath it, align dataset/model rationale on the left with a small reference-versus-INT8 accuracy table on the right.
 
 ### Speaker notes
 For audio we selected DS-CNN-S from the Hello Edge paper. Speech Commands supplies ten commands plus unknown and silence. Each clip becomes a 49-by-10 MFCC map. A rectangular convolution builds 64 channels, followed by four depthwise-separable blocks, global pooling, and a 12-class head. Our INT8 model scores 91.27 percent on 3,209 test clips. The 91.74-percent reference is already fake-quantized, so it is not a pure FP32 comparison.
@@ -321,7 +315,7 @@ For audio we selected DS-CNN-S from the Hello Edge paper. Speech Commands suppli
 - `../system_verilog/AUDIO_README.md` — active model, local implementation and measured results
 - `../system_verilog/mem/audio/dscnn_s/metrics.json`
 
-## 14 — Audio · Depthwise + pointwise savings
+## 13 — Audio · Depthwise + pointwise savings
 Duration: 30 seconds | Window: 07:25–07:55
 
 ### On slide
@@ -331,7 +325,7 @@ Duration: 30 seconds | Window: 07:25–07:55
 - Total 4,672; 7.89× fewer weights (87.33% reduction), excluding biases and normalization.
 
 ### Visual
-Channel-coloured planes show independent depthwise spatial filters. A second drawing selects the same spatial position across channels and forms a weighted pointwise sum; every output channel has its own weights. Three channels stand in for sixty-four in the drawing. The gray explanatory sentence has been removed from the slide; the parameter comparison remains.
+Use two balanced columns with channel-coloured depthwise and pointwise drawings, matching arrow and label sizes. Three channels stand in for sixty-four; every output has its own weights. Replace oversized numbers with a compact weight-count table and a body-sized 7.89× reduction. No gray schematic footer.
 
 ### Speaker notes
 Depthwise separable convolution splits spatial filtering from channel mixing. A dense three-by-three, 64-to-64 layer needs 36,864 weights. Depthwise uses 576, then pointwise mixing uses 4,096: together 4,672, about 7.9 times fewer. Arithmetic falls too, but hardware speed still depends on schedule and memory access. The intermediate feature map remains 25 by 5 by 64, so activation storage is still important.
@@ -341,7 +335,7 @@ Depthwise separable convolution splits spatial filtering from channel mixing. A 
 - [Hello Edge §3.5](https://arxiv.org/html/1711.07128) — depthwise/pointwise factorization
 - Parameter and MAC-count ratios are direct arithmetic for the repository model dimensions. Counts exclude biases and normalization; the ratio is not measured RTL speedup.
 
-## 15 — Audio · Reuse within each pipeline stage
+## 14 — Audio · Reuse within each pipeline stage
 Duration: 35 seconds | Window: 07:55–08:30
 
 ### On slide
@@ -354,7 +348,7 @@ Duration: 35 seconds | Window: 07:55–08:30
 - P8/K16 current: 50,161 first / 22,161 later cycles.
 
 ### Visual
-Static, editable vector diagram or table; no overlays.
+Three evenly spaced engine outlines each contain their layer sequence and a distinct MAC-bank box. Connect engines with short arrows. Below, align sequential reuse and concurrent execution explanations in two columns; show latency and result spacing in one compact table instead of oversized numbers. Pooling retains its own summation unit; the diagram identifies FC as occurring after pooling.
 
 ### Speaker notes
 Audio uses three independent engines, each with its own MAC bank. Within an engine, successive depthwise and pointwise layers reuse that bank and local buffers. Across engines, different clips overlap. We reuse checked LeNet MAC RTL with address generators for audio's different convolution shapes. Full-map handoffs handle its padding and stride patterns. The current run takes 50,161 cycles for the first clip and 22,161 between results. The registered MAC adds drain cycles; its physical area and timing benefits still need measurement.
@@ -364,7 +358,7 @@ Audio uses three independent engines, each with its own MAC bank. Within an engi
 - `../system_verilog/rtl/audioCNN.sv`
 - `../demo lenet audiocnn.md` — audio engine mapping and MAC timing
 
-## 16 — BERT and GPT: models and shared architecture
+## 15 — BERT and GPT: models and shared architecture
 Duration: 40 seconds | Window: 08:30–09:10
 
 ### On slide
@@ -394,7 +388,7 @@ Both models use two logical layers, width 64, four heads, and a 256-wide feed-fo
 - `../system_verilog/rtl/transformer_block.sv` — attention, FFN, residual and LayerNorm order.
 - `../system_verilog/python/weight_gen/train_bert.py` and `../system_verilog/python/weight_gen/train_tinystories.py` — datasets and trained tokenizers.
 
-## 17 — Share hardware when jobs do not overlap
+## 16 — Share hardware when jobs do not overlap
 Duration: 50 seconds | Window: 09:10–10:00
 
 ### On slide
@@ -412,7 +406,7 @@ The hierarchy showed three LayerNorm units, but the embedding pass, LN1 and LN2 
 - `../Transformer_Optimizations.md` — T15 shared LayerNorm matched BERT/GPT results and five sequential jobs.
 - `../benchmark_results/transformers_20261031_current/bert/utilization_hierarchical.rpt` and `assets/bert_layernorm_report_excerpt.png` — earlier report and rendered excerpt; distinct from the matched revision.
 
-## 18 — Spend parallelism on the dominant computation
+## 17 — Spend parallelism on the dominant computation
 Duration: 50 seconds | Window: 10:00–10:50
 
 ### On slide
@@ -430,7 +424,7 @@ Profiling showed the feed-forward network consumed 69 percent of BERT cycles and
 - `../Transformer_Optimizations.md` — T13 profile, hardware mapping and matched full-top measurements.
 - `../system_verilog/rtl/ffn_core.sv` and `../system_verilog/rtl/packed_row_ram_2r.sv` — implemented two-way reduction and two-read weight storage.
 
-## 19 — A few extra cycles can shorten the critical path
+## 18 — A few extra cycles can shorten the critical path
 Duration: 50 seconds | Window: 10:50–11:40
 
 ### On slide
@@ -450,7 +444,7 @@ If asked about this intermediate version: its separate out-of-context route met 
 - `../system_verilog/TRANSFORMER_BENCHMARK.md` — T12/T12b post-synthesis path, exactness, cycles and separately routed timing.
 - `../Transformer_Optimizations.md` — T12/T18 notes on divider iteration and later eight-cycle choice.
 
-## 20 — Remove intermediate storage and copying
+## 19 — Remove intermediate storage and copying
 Duration: 50 seconds | Window: 11:40–12:30
 
 ### On slide
@@ -469,7 +463,7 @@ The strongest storage example is direct score delivery. The old attention core w
 - `../system_verilog/rtl/attention_core.sv`, `../system_verilog/rtl/matmul_v2.sv` and `../system_verilog/demo/TRANSFORMER_OPT_EXPERIMENTS.md` — implemented path and activation trace.
 - [Zeng et al., *FlightLLM*, introduction and §4.1](https://arxiv.org/html/2401.03868v2) — exact short quotation and off-chip locality context.
 
-## 21 — Skip unnecessary work: CLS-only and KV cache
+## 20 — Skip unnecessary work: CLS-only and KV cache
 Duration: 70 seconds | Window: 12:30–13:40
 
 ### On slide
@@ -492,7 +486,7 @@ Both models avoid producing rows that nobody consumes. BERT's classifier only re
 - `evidence_snapshot.json` — archived demo metrics; BERT reduction 44.037227% and GPT reduction 91.528%.
 - BERT changes the last-layer flag in a separate build; it is not a runtime mode switch. Its final Q, scores, AV, output projection, FFN and both LayerNorm calls compute row 0; K/V retain all 32 rows. GPT prompt processing fills the cache before generation.
 
-## 22 — Results · Did the optimizations survive place and route?
+## 21 — Results · Did the optimizations survive place and route?
 Duration: 60 seconds | Window: 13:40–14:40
 
 ### On slide
@@ -527,7 +521,7 @@ Do those improvements survive physical implementation? The top table combines th
 - BERT's critical path is `rsqrt_addr_reg → pp_in_data_reg[38]` (59.3% routing); GPT's is `mean_val_reg → vsum_reg` (66.6% routing). The 10 ns constraint is a comparison target, not a proven maximum clock or a standard.
 - Generated GPT IDs 9, 40, 53, 66, 26 match the INT8 Python reference. Correct RTL execution, not predictive accuracy, is the validation objective.
 
-## 23 — What this project demonstrates
+## 22 — What this project demonstrates
 Duration: 20 seconds | Window: 14:40–15:00
 
 ### On slide
