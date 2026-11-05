@@ -129,13 +129,13 @@ Audio uses three independent engines, each with its own MAC bank. Within an engi
 
 **40 seconds · 08:30–09:10**
 
-Both models use two logical layers, width 64, four heads, and a 256-wide feed-forward network. BERT uses bidirectional attention for SST-2 sentiment; GPT uses causal attention for TinyStories generation. Their tokenizers give different vocabulary sizes. These compact models let us check synthesizable RTL, rather than target leading predictive accuracy.
+Both models use two logical layers, width 64, four heads, and a 256-wide feed-forward network. BERT uses bidirectional attention for SST-2 sentiment; GPT uses causal attention for TinyStories generation. Their tokenizers give different vocabulary sizes. These compact models let us check synthesizable RTL, rather than target leading predictive accuracy. Next are selected optimization examples, grouped by design principle rather than implementation order. We finish with the combined resource, cycle and routed-timing results.
 
 ## 17 — Share hardware when jobs do not overlap
 
 **50 seconds · 09:10–10:00**
 
-The hierarchy showed three LayerNorm units, but the embedding pass, LN1 and LN2 never need them together. The schedule has five calls across two layers, all sequential. We put a selector before one physical datapath. In matched revisions, BERT LUTs fell 28 percent and GPT LUTs 29 percent, with no cycle penalty. The report image is earlier evidence of duplication, not the before value in those measurements.
+The hierarchy showed three LayerNorm units, but the embedding pass, LN1 and LN2 never need them together. The schedule has five calls across two layers, all sequential. We put a selector before one shared LayerNorm unit: the same arithmetic circuits and registers serve each call, with the appropriate inputs and parameters. In before/after comparisons, BERT LUTs fell 28 percent and GPT LUTs 29 percent, with no cycle penalty. The report image is earlier evidence of duplication, not the before value in those measurements.
 
 ## 18 — Spend parallelism on the dominant computation
 
@@ -147,7 +147,9 @@ Profiling showed the feed-forward network consumed 69 percent of BERT cycles and
 
 **50 seconds · 10:50–11:40**
 
-After simpler paths were fixed, the softmax divider limited the clock. A single cycle had to do the full quotient. We reused a shorter six-step divider stage over four cycles, keeping exactly the same integer answer. In this milestone, BERT adds only 99 whole-run cycles, about a tenth of a percent, while the estimated critical period falls from 16.07 to 7.54 nanoseconds. A separate place-and-route run met the 10-nanosecond comparison constraint. The final design tunes this further to eight divider cycles.
+After simpler paths were fixed, the softmax divider limited the clock. A single cycle had to do the full quotient. We reused a shorter six-step divider stage over four cycles, keeping exactly the same integer answer. In this milestone, BERT adds only 99 whole-run cycles, about a tenth of a percent, while the estimated critical period falls from 16.07 to 7.54 nanoseconds. The final design tunes this further to eight divider cycles. We will show final routed timing with the combined results.
+
+If asked about this intermediate version: its separate out-of-context route met the 10 ns constraint with +0.982 ns BERT and +1.726 ns GPT setup slack. These belong to the earlier four-cycle divider, not the final design.
 
 ## 20 — Remove intermediate storage and copying
 
@@ -165,7 +167,7 @@ Both models avoid producing rows that nobody consumes. BERT's classifier only re
 
 **60 seconds · 13:40–14:40**
 
-Do those improvements survive physical implementation? The top table combines the cumulative results: BERT falls from about 98 thousand to 58 thousand cycles, and GPT from 72 thousand to 45 thousand. LUTs and DSPs also fall substantially. These are full-top benchmark counts and post-synthesis resources; the paired demos on the previous slide use different baselines and counters. Below are separate routed checks. Both models meet our 100 megahertz comparison target with roughly plus 2.5 nanoseconds setup slack, positive hold slack and no routing errors. Shared LayerNorm now limits timing: reciprocal-root lookup into a DSP for BERT, and mean-to-variance accumulation for GPT. This establishes internal timing closure, not board throughput.
+Do those improvements survive physical implementation? The top table combines the cumulative results: BERT falls from about 98 thousand to 58 thousand cycles, and GPT from 72 thousand to 45 thousand. LUTs and DSPs also fall substantially. These are full-top benchmark counts and post-synthesis resources; the paired demos on the previous slide use different baselines and counters. Below are separate routed checks. Both models meet our 100 megahertz comparison target with roughly plus 2.5 nanoseconds setup slack, positive hold slack and no routing errors. Shared LayerNorm now limits timing: the normalization step for BERT and the variance calculation for GPT. This establishes internal timing closure, not board throughput.
 
 ## 23 — What this project demonstrates
 

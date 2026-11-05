@@ -634,7 +634,7 @@ Output logits & CLS $\to$ 2 & 512 vocab scores\\\bottomrule
 \fontsize{8.3}{10.5}\selectfont
 \begin{columns}[T,onlytextwidth]
 \column{.49\textwidth}
-\eyebrow{LayerNorm / matched area comparison}
+\eyebrow{Selected example / LayerNorm sharing}
 \vspace{1mm}
 Non-overlapping jobs share one unit, with selected inputs and parameters.\par
 \vspace{2mm}
@@ -649,7 +649,7 @@ GPT & 107,205 & 76,135 & \textcolor{Teal}{−29.0\%}\\\bottomrule
 BERT DSPs: 640 → 512.\par
 Cycles unchanged in both models.
 \column{.47\textwidth}
-\eyebrow{One datapath / five sequential calls}
+\eyebrow{One shared unit / five sequential calls}
 \vspace{2mm}
 {\centering\begin{tikzpicture}[x=1cm,y=1cm]
 \path[use as bounding box] (-3.05,-.6) rectangle (3.05,2.8);
@@ -663,12 +663,12 @@ Cycles unchanged in both models.
 \foreach \x/\label in {-2.4/Embed,-1.2/L0:1,0/L0:2,1.2/L1:1,2.4/L1:2}{
   \node[txnode,fill=Paper,minimum width=10mm,minimum height=5mm,font=\fontsize{6.6}{8}\selectfont] at (\x,.05) {\label};}
 \foreach \x in {-2.4,-1.2,0,1.2}{\draw[txflow] (\x+.51,.05)--(\x+.68,.05);}
-\node[font=\fontsize{7}{8.5}\selectfont,text=Muted] at (0,-.45) {L0:1 = layer 0, LN1; order shown, not duration};
+\node[font=\fontsize{7}{8.5}\selectfont,text=Muted] at (0,-.45) {L0:1 = first layer's LN1; calls run left to right};
 \end{tikzpicture}\par}
 \end{columns}
 \vspace{2mm}
 {\centering\includegraphics[width=.75\linewidth]{assets/bert_layernorm_report_excerpt.png}\par}
-\smallnote{Earlier pre-sharing hierarchy; area results use later matched revisions.}
+{\centering\smallnote{Before sharing: three LayerNorm units.}\par}
 \speakernote{17}
 \end{frame}
 
@@ -677,7 +677,7 @@ Cycles unchanged in both models.
 \fontsize{8.3}{10.5}\selectfont
 \begin{columns}[T,onlytextwidth]
 \column{.49\textwidth}
-\eyebrow{Profile / FFN share of execution cycles}
+\eyebrow{Cycles spent in the FFN}
 \vspace{2mm}
 \begin{tikzpicture}[x=1cm,y=1cm]
 \foreach \y/\label/\value/\width in {1/BERT/69/3.105,0/GPT/57/2.565}{
@@ -738,10 +738,6 @@ Full-run cycles & 97,754 & 97,853\\\bottomrule
 \end{tabularx}\par}
 \vspace{1mm}
 \textbf{Tradeoff:} +99 full-run cycles (+0.10\%) for a shorter clock period.\par
-\vspace{3mm}
-\eyebrow{Routed setup slack / 10 ns constraint}
-\vspace{1mm}
-BERT: +0.982 ns\quad /\quad GPT: +1.726 ns.\par
 \column{.47\textwidth}
 \eyebrow{One divider stage / reused in time}
 \vspace{2mm}
@@ -821,8 +817,8 @@ GPT & 135.5 & 117.5 & 140\\\bottomrule
 {\centering\begin{tikzpicture}[x=1cm,y=.87cm,
   label/.style={font=\fontsize{7.6}{9.2}\selectfont,text=Ink},
   unit/.style={txnode,minimum height=6mm,inner sep=2pt}]
-\node[label,text=Teal] at (-1.45,2.65) {One query};
-\node[label,text=Teal] at (1.45,2.65) {All tokens' K/V};
+\node[label,text=Teal] at (-1.45,2.90) {One query};
+\node[label,text=Teal] at (1.45,2.90) {All tokens' K/V};
 \node[unit,draw=Teal,text width=18mm] (q) at (-1.45,2.05) {CLS};
 \foreach \i in {0,...,3}{
   \filldraw[fill=Mist,draw=Teal!55] (.4,2.35-\i*.19) rectangle (2.5,2.48-\i*.19);
@@ -833,7 +829,7 @@ GPT & 135.5 & 117.5 & 140\\\bottomrule
 \node[label] (out) at (0,.2) {CLS row → FFN / LN → classifier};
 \draw[txflow] (att)--(out);
 \pgfresetboundingbox
-\path[use as bounding box] (-2.85,-.05) rectangle (2.85,2.95);
+\path[use as bounding box] (-2.85,-.05) rectangle (2.85,3.20);
 \end{tikzpicture}\par}
 \column{.48\textwidth}
 \eyebrow{GPT / KV cache during decode}
@@ -843,8 +839,8 @@ GPT & 135.5 & 117.5 & 140\\\bottomrule
 {\centering\begin{tikzpicture}[x=1cm,y=.87cm,
   label/.style={font=\fontsize{7.6}{9.2}\selectfont,text=Ink},
   unit/.style={txnode,minimum height=6mm,inner sep=2pt}]
-\node[label,text=Teal] at (-1.45,2.65) {One query};
-\node[label,text=Teal] at (1.45,2.65) {Cached K/V + new};
+\node[label,text=Teal] at (-1.45,2.90) {One query};
+\node[label,text=Teal] at (1.45,2.90) {Cached K/V + new};
 \node[unit,draw=Teal,text width=18mm] (q) at (-1.45,2.05) {New token};
 \foreach \i in {0,...,2}{
   \filldraw[fill=Mist,draw=Teal!55] (.4,2.35-\i*.19) rectangle (2.5,2.48-\i*.19);
@@ -856,7 +852,7 @@ GPT & 135.5 & 117.5 & 140\\\bottomrule
 \node[label] (out) at (0,.2) {New row → FFN / LN → LM head};
 \draw[txflow] (att)--(out);
 \pgfresetboundingbox
-\path[use as bounding box] (-2.85,-.05) rectangle (2.85,2.95);
+\path[use as bounding box] (-2.85,-.05) rectangle (2.85,3.20);
 \end{tikzpicture}\par}
 \end{columns}
 \vspace{2mm}
@@ -894,8 +890,8 @@ BERT: one classification. GPT: six prompt + five generated tokens.\par
 \begin{tabularx}{\linewidth}{@{}l l X@{}}
 \toprule
 \textbf{Model} & \textbf{Setup slack} & \textbf{Limiting path: shared LayerNorm}\\\midrule
-BERT & \textcolor{Teal}{+2.516 ns} & Reciprocal-root ROM → DSP input\\
-GPT & \textcolor{Teal}{+2.504 ns} & Mean → variance accumulation\\\bottomrule
+BERT & \textcolor{Teal}{+2.516 ns} & LayerNorm — normalization step\\
+GPT & \textcolor{Teal}{+2.504 ns} & LayerNorm — variance calculation\\\bottomrule
 \end{tabularx}\par}
 \vspace{2mm}
 Positive hold slack and zero routing errors in both runs.\par

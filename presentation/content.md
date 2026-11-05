@@ -387,7 +387,7 @@ Duration: 40 seconds | Window: 08:30–09:10
 The existing model comparison table and editable shared-block schematic remain unchanged. Amber arrows carry inputs into residual sums, rather than skipping attention or the FFN. The right bracket marks two logical layers.
 
 ### Speaker notes
-Both models use two logical layers, width 64, four heads, and a 256-wide feed-forward network. BERT uses bidirectional attention for SST-2 sentiment; GPT uses causal attention for TinyStories generation. Their tokenizers give different vocabulary sizes. These compact models let us check synthesizable RTL, rather than target leading predictive accuracy.
+Both models use two logical layers, width 64, four heads, and a 256-wide feed-forward network. BERT uses bidirectional attention for SST-2 sentiment; GPT uses causal attention for TinyStories generation. Their tokenizers give different vocabulary sizes. These compact models let us check synthesizable RTL, rather than target leading predictive accuracy. Next are selected optimization examples, grouped by design principle rather than implementation order. We finish with the combined resource, cycle and routed-timing results.
 
 ### Evidence
 - `../system_verilog/include/bert_params.svh` and `../system_verilog/include/gpt_params.svh` — topology and vocabulary sizes.
@@ -398,7 +398,7 @@ Both models use two logical layers, width 64, four heads, and a 256-wide feed-fo
 Duration: 50 seconds | Window: 09:10–10:00
 
 ### On slide
-- An earlier pre-sharing hierarchy showed three physical LayerNorm instances for embedding, LN1 and LN2. Across two logical layers they run as five non-overlapping calls, so one selected datapath can serve them all.
+- An earlier pre-sharing hierarchy showed three physical LayerNorm instances for embedding, LN1 and LN2. Across two logical layers they run as five non-overlapping calls, so one physical LayerNorm unit can serve them all. These are selected optimization examples, not a chronological sequence.
 - Matched sharing revision: BERT LUTs **109,922 → 79,191 (−28.0%)**, DSPs **640 → 512**, cycles **64,060 unchanged**; GPT LUTs **107,205 → 76,135 (−29.0%)**, cycles unchanged.
 - The displayed report is an earlier pre-sharing snapshot (111,310 top-level LUTs), not the 109,922-LUT before row of the matched revision.
 
@@ -406,7 +406,7 @@ Duration: 50 seconds | Window: 09:10–10:00
 Compact LUT comparison table on the left; a shared datapath and five-call schedule on the right. The saved hierarchy excerpt sits below, with a short provenance caption. Typography follows the architecture slide; no oversized metric headlines.
 
 ### Speaker notes
-The hierarchy showed three LayerNorm units, but the embedding pass, LN1 and LN2 never need them together. The schedule has five calls across two layers, all sequential. We put a selector before one physical datapath. In matched revisions, BERT LUTs fell 28 percent and GPT LUTs 29 percent, with no cycle penalty. The report image is earlier evidence of duplication, not the before value in those measurements.
+The hierarchy showed three LayerNorm units, but the embedding pass, LN1 and LN2 never need them together. The schedule has five calls across two layers, all sequential. We put a selector before one shared LayerNorm unit: the same arithmetic circuits and registers serve each call, with the appropriate inputs and parameters. In before/after comparisons, BERT LUTs fell 28 percent and GPT LUTs 29 percent, with no cycle penalty. The report image is earlier evidence of duplication, not the before value in those measurements.
 
 ### Evidence
 - `../Transformer_Optimizations.md` — T15 shared LayerNorm matched BERT/GPT results and five sequential jobs.
@@ -421,7 +421,7 @@ Duration: 50 seconds | Window: 10:00–10:50
 - Matched full runs: BERT **97,848 → 64,060 cycles (−34.5%)**; GPT **72,527 → 52,087 (−28.2%)**. LUTs rise about **1.5%**, while BRAM, DSP count and estimated clock are unchanged.
 
 ### Visual
-Small FFN profile bars and a matched cycle table on the left; two operand pairs, parallel multipliers, an adder and the unchanged accumulator on the right. Metrics use body-sized table text.
+Bars labelled “Cycles spent in the FFN” and a matched cycle table on the left; two operand pairs, parallel multipliers, an adder and the unchanged accumulator on the right. Metrics use body-sized table text.
 
 ### Speaker notes
 Profiling showed the feed-forward network consumed 69 percent of BERT cycles and 57 percent of GPT cycles, although it used little area. So we process two adjacent reduction terms at once. The activations come from one packed read and the weights from two BRAM ports. The matched runs cut BERT cycles by 34.5 percent and GPT cycles by 28.2 percent for about 1.5 percent more LUTs, without changing the checked outputs.
@@ -436,13 +436,15 @@ Duration: 50 seconds | Window: 10:50–11:40
 ### On slide
 - After earlier optimization, one 23÷13-bit softmax divide was the longest single-cycle path. The first timing-closing iterative milestone reused a six-step restoring-divider stage for **four cycles**.
 - Matched BERT post-synthesis critical period **16.074 → 7.537 ns**; complete-run cycles **97,754 → 97,853 (+99, +0.10%)**. Exact integer quotient and bit-exact regression were retained.
-- The separate out-of-context implementation of this four-cycle milestone met the 10 ns comparison constraint after route: **+0.982 ns BERT** and **+1.726 ns GPT** setup slack. The final RTL later uses eight divide cycles; this slide isolates the earlier milestone.
+- The final RTL later uses eight divide cycles; this slide isolates the earlier four-cycle clock-versus-cycle tradeoff. Routed validation is presented with the final combined results on slide 22.
 
 ### Visual
-Compact critical-period and cycle table on the left, followed by the routed setup slack. On the right, a restoring-divider stage feeds remainder/quotient registers and a feedback arrow shows iterative reuse. The clock tradeoff is explained without a large numeric headline.
+Compact critical-period and cycle table on the left, followed by the +99-cycle tradeoff. On the right, a restoring-divider stage feeds remainder/quotient registers and a feedback arrow shows iterative reuse. The clock tradeoff is explained without a large numeric headline.
 
 ### Speaker notes
-After simpler paths were fixed, the softmax divider limited the clock. A single cycle had to do the full quotient. We reused a shorter six-step divider stage over four cycles, keeping exactly the same integer answer. In this milestone, BERT adds only 99 whole-run cycles, about a tenth of a percent, while the estimated critical period falls from 16.07 to 7.54 nanoseconds. A separate place-and-route run met the 10-nanosecond comparison constraint. The final design tunes this further to eight divider cycles.
+After simpler paths were fixed, the softmax divider limited the clock. A single cycle had to do the full quotient. We reused a shorter six-step divider stage over four cycles, keeping exactly the same integer answer. In this milestone, BERT adds only 99 whole-run cycles, about a tenth of a percent, while the estimated critical period falls from 16.07 to 7.54 nanoseconds. The final design tunes this further to eight divider cycles. We will show final routed timing with the combined results.
+
+If asked about this intermediate version: its separate out-of-context route met the 10 ns constraint with +0.982 ns BERT and +1.726 ns GPT setup slack. These belong to the earlier four-cycle divider, not the final design.
 
 ### Evidence
 - `../system_verilog/TRANSFORMER_BENCHMARK.md` — T12/T12b post-synthesis path, exactness, cycles and separately routed timing.
@@ -503,8 +505,8 @@ Duration: 60 seconds | Window: 13:40–14:40
 - **Both meet 100 MHz after routing**, with positive hold slack and zero routing errors.
 | Model | Routed setup slack | Limiting path: shared LayerNorm |
 |---|---:|---|
-| BERT | +2.516 ns | Reciprocal-root ROM → DSP input |
-| GPT | +2.504 ns | Mean → variance accumulation |
+| BERT | +2.516 ns | LayerNorm — normalization step |
+| GPT | +2.504 ns | LayerNorm — variance calculation |
 - Next timing bottleneck: LayerNorm arithmetic and its interconnect.
 - P16, XCU250, Vivado 2022.1; separate out-of-context implementation runs at a 10 ns constraint, not board measurements.
 
@@ -512,7 +514,7 @@ Duration: 60 seconds | Window: 13:40–14:40
 A compact three-row cumulative table above a routed-timing table. Use restrained teal emphasis for final values, a modest 100 MHz headline, and name the two LayerNorm paths. Keep post-synthesis resource comparisons distinct from separate physical implementation results.
 
 ### Speaker notes
-Do those improvements survive physical implementation? The top table combines the cumulative results: BERT falls from about 98 thousand to 58 thousand cycles, and GPT from 72 thousand to 45 thousand. LUTs and DSPs also fall substantially. These are full-top benchmark counts and post-synthesis resources; the paired demos on the previous slide use different baselines and counters. Below are separate routed checks. Both models meet our 100 megahertz comparison target with roughly plus 2.5 nanoseconds setup slack, positive hold slack and no routing errors. Shared LayerNorm now limits timing: reciprocal-root lookup into a DSP for BERT, and mean-to-variance accumulation for GPT. This establishes internal timing closure, not board throughput.
+Do those improvements survive physical implementation? The top table combines the cumulative results: BERT falls from about 98 thousand to 58 thousand cycles, and GPT from 72 thousand to 45 thousand. LUTs and DSPs also fall substantially. These are full-top benchmark counts and post-synthesis resources; the paired demos on the previous slide use different baselines and counters. Below are separate routed checks. Both models meet our 100 megahertz comparison target with roughly plus 2.5 nanoseconds setup slack, positive hold slack and no routing errors. Shared LayerNorm now limits timing: the normalization step for BERT and the variance calculation for GPT. This establishes internal timing closure, not board throughput.
 
 ### Evidence
 - `../Transformer_Optimizations.md` — cumulative T0/current tables, and BERT/GPT final implementation summaries.
