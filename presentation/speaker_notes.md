@@ -167,7 +167,7 @@ Both models avoid producing rows that nobody consumes. BERT's classifier only re
 
 **60 seconds · 13:40–14:40**
 
-Do those improvements survive physical implementation? The top table combines the cumulative results: BERT falls from about 98 thousand to 58 thousand cycles, and GPT from 72 thousand to 45 thousand. LUTs and DSPs also fall substantially. These are full-top benchmark counts and post-synthesis resources; the paired demos on the previous slide use different baselines and counters. Below are separate routed checks. Both models meet our 100 megahertz comparison target with roughly plus 2.5 nanoseconds setup slack, positive hold slack and no routing errors. Shared LayerNorm now limits timing: the normalization step for BERT and the variance calculation for GPT. This establishes internal timing closure, not board throughput.
+Do those improvements survive physical implementation? The top table combines the cumulative results: BERT falls from about 98 thousand to 58 thousand cycles, and GPT from 72 thousand to 45 thousand. LUTs and DSPs also fall substantially. Both models save 62 BRAM tiles: BERT falls from 178 to 116, and GPT from 164.5 to 102.5. These are full-top benchmark counts and post-synthesis resources; the paired demos on the previous slide use different baselines and counters. Below are separate routed checks. Both models meet our 100 megahertz comparison target with roughly plus 2.5 nanoseconds setup slack, positive hold slack and no routing errors. Shared LayerNorm now limits timing: the normalization step for BERT and the variance calculation for GPT. This establishes internal timing closure, not board throughput.
 
 ## 23 — What this project demonstrates
 

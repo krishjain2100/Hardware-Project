@@ -500,6 +500,7 @@ Duration: 60 seconds | Window: 13:40–14:40
 |---|---:|---:|
 | Cycles / complete run | 97,622 → 58,149 | 72,390 → 44,887 |
 | LUTs / post-synthesis | 187,618 → 73,334 | 284,092 → 70,126 |
+| BRAM tiles / post-synthesis | 178 → 116 | 164.5 → 102.5 |
 | DSPs / post-synthesis | 2,176 → 512 | 2,176 → 320 |
 - Workloads: BERT one classification; GPT six prompt plus five generated tokens.
 - **Both meet 100 MHz after routing**, with positive hold slack and zero routing errors.
@@ -511,10 +512,10 @@ Duration: 60 seconds | Window: 13:40–14:40
 - P16, XCU250, Vivado 2022.1; separate out-of-context implementation runs at a 10 ns constraint, not board measurements.
 
 ### Visual
-A compact three-row cumulative table above a routed-timing table. Use restrained teal emphasis for final values, a modest 100 MHz headline, and name the two LayerNorm paths. Keep post-synthesis resource comparisons distinct from separate physical implementation results.
+A compact four-row cumulative table above a routed-timing table. Use restrained teal emphasis for final values, a modest 100 MHz headline, and name the two LayerNorm paths. Keep post-synthesis resource comparisons distinct from separate physical implementation results.
 
 ### Speaker notes
-Do those improvements survive physical implementation? The top table combines the cumulative results: BERT falls from about 98 thousand to 58 thousand cycles, and GPT from 72 thousand to 45 thousand. LUTs and DSPs also fall substantially. These are full-top benchmark counts and post-synthesis resources; the paired demos on the previous slide use different baselines and counters. Below are separate routed checks. Both models meet our 100 megahertz comparison target with roughly plus 2.5 nanoseconds setup slack, positive hold slack and no routing errors. Shared LayerNorm now limits timing: the normalization step for BERT and the variance calculation for GPT. This establishes internal timing closure, not board throughput.
+Do those improvements survive physical implementation? The top table combines the cumulative results: BERT falls from about 98 thousand to 58 thousand cycles, and GPT from 72 thousand to 45 thousand. LUTs and DSPs also fall substantially. Both models save 62 BRAM tiles: BERT falls from 178 to 116, and GPT from 164.5 to 102.5. These are full-top benchmark counts and post-synthesis resources; the paired demos on the previous slide use different baselines and counters. Below are separate routed checks. Both models meet our 100 megahertz comparison target with roughly plus 2.5 nanoseconds setup slack, positive hold slack and no routing errors. Shared LayerNorm now limits timing: the normalization step for BERT and the variance calculation for GPT. This establishes internal timing closure, not board throughput.
 
 ### Evidence
 - `../Transformer_Optimizations.md` — cumulative T0/current tables, and BERT/GPT final implementation summaries.

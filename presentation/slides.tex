@@ -873,27 +873,28 @@ GPT & \textbf{All 32 padded rows each step} & 529,795 → 44,885 & \textcolor{Te
 \fontsize{8.3}{10.5}\selectfont
 \eyebrow{Cumulative full-top RTL / baseline → final}
 \vspace{1mm}
-{\renewcommand{\arraystretch}{1.08}\setlength{\tabcolsep}{5pt}
+{\renewcommand{\arraystretch}{1.02}\setlength{\tabcolsep}{5pt}
 \begin{tabularx}{\linewidth}{@{}Xrr@{}}
 \toprule
 \textbf{Metric} & \textbf{BERT} & \textbf{GPT}\\\midrule
 Cycles / complete run & 97,622 → \textcolor{Teal}{58,149} & 72,390 → \textcolor{Teal}{44,887}\\
 LUTs / post-synthesis & 187,618 → \textcolor{Teal}{73,334} & 284,092 → \textcolor{Teal}{70,126}\\
+BRAM tiles / post-synthesis & 178 → \textcolor{Teal}{116} & 164.5 → \textcolor{Teal}{102.5}\\
 DSPs / post-synthesis & 2,176 → \textcolor{Teal}{512} & 2,176 → \textcolor{Teal}{320}\\\bottomrule
 \end{tabularx}\par}
 \vspace{1.5mm}
 BERT: one classification. GPT: six prompt + five generated tokens.\par
-\vspace{3mm}
+\vspace{1.5mm}
 {\color{Teal}\fontsize{11}{13}\selectfont\bfseries Both meet 100 MHz after routing}\par
-\vspace{2mm}
-{\renewcommand{\arraystretch}{1.08}\setlength{\tabcolsep}{5pt}
+\vspace{1.5mm}
+{\renewcommand{\arraystretch}{1.02}\setlength{\tabcolsep}{5pt}
 \begin{tabularx}{\linewidth}{@{}l l X@{}}
 \toprule
 \textbf{Model} & \textbf{Setup slack} & \textbf{Limiting path: shared LayerNorm}\\\midrule
 BERT & \textcolor{Teal}{+2.516 ns} & LayerNorm — normalization step\\
 GPT & \textcolor{Teal}{+2.504 ns} & LayerNorm — variance calculation\\\bottomrule
 \end{tabularx}\par}
-\vspace{2mm}
+\vspace{1.5mm}
 Positive hold slack and zero routing errors in both runs.\par
 
 \vfill
