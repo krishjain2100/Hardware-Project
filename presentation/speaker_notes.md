@@ -1,6 +1,6 @@
 # Speaker notes — 15-minute rehearsal
 
-18 timed slides, 900 seconds total. Appendix is outside the clock.
+22 timed slides, 900 seconds total. Appendix is outside the clock.
 The script leaves room to point to diagrams and pause between ideas.
 
 
@@ -9,21 +9,25 @@ The script leaves room to point to diagrams and pause between ideas.
 | 01 — From models to efficient RTL | 25s | 00:00–00:25 |
 | 02 — Why these workloads? | 35s | 00:25–01:00 |
 | 03 — FP32 → INT8 is a numerical contract | 40s | 01:00–01:40 |
-| 04 — LeNet · Model structure and quantization | 55s | 01:40–02:35 |
-| 05 — LeNet · Why three pipeline stages? | 65s | 02:35–03:40 |
-| 06 — LeNet · Overlap layers and successive images | 55s | 03:40–04:35 |
-| 07 — LeNet · Why K_PAR, and why 5 / 8 / 3? | 65s | 04:35–05:40 |
-| 08 — LeNet · Why wide words wasted BRAM | 55s | 05:40–06:35 |
-| 09 — LeNet · Line buffers feed sliding windows | 50s | 06:35–07:25 |
-| 10 — LeNet · Two ideas that did not pay off | 55s | 07:25–08:20 |
-| 11 — LeNet · The optimization journey | 60s | 08:20–09:20 |
-| 12 — Audio · DS-CNN-S on Speech Commands | 55s | 09:20–10:15 |
-| 13 — Audio · Depthwise + pointwise savings | 45s | 10:15–11:00 |
-| 14 — Audio · Reuse within each pipeline stage | 60s | 11:00–12:00 |
-| 15 — Transformers: avoid computing what is not needed | 55s | 12:00–12:55 |
-| 16 — Then fix the physical implementation | 45s | 12:55–13:40 |
-| 17 — Measured transformer outcome | 50s | 13:40–14:30 |
-| 18 — What this project demonstrates | 30s | 14:30–15:00 |
+| 04 — LeNet · Model structure and quantization | 50s | 01:40–02:30 |
+| 05 — LeNet · Why three pipeline stages? | 55s | 02:30–03:25 |
+| 06 — LeNet · Overlap layers and successive images | 45s | 03:25–04:10 |
+| 07 — Matmul · Why LeNet needed K_PAR | 40s | 04:10–04:50 |
+| 08 — LeNet · Why wide words wasted BRAM | 50s | 04:50–05:40 |
+| 09 — LeNet · Line buffers feed sliding windows | 50s | 05:40–06:30 |
+| 10 — LeNet · Tuning K_PAR to 5 / 8 / 3 | 45s | 06:30–07:15 |
+| 11 — LeNet · Match lanes to each layer | 30s | 07:15–07:45 |
+| 12 — LeNet · Two ideas that did not pay off | 50s | 07:45–08:35 |
+| 13 — LeNet · The optimization journey | 45s | 08:35–09:20 |
+| 14 — Audio · DS-CNN-S on Speech Commands | 55s | 09:20–10:15 |
+| 15 — Audio · Depthwise + pointwise savings | 45s | 10:15–11:00 |
+| 16 — Audio · Reuse within each pipeline stage | 60s | 11:00–12:00 |
+| 17 — BERT and GPT: models and shared architecture | 40s | 12:00–12:40 |
+| 18 — BERT: the critical path kept moving | 35s | 12:40–13:15 |
+| 19 — BERT: one LayerNorm for three jobs | 35s | 13:15–13:50 |
+| 20 — Transformers: avoid computing what is not needed | 25s | 13:50–14:15 |
+| 21 — Transformer gains after place and route | 25s | 14:15–14:40 |
+| 22 — What this project demonstrates | 20s | 14:40–15:00 |
 | A1 — Accuracy: show the metric and its scope | 0s | Appendix / Q&A |
 | A2 — Common interface, workload-specific engines | 0s | Appendix / Q&A |
 | A3 — Dataset and evaluation details | 0s | Appendix / Q&A |
@@ -34,7 +38,7 @@ The script leaves room to point to diagrams and pause between ideas.
 
 **25 seconds · 00:00–00:25**
 
-We support five workloads: an MLP on FashionMNIST, LeNet on MNIST, DS-CNN-S on Speech Commands, BERT on SST-2, and GPT on a TinyStories subset. They cover dense layers, two different convolution styles, and attention. Today we focus on how the model shapes led to our hardware choices, especially the LeNet and audio pipelines.
+We support five workloads: an MLP on FashionMNIST, LeNet on MNIST, DS-CNN-S on Speech Commands, BERT on SST-2, and GPT on TinyStories. They cover dense layers, two different convolution styles, and attention. Today we focus on how the model shapes led to our hardware choices, especially the LeNet and audio pipelines.
 
 ## 02 — Why these workloads?
 
@@ -50,93 +54,117 @@ The numerical foundation is INT8 weights and activations with wider accumulation
 
 ## 04 — LeNet · Model structure and quantization
 
-**55 seconds · 01:40–02:35**
+**50 seconds · 01:40–02:30**
 
-LeNet is our detailed convolution case study because it is small enough to trace end to end. A padded thirty-two by thirty-two digit passes through three five-by-five convolutions. The first two have six and sixteen channels and each is followed by ReLU and two-by-two max pooling. The third produces one hundred and twenty features, followed by dense layers of eighty-four and ten outputs. In the paired software evaluation, FP32 gives 98.88 percent and INT8 gives 98.87 percent: a loss of just 0.01 percentage points. The checkpoint exported for the hardware demo is different and scores 96.98 percent. We keep these results separate rather than assigning the higher software score to the deployed ROMs.
+LeNet is our detailed convolution case study because it is small enough to trace end to end. A padded thirty-two by thirty-two digit passes through three five-by-five convolutions. The first two have six and sixteen channels and each is followed by ReLU and two-by-two max pooling. The third produces one hundred and twenty features, followed by dense layers of eighty-four and ten outputs. In the paired software evaluation on ten thousand test digits, FP32 gives 98.88 percent and INT8 gives 98.87 percent: a loss of just 0.01 percentage points. This paired test measures quantization's accuracy effect; it is separate from the hardware demo checkpoint.
 
 ## 05 — LeNet · Why three pipeline stages?
 
-**65 seconds · 02:35–03:40**
+**55 seconds · 02:30–03:25**
 
-We group the work into three stages: the first convolution and pool, the second convolution and pool, and the third convolution plus both dense layers. At our selected configuration, stage one needs 4,175 cycles. Stage two needs about 4,111 with its inputs available, but it starts before stage one finishes; only 1,368 cycles remain afterward. The tail contributes 3,600 cycles, plus separate control overhead. Together that gives 9,148 cycles to the first image in the development runner; the submission counter reports one cycle more. Later results arrive every 4,176 cycles. Why stop at three stages? Splitting the already shorter tail cannot overcome the first stage's rate, and introduces more boundaries and buffering. Three image slots keep the stages supplied; slots and compute stages are different concepts.
+Conv1 outputs stream through post-processing, ReLU, and Pool1; we store the pooled map in a per-image Pool1 slot, not a full Conv1 feature map. Conv2 similarly streams into Pool2 RAM and can read Pool1 words as they become committed, before Stage 1 finishes. Stage 3 waits for Pool2 to drain. Then Conv3 finishes before FC1 starts, and FC1 finishes before FC2 starts; their local input buffers hold the intermediate values. These three operations are one sequential tail, not three concurrent stages. The standalone stage costs are 4,175, about 4,111, and 3,600 cycles. The first result takes 9,148 cycles; later results arrive every 4,176. Stage 1 limits the steady rate, so splitting the shorter tail further would not improve it.
 
 ## 06 — LeNet · Overlap layers and successive images
 
-**55 seconds · 03:40–04:35**
+**45 seconds · 03:25–04:10**
 
-There are two kinds of overlap. Within one image, Conv2 begins once enough pooled data is available, while Conv1 continues producing the rest. It does not wait for the complete image. Availability checks make sure it never reads data that has not been written yet. Across images, the three stages can process three different images at once. Separate slots keep their inputs and intermediate maps apart, and a slot is released when its result is accepted. The important idea is that we overlap useful work while preserving data ownership. The fine details of the first window are not needed for this presentation.
+There are two kinds of overlap. Within one image, Conv2 starts as pooled data arrives, rather than waiting for Conv1 to finish. About 2,743 of its standalone cycles are hidden behind the first stage in our selected configuration; that value is derived from the schedule and measured exposed time. Availability checks prevent unwritten reads. Across images, the three stages work on three different digits at once, with separate slots protecting their maps. This gives a 4,176-cycle result interval while preserving data ownership.
 
-## 07 — LeNet · Why K_PAR, and why 5 / 8 / 3?
+## 07 — Matmul · Why LeNet needed K_PAR
 
-**65 seconds · 04:35–05:40**
+**40 seconds · 04:10–04:50**
 
-Output parallelism alone was not enough. P gives more output channels at once, but Conv1 only has six channels. K_PAR instead handles more terms of each output's reduction. Our implementation chunks one kernel row at a time, so its issue count is five times the ceiling shown here. Five lanes already cover Conv1's five-term row. Raising Conv2 from five to eight brought its completion spacing down to the first-stage limit. We then reduced Conv3 to three terms per issue because its combined tail still fit below that limit. Two image slots could not hide the resulting longer residence time, so we used three. Reducing Conv3 again to two made the tail the bottleneck. The chosen 5/8/3 configuration balances rate, memory layout, and hardware cost rather than minimizing first-image latency.
+Every convolution is logically a matrix multiply: A contains streamed image patches, B the weights, and C the outputs. For one A term, P reads several weights across a B row and updates P output columns. The original engine still advanced only one reduction term per cycle. Conv1 has six output channels but twenty-five dot-product terms; Conv2 has sixteen output channels but one hundred fifty terms. More P quickly runs out of useful columns in these front layers. K_PAR instead reads several A columns and their matching B rows per issue. Conv3 has more output channels, but it was not the front-stage bottleneck. The patch matrix in this drawing is conceptual; our hardware streams those values.
 
 ## 08 — LeNet · Why wide words wasted BRAM
 
-**55 seconds · 05:40–06:35**
+**50 seconds · 04:50–05:40**
 
-The BRAM problem was not just the number of stored bytes. Larger parallelism makes each read word wider. Several physical BRAM blocks must then sit side by side to deliver that word in one clock. If the table is shallow, most rows in every block remain unused. We addressed this in three ways: put small wide tables in LUT memory, pack image slots, and narrow Conv3's reduction width where the pipeline had spare capacity. Conv3's weight storage fell from 14.5 to eleven tiles. We kept Conv2's bandwidth because its speed matters to the pipeline. In the earlier memory-policy sweep, 51.5 tiles became 21.5, allowing fifty-two copies to become eighty-seven. At the same clock and result interval, projected whole-chip throughput rises from 1.245 to 2.083 million images per second.
+The BRAM problem was not just the number of stored bytes. At P eight and K eight, one weight read can be 512 bits wide. The drawing splits that logical word across eight illustrative 64-bit BRAM ports. If the table is shallow, most depth in every tile is wasted. We put small wide tables in LUT memory, packed image slots, and selected K parallelism of five, eight, and three for Conv1, Conv2, and Conv3. Narrowing Conv3 from eight to three cut its weight storage from 14.5 to eleven tiles. With three image slots, the 4,176-cycle result interval remained intact. The separate matched memory-policy sweep reduced total BRAM from 51.5 to 21.5 tiles; the final trained design uses 18.5.
 
 ## 09 — LeNet · Line buffers feed sliding windows
 
-**50 seconds · 06:35–07:25**
+**50 seconds · 05:40–06:30**
 
-Neighboring five-by-five windows share twenty of their twenty-five positions. Re-reading all of those values for every output wastes memory traffic. Our front end reads the packed image in raster order, retains prior rows in line buffers, and exposes a five-by-five window to the MAC engine. During a horizontal advance, one new raster pixel enters; retained rows supply the other values in the new column. The same window also serves multiple output-channel groups. This is what makes K_PAR practical without demanding many random activation-memory ports. For the historical P8, K5 comparison, the schedule-derived packed-read count falls from 22,240 to 374 per image. The buffers add state and filling overhead, so fewer reads should not be presented as an identical cycle or energy reduction.
+Neighboring five-by-five windows share twenty of their twenty-five positions. Re-reading all of those values for every output wastes memory traffic. Our front end reads the packed image in raster order, retains prior rows in line buffers, and exposes a five-by-five window to the MAC engine. During a horizontal advance, one new raster pixel enters; retained rows supply the other values in the new column. The same window also serves multiple output-channel groups. This makes K_PAR practical without demanding many random activation-memory ports. In the historical P8, K5 schedule, packed reads fell from 22,240 to 374 per image: about 59 times fewer. These are access counts, not a direct cycle or energy saving.
 
-## 10 — LeNet · Two ideas that did not pay off
+## 10 — LeNet · Tuning K_PAR to 5 / 8 / 3
 
-**55 seconds · 07:25–08:20**
+**45 seconds · 06:30–07:15**
 
-We also measured ideas that sounded attractive but did not pay off. The tested systolic Conv2 added tile wavefront overhead, operand preparation, and collection into our existing output format. It was correct, but the result interval grew from 4,176 to 4,655 cycles. Its small area saving allowed one extra projected copy, which did not compensate: projected whole-chip throughput fell by 9.37 percent. We reverted that implementation. The sparse experiment skipped only chunks whose activation terms were all zero. Individual zero values were not enough to skip a chunk. On the tested random two-image fixture it saved no total cycles: dense and sparse both gave 10,322 first cycles and a 6,111-cycle gap. This rejects those implementations under those tests, not all systolic arrays or sparse networks.
+The old engine accumulated one product per cycle in each P output lane. K_PAR makes five products per lane in parallel, sums them through a registered tree, then updates the accumulator. In the matched P8 test, K one took 59,510 cycles and K five took 15,033: 3.96 times faster. Both used counter-based addresses; that earlier address change alone saved no cycles. This comparison predates the three-stage layer pipeline, though the K five sum tree has its own register. We then tuned Conv1, Conv2, and Conv3 to K five, eight, and three. With three image slots, the later design gives a 4,176-cycle result gap.
 
-## 11 — LeNet · The optimization journey
+## 11 — LeNet · Match lanes to each layer
 
-**60 seconds · 08:20–09:20**
+**30 seconds · 07:15–07:45**
+
+Output-lane width is separate from K_PAR. At global P eight, Conv1 has six outputs, so two lanes sit idle; we build six instead. FC2 has ten outputs: eight-lane groups issue eight then two, wasting six lanes in the second group. Two five-lane groups still finish in two issues. The cycle schedule is unchanged while MACs and weight words narrow. The measured resource saving also includes fused pooling, so it is a combined result.
+
+## 12 — LeNet · Two ideas that did not pay off
+
+**50 seconds · 07:45–08:35**
+
+We tested two attractive ideas and reverted both. The systolic Conv2 tile added wavefront fill and drain, operand preparation, and output collection. Its small area saving did not offset the slower interval: projected whole-chip throughput fell by 9.37 percent in the matched comparison. The sparse scheduler could skip only chunks whose terms were all zero. In its two-image simulation, dense and sparse had equal first-result cycles and completion spacing, so it gave no cycle gain. We did not synthesize that sparse variant, so we cannot claim a chip-throughput percentage or a measured drop for it. These tests reject our implementations, not every systolic or sparse design.
+
+## 13 — LeNet · The optimization journey
+
+**45 seconds · 08:35–09:20**
 
 Read the two graphs together. The teal bars show projected whole-chip throughput, while the amber line shows BRAM needed by one copy. Starting from the serial baseline, K parallelism cuts compute time but increases memory demand. Line buffers improve local reuse. The large throughput jump arrives when fused pooling and pipelining let successive images overlap. Next, packing and LUT mapping bring BRAM down from fifty-one and a half to twenty-one and a half tiles, allowing more copies to fit. The current trained design uses eighteen and a half tiles and projects 3.754 million images per second. Each throughput bar uses that revision's estimated clock and feasible copy count. These are resource bounds, not board measurements. Earlier fixtures are synthetic, and the early pipeline uses pair spacing as a proxy, so this is our design journey rather than a controlled cumulative speedup.
 
-## 12 — Audio · DS-CNN-S on Speech Commands
+## 14 — Audio · DS-CNN-S on Speech Commands
 
 **55 seconds · 09:20–10:15**
 
 For audio we selected the published DS-CNN-S architecture from Hello Edge. It targets compact keyword spotting and gives us different operations to map into hardware. Speech Commands V1 provides ten command labels plus unknown and silence. Each one-second clip becomes a forty-nine by ten MFCC feature map. An initial rectangular convolution creates sixty-four channels, followed by four depthwise-separable blocks, global average pooling, and a twelve-class head. The local exported INT8 model scores 91.27 percent on 3,209 test clips. The 91.74-percent reference already uses fake-quantized activations, so it is not a pure FP32 baseline. We reproduce the topology, but our preprocessing and training choices differ; we do not claim the paper's 94.4-percent result as our own.
 
-## 13 — Audio · Depthwise + pointwise savings
+## 15 — Audio · Depthwise + pointwise savings
 
 **45 seconds · 10:15–11:00**
 
 Depthwise separable convolution factors two jobs. A normal three-by-three convolution from sixty-four channels to sixty-four channels needs 36,864 weights. Depthwise convolution first applies a separate spatial filter to each channel, requiring only 576 weights. Pointwise convolution then mixes channels using 4,096 weights. Together that is 4,672, about 7.9 times fewer. The direct MAC count has the same reduction at equal output size, but the achieved hardware speedup depends on the schedule and memory access. Notice that the feature map is still twenty-five by five by sixty-four. We save weights and arithmetic, while still needing storage and bandwidth for those intermediate activations.
 
-## 14 — Audio · Reuse within each pipeline stage
+## 16 — Audio · Reuse within each pipeline stage
 
 **60 seconds · 11:00–12:00**
 
 The audio pipeline has three independent engines. The middle engine runs two depthwise-separable blocks by reusing its MAC bank across their successive layers. The final engine does the same for the remaining blocks and classifier, with a separate pooling sum unit. Sharing is within each stage; the three stages retain separate banks so different clips can run concurrently. We also reuse the checked MAC RTL from LeNet, with term generators for rectangular, depthwise, and pointwise accesses. LeNet's existing line buffer does not support all these padding and stride patterns, so audio uses full-map handoffs and local ping-pong buffers. The current design takes 50,161 cycles for the first clip and 22,161 between results. Registered MAC reuse adds drain cycles compared with the earlier audio MAC. Its maintainability benefit is clear; matching FPGA area and timing benefits still need measurement.
 
-## 15 — Transformers: avoid computing what is not needed
+## 17 — BERT and GPT: models and shared architecture
 
-**55 seconds · 12:00–12:55**
+**40 seconds · 12:00–12:40**
 
-The same idea of avoiding unnecessary work applies to the transformers. For BERT's final layer, the classifier needs only the CLS output, while keys and values still preserve the full context. In the paired demo that reduces total cycles by forty-four percent with the same outputs. GPT retains past keys and values so generation processes the new token instead of recomputing history. In this particular demo, cycles fall by 91.5 percent. That large ratio is against an uncached baseline that recomputes all thirty-two padded rows; it is not a universal cache speedup. Both experiments compare matching outputs within their own pair. These are small two-layer, width-sixty-four models, chosen to make full RTL experiments practical.
+BERT and GPT share two logical layers, width 64, four heads and a 256-wide feed-forward network. BERT uses SST-2 and bidirectional attention for sentiment; GPT uses TinyStories and causal attention for next-token prediction. Their vocabularies reflect different trained tokenizers. The orange bypasses carry a sublayer's input to the addition after attention or the FFN; the block still executes. Compact dimensions prioritize correct RTL that synthesizes in Vivado; inference accuracy is not the target. Next, see what synthesis revealed about BERT timing.
 
-## 16 — Then fix the physical implementation
+## 18 — BERT: the critical path kept moving
 
-**45 seconds · 12:55–13:40**
+**35 seconds · 12:40–13:15**
 
-After reducing unnecessary operations, we addressed the physical implementation. Balanced maximum trees and narrower multicycle division shortened the softmax critical path. Two reduction terms per cycle accelerated feed-forward layers. Layer normalization passes that do not overlap can reuse one unit. Packed activation storage, direct writes into the transposed key layout, and streamed attention scores remove copies and intermediate memories. These changes preserve the integer contract. The decision is based on cycles, resources, and timing together, just as in LeNet: faster arithmetic alone is not enough if memory or the critical path becomes worse.
+Ten nanoseconds is our common comparison constraint, not a standard clock we must use. Initially the serial softmax maximum missed it by 24.64 nanoseconds. Reduction-tree work exposed the classifier sum; serializing that exposed a one-cycle divider. We replaced it with a restoring divider that reuses eight bit-steps over three clocks. This added just 66 cycles, improved slack by 6.3 nanoseconds, and cut LUTs 12 percent. The next slide targets area.
 
-## 17 — Measured transformer outcome
+## 19 — BERT: one LayerNorm for three jobs
 
-**50 seconds · 13:40–14:30**
+**35 seconds · 13:15–13:50**
 
-The cumulative transformer results show both area and timing improvements. BERT LUT use falls by about sixty-one percent, while GPT falls by seventy-five percent. Complete-run cycle counts and DSP counts also fall. The early full-top designs missed the ten-nanosecond constraint badly; the current designs have positive synthesis slack, and separate routed checks pass at a hundred megahertz. These are implementation results, not board measurements. Also, this cumulative baseline already includes CLS and cache behavior, so we must not multiply the previous slide's ablation speedups into these improvements. The appendix retains the paired accuracy results and their evaluation scopes.
+The report is a hierarchy list: u-ln, u-ln-one, and u-ln-two are separate physical units. The image itself is not the before-and-after comparison. The schedule shows their jobs never overlap, so one selected LayerNorm can handle all three. In the matched revision, LUTs fell from 109,922 to 79,191, DSPs from 640 to 512, and cycles stayed at 64,060. That is a large area saving with no runtime penalty.
 
-## 18 — What this project demonstrates
+## 20 — Transformers: avoid computing what is not needed
 
-**30 seconds · 14:30–15:00**
+**25 seconds · 13:50–14:15**
 
-Across five models, the lesson is to optimize the measured bottleneck. LeNet improved through overlap, balanced reduction widths, and more efficient memory allocation. Audio needed a different convolution mapping and sharing within independent pipeline stages. Transformers benefited from avoiding redundant work and simplifying storage and critical paths. We checked integer correctness throughout. The next validation steps are audio timing closure, stronger quantization evaluation, and physical board measurements.
+BERT's final layer needs only the CLS output, but its attention still uses every token's keys and values. The paired demo cuts cycles by forty-four percent. GPT caches prior keys and values and processes the next token; this particular demo cuts cycles by ninety-one point five percent. Its uncached comparison recomputes all thirty-two padded rows. Both pairs preserve checked outputs.
+
+## 21 — Transformer gains after place and route
+
+**25 seconds · 14:15–14:40**
+
+Our goal was higher throughput within FPGA resources, preserving outputs. Area limits copies; cycles and clock set each copy's rate. Ten nanoseconds was a shared comparison constraint, not the clock ceiling. After routing, both critical paths are about 7.5 nanoseconds in this run. The RTL also cut area and cycles. These are implementation results, not board measurements.
+
+## 22 — What this project demonstrates
+
+**20 seconds · 14:40–15:00**
+
+Across five models, the common method is to check correctness, measure the bottleneck, change the hardware, and recheck. LeNet benefited from overlap and better memory use; audio from its own mapping; transformers from less redundant work and storage. Next come audio timing closure and board validation.
 
 ## A1 — Accuracy: show the metric and its scope
 

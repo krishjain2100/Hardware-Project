@@ -1,8 +1,9 @@
 % Editable Beamer source. Compile with XeLaTeX, LuaLaTeX, or Tectonic.
-% Main talk: 18 frames / 15 minutes. Appendix: 5 frames, outside the clock.
+% Main talk: 22 frames / 15 minutes. Appendix: 5 frames, outside the clock.
 \documentclass[aspectratio=169,10pt]{beamer}
 \usepackage{fontspec}
-\setsansfont{DejaVu Sans}
+\setmainfont{DejaVu Serif}
+\setsansfont{DejaVu Serif}
 \setmonofont{DejaVu Sans Mono}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning,calc}
@@ -76,7 +77,7 @@ MLP & FashionMNIST & Clothing classification\\
 LeNet & MNIST & Handwritten digits\\
 DS-CNN-S / AudioCNN & Speech Commands V1 & 10 commands + unknown + silence\\
 Small BERT & SST-2 & Sentiment classification\\
-Small GPT & TinyStories subset & Next-token prediction\\\bottomrule
+Small GPT & TinyStories & Next-token prediction\\\bottomrule
 \end{tabularx}\par
 \vfill\smallnote{Hand-written SystemVerilog\quad /\quad INT8 inference\quad /\quad FPGA design}
 \speakernote{01}
@@ -129,8 +130,8 @@ Scale\,$\to$\,round\,$\to$\,shift\,$\to$\,saturate\,$\to$\,activation
 
 \speakernote{03}
 \end{frame}
-\renewcommand{\phase}{LENET / EIGHT DESIGN DECISIONS}
-% 04 — 01:40–02:35
+\renewcommand{\phase}{LENET / MATMUL AND EIGHT DESIGN DECISIONS}
+% 04 — 01:40–02:30
 
 
 \begin{frame}{LeNet · Model structure and quantization}
@@ -154,41 +155,44 @@ Scale\,$\to$\,round\,$\to$\,shift\,$\to$\,saturate\,$\to$\,activation
 \node[font=\scriptsize,text=Muted] at (5.7,-.35) {5$\times$5 convolutions\qquad 2$\times$2 max pooling\qquad ReLU after convs and FC1};
 \end{tikzpicture}\par
 \vspace{4mm}\raggedright
-\begin{columns}[T]
-\column{.55\textwidth}\eyebrow{Paired software evaluation}
+\eyebrow{Paired software quantization / 10,000 test digits}
 \large FP32 \textbf{98.88\%} $\to$ INT8 \textbf{98.87\%}\par
-\small Loss: 0.01 percentage points.
-\column{.41\textwidth}\eyebrow{Deployed INT8 / separate checkpoint}
-\stat{96.98\%}{9,698 / 10,000 test digits}
-\end{columns}
+\small Accuracy change: $-0.01$ percentage points.
 \speakernote{04}
 \end{frame}
 
 
-% 05 — 02:35–03:40
+% 05 — 02:30–03:25
 
 \begin{frame}{LeNet · Why three pipeline stages?}
 \setlength{\parskip}{1pt}
-\begin{tikzpicture}[node distance=4mm]
-\node[box,text width=37mm,minimum height=18mm] (a) {\textbf{Stage 1}\\Conv1 + ReLU + Pool1};
-\node[box,text width=37mm,minimum height=18mm,right=of a] (b) {\textbf{Stage 2}\\Conv2 + ReLU + Pool2};
-\node[box,text width=37mm,minimum height=18mm,right=of b] (c) {\textbf{Stage 3}\\Conv3 $\to$ FC1 $\to$ FC2};
-\draw[arr](a)--(b);\draw[arr](b)--(c);
-\end{tikzpicture}\par
-\vspace{2mm}\small
-\begin{tabularx}{\linewidth}{@{}L{31mm}X@{}}
-Stage 1 & \textbf{4,175 cycles} for Conv1 + Pool1.\\
-Stage 2 & $\approx$4,111 cycles with data ready; \textbf{1,368 exposed} after Stage 1.\\
-Stage 3 & 2,088 + 1,332 + 180 = \textbf{3,600 cycles}, excluding control.\\
-\end{tabularx}\par
-\vspace{2mm}\small\textbf{First image:} $4,175+1,368+3,600+5=9,148$ cycles.\par
-\textbf{Later images:} one every \textbf{4,176 cycles}, using three image slots.
+{\centering\begin{tikzpicture}[node distance=1.6mm]
+\node[box,fill=Pale,draw=Amber,text width=28mm,minimum height=20mm,inner sep=1mm,font=\fontsize{8}{10}\selectfont] (a) {\textbf{Stage 1}\\Conv1 $\to$ ReLU\\$\to$ Pool1};
+\node[box,fill=Paper,draw=Teal,text width=9mm,minimum height=15mm,inner sep=.3mm,font=\fontsize{6.5}{8}\selectfont,right=of a] (p1) {\textbf{Pool1}\\RAM};
+\node[box,text width=28mm,minimum height=20mm,inner sep=1mm,font=\fontsize{8}{10}\selectfont,right=of p1] (b) {\textbf{Stage 2}\\Conv2 $\to$ ReLU\\$\to$ Pool2};
+\node[box,fill=Paper,draw=Teal,text width=9mm,minimum height=15mm,inner sep=.3mm,font=\fontsize{6.5}{8}\selectfont,right=of b] (p2) {\textbf{Pool2}\\RAM};
+\node[box,text width=28mm,minimum height=20mm,inner sep=1mm,font=\fontsize{7.5}{8.3}\selectfont,right=of p2] (c) {\textbf{Stage 3}\\Conv3\\{\color{Muted}↓}\\FC1\\{\color{Muted}↓}\\FC2};
+\foreach \src/\dst in {a/p1,p1/b,b/p2}{\draw[draw=Teal,line width=.7pt,-{Stealth[length=1.2mm]}] (\src)--(\dst);}
+\draw[draw=Muted,dashed,line width=.7pt,-{Stealth[length=1.2mm]}] (p2)--(c);
+\node[font=\scriptsize\bfseries,text=Teal,anchor=south] at ([yshift=1mm]a.north) {STREAMING};
+\node[font=\scriptsize\bfseries,text=Teal,anchor=south] at ([yshift=1mm]b.north) {STREAMING};
+\node[font=\scriptsize\bfseries,text=Muted,anchor=south] at ([yshift=1mm]c.north) {SEQUENTIAL TAIL};
+\node[font=\small\bfseries,text=Amber,anchor=north] at ([yshift=-2mm]a.south) {4,175 cycles};
+\node[font=\small\bfseries,text=Teal,anchor=north] at ([yshift=-2mm]b.south) {$\approx$4,111 cycles};
+\node[font=\small\bfseries,text=Teal,anchor=north] at ([yshift=-2mm]c.south) {3,600 cycles};
+\end{tikzpicture}\par}
+\vspace{5mm}
+\begin{columns}[T]
+\column{.47\textwidth}\stat{9,148}{first-result cycles}
+\column{.47\textwidth}\stat{4,176}{later-result gap / three image slots}
+\end{columns}
+\vspace{1mm}
 \takeaway{Splitting the 3,600-cycle tail further leaves the 4,175-cycle front stage limiting the rate.}
 \source{P8 / K=5,8,3. Development trace: 9,148 first cycles; submission counter: 9,149. Stage 2 full service is schedule-derived; exposed time and result gaps are measured.}
 \speakernote{05}
 \end{frame}
 
-% 06 — 03:40–04:35
+% 06 — 03:25–04:10
 
 \begin{frame}{LeNet · Overlap layers and successive images}
 \begin{columns}[T]
@@ -202,57 +206,80 @@ Stage 3 & 2,088 + 1,332 + 180 = \textbf{3,600 cycles}, excluding control.\\
 \draw[arr] (.1,.2)--(7.6,.2);
 \end{tikzpicture}\par
 \small Start Conv2 from committed Pool1 words.\par
-\smallnote{Start once enough pooled data is ready; do not wait for the whole image.}
+\vspace{2mm}{\color{Amber}\Large\bfseries $\approx$2,743 cycles hidden}\par
+\small in the first image by Conv1/Conv2 overlap.
 \column{.44\textwidth}\eyebrow{Across images / concurrent snapshot}
 \begin{tabular}{@{}ll@{}}Stage 1 & Image C\\Stage 2 & Image B\\Stage 3 & Image A\end{tabular}\par
 \vspace{3mm}\small Separate image slots let the stages work concurrently.\par
 Three slots protect input and pooled maps until result acceptance.
 \end{columns}
 \vspace{4mm}\takeaway{Overlap changes when work happens; committed-word checks preserve what each layer reads.}
-\smallnote{Schematic, not cycle-scaled. Full pooled-map capacity is retained per image slot.}
 \source{LeNet streaming controller; submission walkthrough of committed words and first-window issue.}
 \speakernote{06}
 \end{frame}
 
-% 07 — 04:35–05:40
-
-\begin{frame}{LeNet · Why K\_PAR, and why 5 / 8 / 3?}
-\setlength{\abovedisplayskip}{6pt}\setlength{\belowdisplayskip}{6pt}\renewcommand{\arraystretch}{1.08}
-\small\textbf{P}: simultaneous output channels.\quad\textbf{K\_PAR}: products reduced per output lane per issue.
+% 07 — 04:10–04:50
+\begin{frame}{Matmul · Why LeNet needed K\_PAR}
+\eyebrow{Logical Conv2 matrix view / image patches are streamed}
 \vspace{2mm}
-\small Conv1 has only six output channels: increasing P cannot shorten its 25-term reduction.
-\[\text{Issues / output group}=5\left\lceil\frac{5C_{\rm in}}{K_{\rm PAR}}\right\rceil\]
-\vspace{-2mm}\fontsize{8.5}{11}\selectfont
-\begin{tabularx}{\linewidth}{@{}L{26mm}r r X@{}}
-\toprule\textbf{C1 / C2 / C3} & \textbf{Slots} & \textbf{Later gap} & \textbf{What we learned}\\\midrule
-5 / 5 / 5 & 2 & 6,111 & Conv2 limits the early pair experiment.\\
-5 / 8 / 5 & 2 & 4,175 & Wider Conv2 reaches the Conv1 limit (pair).\\
-8 / 8 / 8 & 2 & 4,176 & Wider hardware does not improve stream rate.\\
-5 / 8 / 3 & 2 & 4,176--5,230 & Narrower tail needs another resident image.\\
-\textbf{5 / 8 / 3} & \textbf{3} & \textbf{4,176} & \textbf{Chosen: balanced rate and smaller tail.}\\
-5 / 8 / 2 & 3 & 4,581 & Tail becomes too slow.\\\bottomrule
-\end{tabularx}\par
-\vspace{2mm}\source{Historical P8 tuning runs. First two rows measure one pair; later rows measure streams. Conv1 uses 5 terms/kernel row; Conv2 uses 30, Conv3 80.}
+{\centering
+\begin{tikzpicture}[x=.94cm,y=.72cm]
+\path[use as bounding box] (0,-.2) rectangle (12.25,3.3);
+\filldraw[fill=Mist,draw=Teal,line width=.7pt] (.35,.45) rectangle (2.65,2.55);
+\foreach \x in {.8,1.25,1.7,2.15}{\draw[Rule] (\x,.45)--(\x,2.55);}
+\foreach \y in {.87,1.29,1.71,2.13}{\draw[Rule] (.35,\y)--(2.65,\y);}
+\node[fill=Paper,inner sep=2pt,font=\small\bfseries] at (1.5,1.5) {A / patches};
+\node[font=\scriptsize] at (1.5,.12) {100 $\times$ 150};
+\draw[Amber,line width=1pt,-{Stealth[length=2mm]}] (.4,2.86)--(2.6,2.86);
+\node[anchor=south,font=\scriptsize\bfseries,text=Amber] at (1.5,2.88) {K\_PAR across A columns};
+\node[font=\Large] at (3.25,1.5) {$\times$};
+\filldraw[fill=Pale,draw=Amber,line width=.7pt] (4.15,.45) rectangle (7.6,2.55);
+\foreach \x in {4.58,5.01,5.44,5.87,6.30,6.73,7.16}{\draw[Amber!35] (\x,.45)--(\x,2.55);}
+\foreach \y in {.87,1.29,1.71,2.13}{\draw[Amber!35] (4.15,\y)--(7.6,\y);}
+\node[fill=Paper,inner sep=2pt,font=\small\bfseries] at (5.87,1.5) {B / weights};
+\node[font=\scriptsize] at (5.87,.12) {150 $\times$ 16};
+\draw[Teal,line width=1pt,-{Stealth[length=2mm]}] (4.2,2.86)--(7.55,2.86);
+\node[anchor=south,font=\scriptsize\bfseries,text=Teal] at (5.87,2.88) {P across N columns};
+\draw[Amber,line width=1pt,-{Stealth[length=2mm]}] (3.91,2.48)--(3.91,.5);
+\node[font=\scriptsize\bfseries,text=Amber,rotate=90] at (3.65,1.5) {matching B rows};
+\node[font=\Large] at (8.32,1.5) {$=$};
+\filldraw[fill=Mist,draw=Teal,line width=.7pt] (9.1,.45) rectangle (11.4,2.55);
+\foreach \x in {9.55,10,10.45,10.9}{\draw[Rule] (\x,.45)--(\x,2.55);}
+\foreach \y in {.87,1.29,1.71,2.13}{\draw[Rule] (9.1,\y)--(11.4,\y);}
+\node[fill=Paper,inner sep=2pt,font=\small\bfseries] at (10.25,1.5) {C / outputs};
+\node[font=\scriptsize] at (10.25,.12) {100 $\times$ 16};
+\end{tikzpicture}\par}
+\vspace{1mm}
+{\small\renewcommand{\arraystretch}{1.05}
+\begin{tabularx}{\linewidth}{@{}L{22mm}XXX@{}}
+\toprule\textbf{LeNet layer} & \textbf{A / patches} & \textbf{B / weights} & \textbf{C / outputs}\\\midrule
+Conv1 & 784 $\times$ 25 & 25 $\times$ 6 & 784 $\times$ 6\\
+Conv2 & 100 $\times$ 150 & 150 $\times$ 16 & 100 $\times$ 16\\
+Conv3 & 1 $\times$ 400 & 400 $\times$ 120 & 1 $\times$ 120\\\bottomrule
+\end{tabularx}}\par
+\vspace{1mm}\takeaway{Front layers have only 6 / 16 output columns for P, but 25 / 150 reduction terms; K\_PAR works along that long K dimension.}
+\source{Logical im2col view of LeNet convolutions; matmul_v2 originally used K_PAR=1.}
 \speakernote{07}
 \end{frame}
 
-% 08 — 05:40–06:35
+% 08 — 04:50–05:40
 
 
 \begin{frame}{LeNet · Why wide words wasted BRAM}
 \setlength{\parskip}{1pt}
 \begin{columns}[T]
-\column{.43\textwidth}\eyebrow{One logical word, several physical blocks}
-\begin{tikzpicture}[x=1cm,y=.8cm]
-\foreach \x in {0,1.15,2.3,3.45}{
- \filldraw[fill=Paper,draw=Muted] (\x,0) rectangle ++(.95,1.8);
- \fill[Teal!65] (\x,1.35) rectangle ++(.95,.45);
- \node[font=\tiny,rotate=90,text=Muted] at (\x+.48,.65) {unused};
- \draw[Teal,thick] (\x+.48,1.85)--(\x+.48,2.12);
+\column{.43\textwidth}\eyebrow{A 512-bit word spans several BRAMs}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\node[font=\scriptsize\bfseries,text=Ink] at (2.2,2.65) {One 512-bit weight word (P8, K8)};
+\foreach \i in {0,...,7}{
+ \pgfmathsetmacro{\x}{\i*.55}
+ \filldraw[fill=Teal!55,draw=Teal] (\x,2.14) rectangle ++(.5,.27);
+ \draw[-{Stealth[length=1.4mm]},Teal,line width=.55pt] (\x+.25,1.82)--(\x+.25,2.10);
+ \filldraw[fill=Paper,draw=Muted] (\x,0) rectangle ++(.5,1.78);
+ \fill[Teal!55] (\x,1.48) rectangle ++(.5,.30);
+ \node[font=\tiny,rotate=90,text=Muted] at (\x+.25,.72) {unused depth};
 }
-\draw[Teal,thick] (.48,2.12)--(3.93,2.12);
-\node[font=\scriptsize,align=center] at (2.2,2.5) {Concatenated outputs = one wide word};
-\node[font=\scriptsize,text=Muted] at (2.2,-.35) {Shallow table: most depth is unused};
+\node[font=\tiny,text=Muted] at (2.2,-.25) {Eight 64-bit BRAM slices shown as an example};
 \end{tikzpicture}\par
 \small Weight word width $=8\,P\,K_{\rm PAR}$ bits.\par
 More P / K: more bits per clock.
@@ -261,18 +288,16 @@ More P / K: more bits per clock.
 \begin{itemize}\setlength\itemsep{2pt}
 \item Move small, wide bias / weight tables into LUT memory.
 \item Pack image slots into shared activation memories.
-\item Narrow Conv3: K=8 $\to$ 3; weight BRAM \textbf{14.5 $\to$ 11 tiles}.
+\item Select Conv1/2/3 K\_PAR = \textbf{5 / 8 / 3}; Conv3 weight BRAM \textbf{14.5 $\to$ 11 tiles}.
 \item Retain Conv2 bandwidth where it sets the rate.
 \end{itemize}
 \end{columns}
-\vspace{1mm}\small\textbf{Chip throughput} $=$ feasible replicas $\times$ clock / result interval.
-\takeaway{51.5 $\to$ 21.5 BRAM tiles\qquad 52 $\to$ 87 feasible replicas}
-\smallnote{Same 4,176-cycle interval: projected 1.245 $\to$ 2.083 million images/s at 100 MHz. Narrowing Conv3 then contributes to the final 18.5-tile design.}
+\takeaway{Three slots preserve the 4,176-cycle result gap. Total BRAM: 51.5 $\to$ 21.5 with memory policy; 18.5 final.}
 \speakernote{08}
 \end{frame}
 
 
-% 09 — 06:35–07:25
+% 09 — 05:40–06:30
 
 \begin{frame}{LeNet · Line buffers feed sliding windows}
 \begin{columns}[T]
@@ -286,7 +311,7 @@ More P / K: more bits per clock.
 \node[font=\scriptsize,align=center] at (3,-1.3) {Adjacent 5$\times$5 windows\\share 20 / 25 positions};
 \end{tikzpicture}\par
 \column{.57\textwidth}\small
-\textbf{Raster reads} $\to$ prefetch FIFO\par
+\textbf{Faster reads} $\to$ prefetch FIFO\par
 $\to$ \textbf{four line buffers + 5$\times$5 window}\par
 $\to$ K\_PAR term selection $\to$ MAC array
 \vspace{3mm}\begin{itemize}
@@ -294,37 +319,119 @@ $\to$ K\_PAR term selection $\to$ MAC array
 \item Supply several terms without repeated random RAM reads.
 \item Reuse the window across output-channel groups.
 \end{itemize}
-\vspace{1mm}\textbf{22,240 $\to$ 374 packed reads/image}\par
-\smallnote{Historical P8/K5 schedule-derived count, about 59$\times$ fewer; not measured energy.}
+\vspace{1mm}{\color{Teal}\fontsize{23}{27}\selectfont\bfseries ≈59× fewer reads}\par
+\small 22,240 $\to$ 374 packed reads/image\par
 \end{columns}
 \source{LeNet benchmark, Priority 3. Horizontal advance consumes one new raster pixel; row wrap requires extra shifts.}
 \speakernote{09}
 \end{frame}
 
-% 10 — 07:25–08:20
+% 10 — 06:30–07:15
+
+\begin{frame}{LeNet · Tuning K\_PAR to 5 / 8 / 3}
+\begin{columns}[T]
+\column{.53\textwidth}\eyebrow{One output lane / reduction datapath}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\path[use as bounding box] (0,-.15) rectangle (6,3.05);
+\node[anchor=west,font=\scriptsize\bfseries,text=Muted] at (0,2.8) {SERIAL / K=1};
+\node[box,fill=Pale,text width=17mm,minimum height=8mm,font=\scriptsize] (sprod) at (1.1,2.25) {a × w};
+\node[box,fill=Paper,text width=12mm,minimum height=8mm,font=\scriptsize] (sacc) at (3.7,2.25) {ACC};
+\draw[arr] (sprod)--(sacc);
+\node[anchor=west,font=\scriptsize,text=Muted] at (4.5,2.25) {repeat K times};
+\node[anchor=west,font=\scriptsize\bfseries,text=Teal] at (0,1.65) {PARALLEL / K=5};
+\foreach \i in {0,...,4}{
+  \pgfmathsetmacro{\xx}{.45+\i*.72}
+  \node[draw=Teal,fill=Mist,rounded corners=1pt,minimum width=6mm,minimum height=6mm,inner sep=0pt,font=\scriptsize] (mul\i) at (.45+\i*.72,.84) {×};
+  \draw[draw=Teal!65,line width=.5pt] (mul\i.north) -- (\xx,1.37);
+}
+\node[box,fill=Mist,draw=Teal,text width=8mm,minimum height=8mm,font=\scriptsize] (tree) at (4.45,.84) {Σ tree};
+\node[box,fill=Paper,text width=8mm,minimum height=8mm,font=\scriptsize] (pacc) at (5.55,.84) {ACC};
+\draw[draw=Teal!65,line width=.6pt] (.45,1.37)--(4.45,1.37);
+\draw[draw=Teal,line width=.7pt,-{Stealth[length=1.2mm]}] (4.45,1.37)--(tree.north);
+\draw[arr] (tree)--(pacc);
+\node[anchor=west,font=\scriptsize,text=Muted] at (0,.2) {5 products → registered sum → one accumulator update};
+\end{tikzpicture}
+\column{.43\textwidth}\eyebrow{Matched P8 / before layer pipelining}
+{\color{Amber}\fontsize{26}{30}\selectfont\bfseries 59,510}\par
+\small K=1, counter addresses\par
+\vspace{1mm}{\color{Muted}\large$\downarrow$}\par
+{\color{Teal}\fontsize{26}{30}\selectfont\bfseries 15,033}\par
+\small K=5, same address design\par
+\vspace{1mm}{\color{Teal}\large\bfseries 3.96× speedup}\par
+\end{columns}
+\vspace{2mm}\eyebrow{Then balance the three convolutions}
+\begin{columns}[T]
+\column{.31\textwidth}\small\textbf{Conv1 / K=5}\par 5 terms/row $\to$ 1 issue.
+\column{.31\textwidth}\small\textbf{Conv2 / K=8}\par 30 terms/row $\to$ 4 issues.
+\column{.31\textwidth}\small\textbf{Conv3 / K=3}\par Smaller tail; 3 slots preserve rate.
+\end{columns}
+\vspace{2mm}\takeaway{Selected 5 / 8 / 3: one result every 4,176 cycles with three image slots.}
+\source{Matched historical P8 K=1 versus K=5 with the same counter-based addressing: same fixture, full-image cycles; counter-only cycles unchanged. Later 5/8/3 layer pipeline is a separate result.}
+\speakernote{10}
+\end{frame}
+
+% 11 — 07:15–07:45
+
+\begin{frame}{LeNet · Match lanes to each layer}
+\eyebrow{Global P=8; local widths keep the same number of output groups}
+\vspace{2mm}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\path[use as bounding box] (0,.1) rectangle (13,4.2);
+\node[anchor=west,font=\small\bfseries,text=Ink] at (0,3.58) {Conv1 / 6 outputs};
+\node[anchor=west,font=\scriptsize\bfseries,text=Muted] at (3.6,3.58) {GLOBAL / 8 LANES};
+\node[anchor=west,font=\scriptsize\bfseries,text=Teal] at (8,3.58) {LOCAL / 6 LANES};
+\foreach \i in {0,...,7}{
+  \ifnum\i<6 \def\laneFill{Teal!78}\else\def\laneFill{Pale}\fi
+  \filldraw[fill=\laneFill,draw=Paper,line width=.7pt] ({3.6+.37*\i},2.99) rectangle ++(.35,.36);
+}
+\foreach \i in {0,...,5}{\filldraw[fill=Teal!78,draw=Paper,line width=.7pt] ({8+.37*\i},2.99) rectangle ++(.35,.36);}
+\draw[arr] (6.85,3.17)--(7.65,3.17);
+\node[anchor=west,font=\small\bfseries,text=Ink] at (10.7,3.17) {1 group → 1};
+
+\draw[Rule,line width=.5pt] (0,2.55)--(12.6,2.55);
+\node[anchor=west,font=\small\bfseries,text=Ink] at (0,2.05) {FC2 / 10 outputs};
+\node[anchor=west,font=\scriptsize\bfseries,text=Muted] at (3.6,2.05) {GLOBAL / 8 LANES};
+\node[anchor=west,font=\scriptsize\bfseries,text=Teal] at (8,2.05) {LOCAL / 5 LANES};
+\foreach \i in {0,...,7}{
+  \filldraw[fill=Teal!78,draw=Paper,line width=.7pt] ({3.6+.37*\i},1.45) rectangle ++(.35,.32);
+  \ifnum\i<2 \def\laneFill{Teal!78}\else\def\laneFill{Pale}\fi
+  \filldraw[fill=\laneFill,draw=Paper,line width=.7pt] ({3.6+.37*\i},.96) rectangle ++(.35,.32);
+}
+\foreach \i in {0,...,4}{
+  \filldraw[fill=Teal!78,draw=Paper,line width=.7pt] ({8+.37*\i},1.45) rectangle ++(.35,.32);
+  \filldraw[fill=Teal!78,draw=Paper,line width=.7pt] ({8+.37*\i},.96) rectangle ++(.35,.32);
+}
+\draw[arr] (6.85,1.37)--(7.65,1.37);
+\node[anchor=west,font=\small\bfseries,text=Ink] at (10.7,1.37) {2 groups → 2};
+\node[anchor=west,font=\scriptsize,text=Muted] at (3.6,.48) {Teal = useful lane\quad Amber = idle lane};
+\end{tikzpicture}\par
+\takeaway{Same output-group schedule; fewer MAC lanes and narrower weight / bias words.}
+\speakernote{11}
+\end{frame}
+
+% 12 — 07:45–08:35
 
 \begin{frame}{LeNet · Two ideas that did not pay off}
 \begin{columns}[T]
 \column{.48\textwidth}\eyebrow{4$\times$16 systolic Conv2 / reverted}
 \small Tile fill/drain, operand feeding, and output collection add work to a small convolution.
-\vspace{3mm}\textbf{Gap: 4,176 $\to$ 4,655 cycles}\par
-\textbf{Copies: 98 $\to$ 99}\par
-\vspace{2mm}{\color{Amber}\Large\bfseries $-9.37\%$}\par
-projected whole-chip throughput\par
-\smallnote{Same estimated 168.55 MHz. Area gain did not compensate for the slower interval.}
 \column{.48\textwidth}\eyebrow{Sparse chunk scheduler / removed}
 \small Skipped only \textbf{all-zero K\_PAR chunks}. Individual zero values did not make a chunk skippable.
-\vspace{3mm}\textbf{Dense = sparse:}\par
-10,322 first cycles\par
-6,111 cycles between results\par
-\vspace{3mm}\smallnote{Historical random two-image fixture, P8 / K=5,5,5. No sparse synthesis or trained-model speedup established.}
 \end{columns}
-\vspace{3mm}\takeaway{A reuse pattern or zero count helps only if the implemented schedule turns it into saved work.}
+\vspace{7mm}
+\begin{columns}[T]
+\column{.48\textwidth}
+{\color{Amber}\fontsize{25}{30}\selectfont\bfseries −9.37\%}\par
+\small projected whole-chip throughput in the matched comparison.
+\column{.48\textwidth}
+{\color{Amber}\fontsize{25}{30}\selectfont\bfseries No cycle gain}\par
+\small Equal result spacing in the tested fixture; no sparse synthesis comparison.
+\end{columns}
 \source{SYSTOLIC\_RESEARCH.md and matched comparison; Lenet\_Optimizations.md, Priority 8.}
-\speakernote{10}
+\speakernote{12}
 \end{frame}
 
-% 11 — 08:20–09:20
+% 13 — 08:35–09:20
 
 
 \begin{frame}{LeNet · The optimization journey}
@@ -356,12 +463,12 @@ projected whole-chip throughput\par
   \node[anchor=north,align=center,font=\scriptsize,text=Ink] at (\x,-.02) {\label};
 }
 \end{tikzpicture}\par
-\speakernote{11}
+\speakernote{13}
 \end{frame}
 
 
 \renewcommand{\phase}{AUDIO / A DIFFERENT CONVOLUTION WORKLOAD}
-% 12 — 09:20–10:15
+% 14 — 09:20–10:15
 
 
 \begin{frame}{Audio · DS-CNN-S on Speech Commands}
@@ -402,11 +509,11 @@ projected whole-chip throughput\par
 \column{.48\textwidth}\eyebrow{Why this model}
 \small Compact architecture; separates spatial filtering from channel mixing.
 \end{columns}
-\speakernote{12}
+\speakernote{14}
 \end{frame}
 
 
-% 13 — 10:15–11:00
+% 15 — 10:15–11:00
 
 
 \begin{frame}{Audio · Depthwise + pointwise savings}
@@ -443,36 +550,149 @@ projected whole-chip throughput\par
 \column{.48\textwidth}\small Dense 3$\times$3: $9\times64\times64$\par\stat{36,864}{weights}
 \column{.48\textwidth}\small Depthwise + pointwise: $9\times64+64\times64$\par\stat{4,672}{weights / 7.89$\times$ fewer}
 \end{columns}
-\smallnote{Schematic shows three channels. Each pointwise output uses its own weighted sum. Counts exclude biases / normalization; this ratio is not measured RTL speedup.}
-\speakernote{13}
+\speakernote{15}
 \end{frame}
 
 
-% 14 — 11:00–12:00
+% 16 — 11:00–12:00
 
 \begin{frame}{Audio · Reuse within each pipeline stage}
 \setlength{\parskip}{1pt}
-\begin{tikzpicture}[node distance=4mm]
+{\centering\begin{tikzpicture}[node distance=4mm]
 \node[box,text width=37mm,minimum height=19mm,font=\small] (a) {\textbf{Engine 1 / bank 1}\\Initial convolution};
 \node[box,text width=37mm,minimum height=19mm,font=\small,right=of a] (b) {\textbf{Engine 2 / bank 2}\\DW1 $\to$ PW1\\DW2 $\to$ PW2};
 \node[box,text width=37mm,minimum height=19mm,font=\small,right=of b] (c) {\textbf{Engine 3 / bank 3}\\DW3 $\to$ PW3\\DW4 $\to$ PW4; pool + FC};
 \draw[arr](a)--(b);\draw[arr](b)--(c);
-\end{tikzpicture}\par
+\end{tikzpicture}\par}
 \vspace{2mm}\small
 \textbf{Within an engine:} successive layers reuse its MAC bank and local feature buffers.\par
 \textbf{Across engines:} independent banks work on different clips concurrently.
-\vspace{2mm}\smallnote{Why different from LeNet? Rectangular stride-2 / SAME input conv, depthwise channel selection, and pointwise mixing need different term generators. Handoffs wait for whole feature maps.}
 \vspace{3mm}
 \begin{columns}[T]
 \column{.47\textwidth}\stat{50,161}{first-result cycles / P8, K16}
 \column{.47\textwidth}\stat{22,161}{later-result gap / three clip slots}
 \end{columns}
 \source{Current registered LeNet-MAC reuse. Prior combinational-MAC gap: 18,159; reuse adds drain cycles. Physical resource / timing benefit remains unmeasured. AUDIO\_README.md.}
-\speakernote{14}
+\speakernote{16}
 \end{frame}
 
 \renewcommand{\phase}{TRANSFORMERS / REUSE AND TIMING}
-% 15 — 12:00–12:55
+% 17 — 12:00–12:40
+\begin{frame}[t]{BERT and GPT: models and shared architecture}
+\begin{columns}[T]
+\column{.49\textwidth}
+\eyebrow{Our transformer models}
+\vspace{1mm}
+{\fontsize{8.3}{10}\selectfont\renewcommand{\arraystretch}{1.06}
+\begin{tabularx}{\linewidth}{@{}L{23mm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+ & \textbf{BERT} & \textbf{GPT}\\\midrule
+Dataset & SST-2 & TinyStories\\
+Task & Sentiment & Next token\\
+Vocabulary & 2,048 & 512\\
+Context & 32 tokens & 32 tokens\\
+Layers & 2 encoders & 2 decoders\\
+Hidden width & 64 & 64\\
+Attention & 4 heads $\times$ 16 & 4 heads $\times$ 16\\
+FFN width & 256 & 256\\
+Visibility & Bidirectional & Causal\\
+Output logits & CLS $\to$ 2 & 512 vocab scores\\\bottomrule
+\end{tabularx}}\par
+\vspace{3mm}
+\noindent{\raggedright\fontsize{8}{10}\selectfont\textcolor{Teal}{\textbf{Why compact?}} Correct RTL that synthesizes in Vivado. Inference accuracy is not the target.\par}
+\column{.49\textwidth}
+\eyebrow{Shared block structure}
+\vspace{4mm}
+\centering
+% Explicit dimensions keep text, branch points and arrowheads apart.
+\begin{tikzpicture}[x=1cm,y=1cm,
+  module/.style={draw=Rule,fill=Mist,rounded corners=2pt,align=center,
+    text width=4.25cm,inner xsep=2pt,inner ysep=2pt,
+    minimum height=7.6mm,font=\fontsize{7.6}{9}\selectfont},
+  norm/.style={module,fill=Pale,minimum height=5mm},
+  flow/.style={-{Stealth[length=1mm,width=.8mm]},line width=.55pt,draw=Teal,shorten >=.5pt},
+  skip/.style={flow,draw=Amber,rounded corners=2pt}]
+\path[use as bounding box] (-2.8,-.15) rectangle (3.25,5.45);
+\node[module,fill=Paper] (emb) at (0,5) {Token + position embeddings\\LayerNorm};
+\node[module] (att) at (0,3.95) {\textbf{Multi-head self-attention}\\Q/K/V, softmax, projection};
+\node[norm] (ln1) at (0,2.95) {Input $+$ attention output\\LayerNorm};
+\node[module] (ffn) at (0,1.95) {\textbf{Feed-forward network}\\64 $\to$ 256 $\to$ ReLU $\to$ 64};
+\node[norm] (ln2) at (0,.95) {Input $+$ FFN output\\LayerNorm};
+\node[font=\fontsize{7.6}{9}\selectfont,align=center,inner sep=1pt] (out) at (0,.1) {BERT: CLS classifier\quad /\quad GPT: LM head};
+\draw[draw=Teal,line width=.5pt] (2.55,4.43) -- (2.7,4.43) -- (2.7,.6) -- (2.55,.6);
+\node[rotate=90,font=\fontsize{7.3}{9}\selectfont,text=Teal] at (2.98,2.515) {Transformer block $\times$ 2 layers};
+\draw[flow] (emb.south) -- (att.north);
+\draw[flow] (att.south) -- (ln1.north);
+\draw[flow] (ln1.south) -- (ffn.north);
+\draw[flow] (ffn.south) -- (ln2.north);
+\draw[flow] (ln2.south) -- (out.north);
+\coordinate (branch1) at ($(emb.south)!.45!(att.north)$);
+\coordinate (branch2) at ($(ln1.south)!.45!(ffn.north)$);
+\draw[skip] (branch1) -- (branch1 -| -2.5,0) |- (ln1.west);
+\draw[skip] (branch2) -- (branch2 -| -2.5,0) |- (ln2.west);
+\fill[Amber] (branch1) circle (.7pt);
+\fill[Amber] (branch2) circle (.7pt);
+\end{tikzpicture}
+\end{columns}
+\speakernote{17}
+\end{frame}
+% 18 — 12:40–13:15
+\begin{frame}{BERT: the critical path kept moving}
+\eyebrow{Vivado post-synthesis / cumulative revisions / 10 ns comparison constraint}
+\vspace{2mm}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\path[use as bounding box] (0,0) rectangle (12.65,3.56);
+\foreach \x/\step/\pathlabel/\slack/\change in {
+  0/{Baseline}/{Softmax max}/{−24.64}/{32-way serial max},
+  3.19/{After reductions}/{Classifier sum}/{−12.91}/{Score + tree work},
+  6.38/{After classifier}/{Softmax div.}/{−6.07}/{Serialized sum},
+  9.57/{After iteration}/{10 ns met}/{+0.23}/{Multi-cycle divide}
+}{
+  \filldraw[fill=Paper,draw=Rule,line width=.6pt,rounded corners=2pt]
+    (\x,.26) rectangle ++(3.02,3.02);
+  \fill[fill=Teal] (\x,.26) rectangle ++(3.02,.07);
+  \node[anchor=west,text width=2.65cm,align=left,text=Muted,font=\fontsize{7.3}{9}\selectfont\bfseries]
+    at (\x+.16,2.95) {\step};
+  \node[anchor=west,text width=2.65cm,align=left,text=Ink,font=\fontsize{9}{11}\selectfont\bfseries]
+    at (\x+.16,2.36) {\pathlabel};
+  \node[anchor=west,text width=2.65cm,align=left,text=Teal,font=\fontsize{16}{19}\selectfont\bfseries]
+    at (\x+.16,1.54) {\slack};
+  \node[anchor=west,text=Muted,font=\fontsize{7.7}{9}\selectfont]
+    at (\x+.16,1.16) {WNS (ns)};
+  \draw[draw=Rule] (\x+.16,.94)--(\x+2.86,.94);
+  \node[anchor=west,text width=2.65cm,align=left,text=Ink,font=\fontsize{7.8}{10}\selectfont]
+    at (\x+.16,.64) {\change};
+}
+\end{tikzpicture}\par
+\vspace{2mm}
+\begin{beamercolorbox}[sep=2.5mm,wd=\linewidth]{block body}
+\small\textbf{Timing fix:} reuse 8 division steps per clock across 3 clocks. BERT adds only \textbf{66 cycles} (+0.07\%), while WNS gains \textbf{6.30 ns} and LUTs fall \textbf{12\%} at this revision step.
+\end{beamercolorbox}
+\source{Historical cumulative BERT Vivado synthesis ledger, Transformer_Optimizations.md.}
+\speakernote{18}
+\end{frame}
+% 19 — 13:15–13:50
+\begin{frame}{BERT: one LayerNorm for three jobs}
+\begin{columns}[T]
+\column{.48\textwidth}
+\eyebrow{What the report says}
+\small The highlighted \texttt{u\_ln}, \texttt{u\_ln1}, and \texttt{u\_ln2} rows are \textbf{three separate synthesized units}.\par
+\column{.48\textwidth}
+\eyebrow{What the schedule says}
+\small Embedding LN, LN1 and LN2 run \textbf{one after another}. A selector lets one datapath perform all three jobs.\par
+\end{columns}
+\vspace{4mm}
+\begin{beamercolorbox}[sep=2.3mm,wd=\linewidth]{block body}
+\small\textbf{Matched revision step:}\quad LUTs 109,922 $\to$ \textbf{79,191} (−28\%);\quad DSPs 640 $\to$ 512;\quad \textbf{64,060 cycles unchanged}.
+\end{beamercolorbox}
+\vspace{4mm}
+\centering\includegraphics[width=.83\linewidth]{assets/bert_layernorm_report_excerpt.png}\par
+\vspace{1mm}\smallnote{Earlier pre-sharing report. These rows show duplication; the before/after numbers above come from a later matched revision pair.}
+\source{Historical Vivado hierarchy report and matched LayerNorm-sharing synthesis ledger.}
+
+\speakernote{19}
+\end{frame}
+% 20 — 13:50–14:15
 \begin{frame}{Transformers: skip unnecessary work}
 \begin{columns}[T]
 \column{.48\textwidth}
@@ -500,52 +720,55 @@ projected whole-chip throughput\par
 \end{columns}
 \vspace{2mm}
 \smallnote{Same outputs within each paired demo. GPT: 6 prompt + 5 generated tokens; uncached baseline recomputes all 32 padded rows. Bar pairs use independent scales.}
+\smallnote{FlightLLM: “Activations reside in the on-chip memory during the decode stage.” Related idea for GPT KV caching; its paper studies off-chip traffic.}
 \source{demo\_transformer/waves: bert\_nocls/current and gpt\_nokv/current simulation logs.}
 
-\speakernote{15}
+\speakernote{20}
 \end{frame}
-% 16 — 12:55–13:40
-\begin{frame}{Then fix the physical implementation}
-\fontsize{8.5}{10}\selectfont\renewcommand{\arraystretch}{1.1}
-\begin{tabularx}{\linewidth}{@{}L{34mm}X L{29mm}@{}}
+% 21 — 14:15–14:40
+\begin{frame}{Transformer gains after place and route}
+\eyebrow{Goal: higher throughput within FPGA resource and timing limits}
+\vspace{1mm}
+{\fontsize{8.3}{10.5}\selectfont\renewcommand{\arraystretch}{1.05}
+\begin{tabularx}{\linewidth}{@{}L{31mm}XX@{}}
 \toprule
-\textbf{Bottleneck} & \textbf{Change} & \textbf{Benefit}\\\midrule
-Softmax serial max / divider & Balanced tree; narrower, multicycle division & Shorter critical path\\
-FFN cycle count & Two reduction terms per cycle & More work per read\\
-Non-overlapping LayerNorms & Share one unit across passes & Less duplication\\
-Activation / transpose copies & One packed X RAM; write K directly into KT & Fewer copies\\
-Intermediate / tiny memories & Stream scores; biases in LUT memory & Lower BRAM use\\\bottomrule
-\end{tabularx}\par
-\vspace{3mm}
-\small\textcolor{Teal}{\textbf{Keep the integer contract. Recheck cycles, area, and timing.}}
-\source{Transformer optimization record T13--T20; benchmark softmax and divider experiments.}
-
-\speakernote{16}
-\end{frame}
-% 17 — 13:40–14:30
-\begin{frame}{Measured transformer outcome}
-\begin{columns}[T]
-\column{.47\textwidth}\stat{60.9\%}{BERT LUT reduction}
-\column{.47\textwidth}\stat{75.3\%}{GPT LUT reduction}
-\end{columns}
-\vspace{3mm}
-\fontsize{8.5}{11}\selectfont
-\begin{tabularx}{\linewidth}{@{}L{37mm}XX@{}}
-\toprule
-\textbf{Metric} & \textbf{BERT: T0 $\to$ current} & \textbf{GPT: T0 $\to$ current}\\\midrule
+\textbf{Metric} & \textbf{BERT: baseline $\to$ current} & \textbf{GPT: baseline $\to$ current}\\\midrule
+LUTs, post-synthesis & 187,618 $\to$ 73,334 (−60.9\%) & 284,092 $\to$ 70,126 (−75.3\%)\\
 Complete-run cycles & 97,622 $\to$ 58,149 & 72,390 $\to$ 44,887\\
-LUTs & 187,618 $\to$ 73,334 & 284,092 $\to$ 70,126\\
-DSPs & 2,176 $\to$ 512 & 2,176 $\to$ 320\\
-Synthesis WNS @ 10 ns & $-24.640$ $\to$ $+4.482$ ns & $-24.148$ $\to$ $+4.855$ ns\\\bottomrule
-\end{tabularx}\par
-\vspace{2mm}
-\small\textcolor{Teal}{\textbf{Current routed 100 MHz checks pass:}} BERT +2.516 ns; GPT +2.504 ns.
-\source{Full standalone tops / P16 / Vivado 2022.1 / XCU250. Transformer benchmark ledger. Routed checks are separate from synthesis rows; no board execution claim.}
+DSPs, post-synthesis & 2,176 $\to$ 512 & 2,176 $\to$ 320\\\bottomrule
+\end{tabularx}}\par
+\vspace{3mm}
+\eyebrow{Same implementation run / setup slack at a 10 ns reference}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\path[use as bounding box] (0,-.2) rectangle (13.3,2.35);
+\node[anchor=west,font=\fontsize{7.2}{9}\selectfont,text=Muted] at (8.5,2.16) {Light: after synthesis\quad Teal: after routing};
+\draw[draw=Rule,densely dotted] (2.25,.28)--(2.25,2.05);
+\draw[draw=Rule,densely dotted] (6.50,.28)--(6.50,2.05);
+\draw[draw=Rule,densely dotted] (10.75,.28)--(10.75,2.05);
+\node[anchor=east,font=\small\bfseries] at (1.85,1.67) {BERT};
+\node[anchor=east,font=\small\bfseries] at (1.85,.79) {GPT};
+\filldraw[fill=Mist,draw=Rule] (2.25,1.73) rectangle (10.102,1.98);
+\filldraw[fill=Teal,draw=Teal] (2.25,1.37) rectangle (6.527,1.62);
+\filldraw[fill=Mist,draw=Rule] (2.25,.85) rectangle (10.736,1.10);
+\filldraw[fill=Teal,draw=Teal] (2.25,.49) rectangle (6.507,.74);
+\node[anchor=west,font=\fontsize{7.5}{9}\selectfont] at (10.2,1.855) {+4.619 ns};
+\node[anchor=west,font=\fontsize{7.5}{9}\selectfont] at (6.63,1.495) {+2.516 ns};
+\node[anchor=west,font=\fontsize{7.5}{9}\selectfont] at (10.84,.975) {+4.992 ns};
+\node[anchor=west,font=\fontsize{7.5}{9}\selectfont] at (6.61,.615) {+2.504 ns};
+\node[font=\fontsize{7}{8}\selectfont,text=Muted] at (2.25,.08) {0};
+\node[font=\fontsize{7}{8}\selectfont,text=Muted] at (6.50,.08) {2.5};
+\node[font=\fontsize{7}{8}\selectfont,text=Muted] at (10.75,.08) {5 ns};
+\end{tikzpicture}\par
+\vspace{1mm}
+\begin{beamercolorbox}[sep=1.6mm,wd=\linewidth]{block body}
+\fontsize{8.3}{10.5}\selectfont\textbf{10 ns is a comparison constraint, not a clock ceiling.} Routed critical paths are about 7.5 ns in this run; shared LayerNorm limits both. No measured board throughput or energy.
+\end{beamercolorbox}
+\source{Cumulative benchmark rows; same-run synthesis-to-route setup reports in Transformer_Optimizations.md and GPT_PLACE_AND_ROUTE.md.}
 
-\speakernote{17}
+\speakernote{21}
 \end{frame}
 \renewcommand{\phase}{RESULTS AND LESSONS}
-% 18 — 14:30–15:00
+% 22 — 14:40–15:00
 \begin{frame}{What this project demonstrates}
 \vspace{2mm}
 \eyebrow{Breadth}
@@ -560,7 +783,7 @@ Synthesis WNS @ 10 ns & $-24.640$ $\to$ $+4.482$ ns & $-24.148$ $\to$ $+4.855$ n
 \smallnote{Next: audio timing closure\quad /\quad stronger quantization evaluation\quad /\quad board validation}
 \takeaway{Optimize the bottleneck the measurements reveal.}
 
-\speakernote{18}
+\speakernote{22}
 \end{frame}
 \appendix
 \renewcommand{\phase}{BACKUP / OUTSIDE THE 15-MINUTE TALK}
