@@ -1,6 +1,6 @@
 # COL8085 presentation — draft 4
 
-Start with **[slides.pdf](slides.pdf)**. It contains **22 main slides for a 15-minute talk**, followed by five backup slides. All pages are static and self-contained; no PDF animation support is required.
+Start with **[slides.pdf](slides.pdf)**. It contains **23 main slides for a 15-minute talk**, followed by five backup slides. All pages are static and self-contained; no PDF animation support is required.
 
 ## Files to review and edit
 
@@ -8,8 +8,9 @@ Start with **[slides.pdf](slides.pdf)**. It contains **22 main slides for a 15-m
 |---|---|
 | [content.md](content.md) | Slide-by-slide content, visual intent, timed speaker notes, and source paths |
 | [slides.tex](slides.tex) | Editable Beamer layout, vector diagrams, tables, and charts |
+| [gpt_slides.tex](gpt_slides.tex) | Retained source for three removed GPT detail slides; excluded from the deck |
 | [speaker_notes.md](speaker_notes.md) | Rehearsal script with a timing table; generated from `content.md` |
-| [talk_track.md](talk_track.md) | Transformer-only speaking outline for slides 17–21 |
+| [talk_track.md](talk_track.md) | Transformer-only speaking outline for slides 16–22 |
 | [slides_with_notes.pdf](slides_with_notes.pdf) | Each slide followed by its speaker-note page |
 | [notes.tex](notes.tex) | Beamer notes generated from the Markdown |
 | [evidence_snapshot.json](evidence_snapshot.json) | Small snapshot of numerical evidence, with original paths and hashes |
@@ -22,7 +23,7 @@ The `.tex` source is fully editable. The PDF is the presentation output, not the
 
 - 16:9, DejaVu Serif typography, warm white background, dark text, teal highlights, amber for measured costs.
 - Static diagrams and chart pairs. No animation or duplicate overlay pages.
-- 22 main slides total exactly 900 seconds. The timed script is generated from `content.md`; rehearse once and shorten explanations if pointing at diagrams needs more time.
+- 23 main slides total exactly 900 seconds. The timed script is generated from `content.md`; rehearse once and adjust delivery if pointing at diagrams needs more time.
 - Appendix is outside the 15 minutes. No live-demo time or separate Q&A time is included.
 - Names are not invented. Add the presenting team's names to the title slide when ready.
 
@@ -59,12 +60,12 @@ This draft consolidates existing project evidence; it does not rerun training, R
 
 1. **LeNet has two different accuracy records.** The paired software experiment is 98.88% FP32 / 98.87% INT8 on 10,000 MNIST test samples. Its script explicitly states that it uses no HDL memories. The deployed integer checkpoint's separate accuracy is 96.98%. The paired result is not assigned to the deployed hardware checkpoint.
 2. **BERT's paired software result** is 77.87% / 78.56% on 872 SST-2 dev samples. Older documentation also reports a different best validation accuracy of 79.47%. The slide uses the saved paired evaluation, not a blend of runs. Checkpoint-to-submission-ROM identity is not established by the paired metrics alone.
-3. **GPT's paired result** is next-token accuracy, 43.16% / 38.18% over 4,096 targets. The saved metadata does not identify a held-out corpus split. The evaluator applies log-softmax to raw integer LM-head logits without restoring their scale; its INT8 perplexity overflows. The deck therefore does not present its perplexity as a meaningful calibrated comparison. Resolving this requires a separate evaluation task.
+3. **GPT's paired result** is next-token accuracy, 43.16% / 38.18% over 4,096 targets. The saved metadata does not identify a held-out corpus split. The evaluator does not restore the raw integer LM-head logits to their proper scale; its INT8 perplexity overflows. The deck therefore does not present its perplexity as a meaningful calibrated comparison. Resolving this requires a separate evaluation task.
 4. **Audio's 91.74% reference is fake-quantized**, not pure FP32. Its integer export achieves 91.27% over 3,209 test clips. The active model is DS-CNN-S / Speech Commands V1, not the retired two-convolution AudioCNN.
 5. **Current audio performance:** 50,161 first cycles / 22,161 later-gap cycles for the registered-MAC P8/K16 revision. The older 41,159 / 18,159 values are used only for the explicitly labelled MAC tradeoff. FPGA resource and timing results for this current revision remain unmeasured.
 6. **Cycle counter conventions differ.** Submission LeNet first latency is 9,149 cycles; the development benchmark reports 9,148. The transformer demo reports BERT/GPT 58,147 / 44,885, whereas the full-top benchmark uses 58,149 / 44,887. Each slide names its own measurement context; these small differences are not performance improvements.
-7. **Ablations and cumulative comparisons are different.** The 91.5% GPT cache cycle reduction is against a demo that recomputes all 32 padded rows each step. It is not a generic KV-cache speedup, nor an additional multiplier to apply to the baseline→current synthesis comparison. That baseline already includes cache / CLS optimizations.
-8. **Synthesis and routing stay separate.** Slide 21's cumulative resource/cycle table uses the standalone post-synthesis benchmark. Its setup-slack chart uses each *implementation run's own* synthesis step and final routed result (BERT +4.619 → +2.516 ns; GPT +4.992 → +2.504 ns at 10 ns). Do not pair the separate in-context synthesis WNS (+4.482/+4.855 ns) with the routed figures as if they were the same run. The routed critical paths are in shared LayerNorm, with substantial interconnect delay. There is no measured board execution or board-power claim. Resource-feasible replication is only an arithmetic bound; the rejected systolic experiment's aggregate-throughput comparison is labelled projected.
+7. **Ablations and cumulative comparisons are different.** The 91.5% GPT cache cycle reduction on slide 21 is against a demo that recomputes all 32 padded rows each step. It is not a generic KV-cache speedup, nor an additional multiplier to apply to the baseline→current synthesis comparison. The direct-Kᵀ and LM-head figures are separate historical matched revisions.
+8. **Synthesis and routing stay separate.** Slide 22 shows cumulative resource/cycle comparisons from standalone post-synthesis benchmarks, and separate routed timing checks (BERT +2.516 ns; GPT +2.504 ns at 10 ns). Do not pair separate in-context synthesis WNS (+4.482/+4.855 ns) with the routed figures as if they were the same run. The routed critical paths are in shared LayerNorm, with substantial interconnect delay. There is no measured board execution or board-power claim. Resource-feasible replication is only an arithmetic bound; the rejected systolic experiment's aggregate-throughput comparison is labelled projected.
    The 10 ns (100 MHz) clock is a shared comparison constraint, with no documented claim that it is a standard or required board clock. The routed BERT/GPT path periods in these runs are 7.484/7.496 ns; a separate GPT run at a 6 ns constraint reached 6.052 ns but missed timing. Thus the 10 ns run's inferred rate is not the design's proven clock ceiling.
 9. **Unified does not mean one shared physical array.** The wrapper instantiates five accelerators. Source modules are reused, while some units are physically shared within an engine (for example LayerNorm across passes).
 10. **MLP accuracy remains unavailable.** Synthetic arithmetic checks and a model architecture do not establish FashionMNIST accuracy. The deck intentionally supplies no invented percentage.
@@ -74,9 +75,9 @@ Exact source paths appear under every slide in `content.md`. Many raw training /
 ## Current structure
 
 - Slide 1 lists all five models and their datasets.
-- Slides 4–13 cover the LeNet narrative: model/accuracy, three stages, overlap, the matrix-level reason for K_PAR, BRAM/LUT throughput, line buffers, K_PAR tuning, layer-specific output lanes, rejected systolic/sparse experiments, and optimization milestones.
-- Slides 14–16 explain the paper-defined audio model, depthwise/pointwise parameter savings, and MAC sharing within independent pipeline engines.
-- The main talk is 22 slides / 900 seconds: 1:40 opening and quantization, 7:40 LeNet and matmul, 2:40 audio, 2:40 transformers, 0:20 closing. Five appendix slides contain the all-model accuracy table, interface, evaluation details, evidence distinctions, and source guide.
+- Slides 4–12 cover the LeNet narrative: model/accuracy, a combined pipeline-and-overlap slide, line buffers, BRAM/data locality, the matrix-level reason for K_PAR, K_PAR tuning, layer-specific output lanes, rejected systolic/sparse experiments, and optimization milestones.
+- Slides 13–15 explain the paper-defined audio model, depthwise/pointwise parameter savings, and MAC sharing within independent pipeline engines.
+- The main talk is 23 slides / 900 seconds: 1:10 opening and quantization, 5:40 LeNet and matmul, 1:40 audio, 6:10 transformer architecture/shared changes/combined results, and 0:20 closing. Five appendix slides contain the all-model accuracy table, interface, evaluation details, evidence distinctions, and source guide.
 - Local ZIP archives preserve earlier drafts; the repository tracks the editable current source and PDFs directly.
 
 ## Additional evidence choices in revision 2
@@ -107,16 +108,18 @@ Exact source paths appear under every slide in `content.md`. Many raw training /
 - Removed the fixed 100 MHz throughput line from that slide and its speaker notes. Each bar retains the revision-specific estimated-clock projection.
 - Main talk timing remains 900 seconds.
 
-## Transformer model overview
+## Transformer section in the main talk
 
-- Slide 17 introduces the BERT and GPT datasets, context, vocabulary, layer counts, hidden width, attention heads, FFN width and output heads.
-- The shared block diagram follows the repository implementation: embedding LayerNorm, self-attention, residual/LayerNorm, ReLU FFN, residual/LayerNorm. BERT uses bidirectional attention; GPT uses causal attention.
-- Slide 18 shows how BERT's critical path moved across historical synthesis revisions, emphasizing the measured iterative-divider timing tradeoff. Slide 19 explains and highlights the three LayerNorm rows in an earlier Vivado hierarchy report, then shows the matched sharing result. Slide 20 shows the CLS/KV ablations and the related FlightLLM quote. Slide 21 frames the objective as higher resource-constrained throughput before showing cumulative results and place-and-route validation; the closing is slide 22. Transformer timings are 40 / 35 / 35 / 25 / 25 seconds, preserving the 900-second talk.
+- Slides 17–20 follow the architecture slide's compact typography: small comparison tables on the left, editable hardware diagrams on the right, and restrained teal highlights. Large standalone metric headlines have been removed.
+- Slide 16 keeps the BERT/GPT model and dataset comparison, with the shared logical attention/FFN structure.
+- Slide 17 shares LayerNorm across five non-overlapping calls and shows an earlier pre-sharing hierarchy excerpt. The image is evidence of duplication, not the before row of the matched comparison or a Vivado GUI capture.
+- Slide 18 uses the FFN cycle profile to motivate two-way reduction and shows matched BERT/GPT cycle gains. Slide 19 shows the four-cycle iterative softmax divider's post-synthesis path and separate routed check; the final divider setting is eight cycles.
+- Slide 20 leads with direct score delivery, then gives direct Kᵀ writes and packed X RAM as supporting memory-copy examples. Their measured changes come from separate matched revisions. The FlightLLM quotation motivates locality without assigning the paper's performance to this RTL.
+- Slide 21 pairs BERT final-layer CLS-only computation with GPT KV caching: 44.0% / 91.5% fewer cycles in their separate matched demos. GPT's uncached baseline explicitly recomputes all 32 padded rows per step; BERT keeps every token's K/V context.
+- Slide 22 combines both models' cumulative full-top cycles and post-synthesis LUT/DSP counts, followed by separate routed checks. Both meet 100 MHz with about +2.5 ns setup slack; shared LayerNorm is now the limiting path. Positive hold and zero routing errors are confirmed. This is not board performance or a proven maximum clock.
+- Removed the three GPT detail slides after the combined results. Slide 22 now leads directly to the closing slide 23. Their editable source remains in `gpt_slides.tex` as a reference, excluded from the PDF and speaking outline.
+- Retained transformer timings are 40 / 50 / 50 / 50 / 50 / 70 / 60 seconds = 6:10. The freed detail-slide time allows more explanation of the shared diagrams and results. The 23-slide main talk remains exactly 15:00.
 
-## BERT architecture and evidence
+The hierarchy image on slide 17 is generated from `benchmark_results/transformers_20261031_current/bert/utilization_hierarchical.rpt` by `python3 presentation/render_layernorm_report.py`. It highlights three distinct LayerNorm-related instances in an earlier pre-sharing snapshot whose whole-top total is 111,310 LUTs. The later matched sharing comparison begins at **109,922 LUTs**, so the image is evidence of duplication, not the before row of the adjacent comparison. The previously recorded read-only SSH checksum matched the archived report to its Vivado-server original.
 
-- Slide 17 compares BERT and GPT. Slide 18 follows the historical BERT Vivado timing bottleneck from a serial softmax maximum through the classifier sum and divider to positive post-synthesis slack. The visible local step is the iterative divider: +66 BERT cycles for +6.30 ns setup slack and −12% LUTs. These milestones are cumulative, with other edits between them; they are not isolated ablations or the present routed result. Slide 19 now focuses only on sharing three sequential LayerNorm jobs; no FFN `K_PAR=2` discussion remains in the transformer talk. The smaller divider-width and packed-X results remain in the optimization ledger, outside the short talk.
-- Slide 19 includes a rendered, highlighted excerpt of the three LayerNorm-related rows in the locally archived Vivado post-synthesis hierarchy report at `benchmark_results/transformers_20261031_current/bert/utilization_hierarchical.rpt`. The report header records its original synthesis run on the Vivado server; `Transformer_Optimizations.md` documents the SSH workflow and copying reports back. The image is `assets/bert_layernorm_report_excerpt.png`, regenerated with `python3 presentation/render_layernorm_report.py` when Pillow is available. It is **not** a literal Vivado GUI screenshot or the before row of the adjacent comparison. The earlier report's 111,310-LUT total is deliberately excluded from the image; the approximately 47% attribution comes from a separate netlist audit documented in `Transformer_Optimizations.md`.
-- A read-only SSH check on 2026-11-05 confirmed that this archived hierarchy report is byte-for-byte identical to the original file on the Vivado server (SHA-256 `df6a742a9dad68fe50b81f0c1fbe454b408aa60b8c69ff6923ae2bd13e63ce57`). This check validates the pictured report's provenance; the adjacent comparison figures come from the separate optimization ledger.
-- The LayerNorm card is transcribed from adjacent historical rows in `Transformer_Optimizations.md`. Numerous earlier and smaller changes are outside that pair. Do not sum local steps or treat it as an independently isolated portion of baseline-to-current improvement. Internal revision IDs stay in the evidence record, not visible slides.
-- The FlightLLM quote is now on slide 20 with GPT caching. It is from [Zeng et al., *FlightLLM*, §4.1](https://arxiv.org/pdf/2401.03868). FlightLLM addresses off-chip access in large-model decode; our GPT cache avoids recomputing prior K/V. The paper is a related design principle, not evidence for our measured gains.
+FlightLLM's exact quoted statement appears in its introduction: “Activations reside in the on-chip memory during the decode stage.” Its [Section 4.1](https://arxiv.org/html/2401.03868v2) explains keeping decode activation vectors on chip to avoid HBM round trips. Our packed X RAM applies the locality idea to **on-chip activation copies** and has its own measured −4,352 BERT cycles and −6 BRAM tiles. The separate LayerNorm-sharing revision cuts BERT LUTs by 28%; these local results must not be summed. GPT's KV paired demo uses an off-mode that recomputes all 32 padded rows. The paper does not support our numerical gains.
