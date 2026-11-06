@@ -191,15 +191,15 @@ LeNet is small enough to trace end to end. A padded digit passes through three f
 Duration: 60 seconds | Window: 05:30–06:30
 
 ### On slide
-- Stage 1 streams Conv1 → ReLU → Pool1 into Pool1 RAM: 4,175 standalone service cycles. Stage 2 streams Conv2 → ReLU → Pool2 into Pool2 RAM: approximately 4,111 total data-ready service cycles, with 1,368 cycles remaining after Stage 1 ends. Stage 3 runs Conv3 → FC1 → FC2 sequentially: 3,600 cycles.
+- Stage 1 streams Conv1 → ReLU → Pool1 into Pool1 RAM: 4,175 standalone service cycles. Stage 2 streams Conv2 → ReLU → Pool2 into Pool2 RAM: approximately 4,111 total data-ready service cycles. Stage 3 runs Conv3 → FC1 → FC2 sequentially: 3,600 cycles.
 - The two-lane timeline highlights Conv1/Pool1 and Conv2/Pool2 executing concurrently for the same image.
-- Approximately 2,743 Conv2 cycles are hidden behind Stage 1 in the first-image schedule; this is derived from the approximately 4,111-cycle standalone estimate and 1,368 exposed cycles after Stage 1.
+- Approximately 2,743 Conv2 cycles are hidden behind Stage 1 in the first-image schedule. Together with the overlap timeline, reveal the 1,368 cycles remaining after Stage 1 ends in its original position beneath the Stage 2 total. The hidden-work estimate is derived from approximately 4,111 standalone cycles minus 1,368 exposed cycles.
 
 ### Visual
-A centered three-stage pipeline retains Pool1/Pool2 RAM buffers, the amber bottleneck stage and the sequential tail. Compact counts include both approximately 4,111 total Stage 2 cycles and 1,368 cycles after Stage 1 ends. Below, the two-lane overlap timeline retains its shaded common interval, dashed boundaries and approximately 2,743-cycle bracket. The first-result and later-gap figures and committed-words sentence remain off the slide. The timeline is schematic.
+A centered three-stage pipeline retains Pool1/Pool2 RAM buffers and the sequential tail. Reveal 1 shows the architecture and standalone service counts, with Stage 1 using the same neutral fill and teal outline as Stage 2. Reveal 2 highlights Stage 1 and its cycle count in amber and changes its heading to BOTTLENECK. Reveal 3 introduces the two-lane overlap timeline, its shaded common interval, dashed boundaries and approximately 2,743-cycle bracket. The same third reveal also shows “1,368 cycles after Stage 1 ends” directly beneath the Stage 2 total in the upper pipeline diagram; there is no separate fourth reveal. The first-result and later-gap figures and committed-words sentence remain off the slide. The timeline is schematic.
 
 ### Speaker notes
-LeNet has three physical pipeline stages. The first streams Conv1 through ReLU and Pool1, storing only pooled results in Pool1 RAM. The second does the same for Conv2 and Pool2; it starts reading Pool1 words as soon as they are committed, while Conv1 continues. In the first-image schedule, this hides about 2,743 cycles of Conv2 work, leaving 1,368 cycles after Stage 1 finishes. The 1,368 figure is the remaining portion, not the total work performed by Stage 2. The third stage runs Conv3, then FC1, then FC2 in sequence, using local buffers for their handoffs. The standalone service counts are 4,175, about 4,111, and 3,600 cycles. The shaded interval shows both layers running at once, with Conv2 starting before Conv1 finishes. The first stage sets the sustained rate, so splitting the shorter tail again would add storage without making results arrive faster. The hidden-work figure is approximate because Stage 2's data-ready service count comes from the schedule.
+First reveal: LeNet has three physical pipeline stages. The first streams Conv1 through ReLU and Pool1 into Pool1 RAM; the second streams Conv2 through ReLU and Pool2 into Pool2 RAM. The third runs Conv3, then FC1, then FC2 sequentially. Their standalone service counts are 4,175, about 4,111, and 3,600 cycles. Second reveal: highlight Stage 1 as the bottleneck because its standalone service count is the largest and sets the sustained rate. Third reveal: Conv2 starts reading Pool1 words as soon as they are committed, while Conv1 continues. The shaded timeline shows this overlap, hiding approximately 2,743 cycles of Conv2 work. The label beneath Stage 2 appears with this timeline: only 1,368 cycles remain after Stage 1 finishes. This is the exposed portion, not Stage 2's total work. The first stage sets the sustained rate, so splitting the shorter tail again would add storage without making results arrive faster. The hidden-work figure is approximate because Stage 2's data-ready service count comes from the schedule.
 
 ### Evidence
 - ../system_verilog/README_LENET_STREAMING.md — stage accounting, continuous-stream checks and image-slot ownership.
@@ -248,7 +248,7 @@ Duration: 40 seconds | Window: 07:05–07:45
 - Vivado `[Synth 8-7082]`: “The depth (1 address bits) is shallow.” The same message recommends `ram_style = "distributed"`.
 
 ### Visual
-Use the transformer slides' restrained typography and two-column layout. Left: a dark report panel matching the BERT hierarchy excerpt, with original RAMB36/RAMB18 counts and the bias row outlined in amber. The exact 64-byte clue sits above it. Right: a 256-bit bias word split across four BRAM blocks, with only two logical rows needed. Below: the three-step synthesis comparison, then a matching dark log excerpt quoting the real Vivado message. This is editable typeset report evidence, not a GUI screenshot; the diagram is schematic rather than depth-scaled.
+Use the transformer slides' restrained typography and two-column layout. The first reveal shows the report and BRAM diagram together; the second adds the comparison table and log excerpt. There is no report-only opening reveal. Left: a dark report panel matching the BERT hierarchy excerpt, with original RAMB36/RAMB18 counts and the bias row outlined in amber. The exact 64-byte clue sits above it. Right: a 256-bit bias word split across four BRAM blocks, with only two logical rows needed. Below: the three-step synthesis comparison, then a matching dark log excerpt quoting the real Vivado message. This is editable typeset report evidence, not a GUI screenshot; the diagram is schematic rather than depth-scaled.
 
 ### Speaker notes
 BRAM was the bottleneck, so we checked utilization by memory instance. Conv2's biases held only 64 bytes but used four BRAM blocks. The mapping report explained why: two words deep, but 256 bits wide. Several blocks served each read, leaving most depth unused. Vivado explicitly flagged shallow memory and recommended distributed RAM. Moving biases and FC inputs saved sixteen and a half tiles, with a small LUT increase. Small-ROM mapping and slot packing brought BRAM to 21.5 and shifted the area limit to LUTs, with the same result interval. Later Conv3 narrowing and a third slot brought it to 18.5.
@@ -281,10 +281,10 @@ Duration: 75 seconds | Window: 07:45–09:00
 - Historical P8 comparison before layer pipelining: **K_PAR=1: 59,510 → K_PAR=5: 15,033 full-image cycles; 3.96× speedup**.
 
 ### Visual
-Retain the editable A × B = C matrix diagram with P along output columns and K_PAR along reduction terms. A compact dimensions table follows, then a centered before-and-after line: 59,510 cycles → 15,033 cycles, with small K_PAR=1/5 labels above and 3.96× speedup alongside. No table borders around this single result. The patch matrix remains a logical view of streamed image patches.
+Reveal 1 shows the editable A × B = C matrix diagram, the compact dimensions table, and only the P arrow along output columns. Reveal 2 adds both K_PAR arrows (across A columns and down matching B rows) together with the centered before-and-after line: 59,510 cycles → 15,033 cycles, with small K_PAR=1/5 labels above and 3.96× speedup alongside. No table borders around this single result. The patch matrix remains a logical view of streamed image patches.
 
 ### Speaker notes
-Convolution maps to matrix multiplication: A holds image patches, B weights, and C outputs. P parallelizes output columns, but the original engine advanced only one reduction term per cycle. Conv1 has just six output channels versus 25 terms; Conv2 has sixteen channels versus 150 terms. Increasing P soon leaves lanes idle. K_PAR instead processes several A columns and matching B rows per issue. The patch matrix is conceptual; hardware streams its values. In the historical P8 comparison, K_PAR=1 took 59,510 cycles and K_PAR=5 took 15,033: a 3.96-times speedup. Both used counter-based addressing, before layer pipelining.
+First reveal: convolution maps to matrix multiplication: A holds image patches, B weights, and C outputs. Use the table and P arrow to show that P parallelizes output columns, but the original engine advanced only one reduction term per cycle. Conv1 has just six output channels versus 25 terms; Conv2 has sixteen channels versus 150 terms. Increasing P soon leaves lanes idle. Second reveal: K_PAR instead processes several A columns and matching B rows per issue. The patch matrix is conceptual; hardware streams its values. In the historical P8 comparison, K_PAR=1 took 59,510 cycles and K_PAR=5 took 15,033: a 3.96-times speedup. Both used counter-based addressing, before layer pipelining.
 
 
 For layer-specific tuning: Here we tune parallelism rather than maximize it. Eight-eight-eight gives a result every 4,176 cycles: about 23,946 images per second per engine at the simulation clock of 100 megahertz. Conv1 only needs five terms per row, so five lanes still finish that row in one issue. Conv2 keeps eight, while Conv3 drops to three. With two image slots, the longer tail causes bubbles; a third slot restores the original result rate. Going down to two in Conv3 increases the gap to 4,581 cycles, dropping throughput to 21,829 images per second. We therefore choose five-eight-three: Conv3 weight BRAM falls from 14.5 to eleven tiles, while sustained rate is preserved.
@@ -316,10 +316,10 @@ Duration: 25 seconds | Window: 09:00–09:25
 - Same output-group schedule, fewer MAC lanes, narrower weight and bias words.
 
 ### Visual
-Retain both editable lane diagrams: Conv1 changes six useful plus two idle lanes into six lanes; FC2 changes eight-plus-two output groups into two five-lane groups. Teal marks useful lanes and amber idle lanes. Use compact labels and a plain summary sentence, with no large takeaway box.
+Reveal 1 shows the green Global P=8 heading and both left-side global-width diagrams, including their Conv1/FC2 and GLOBAL / 8 LANES labels. Reveal 2 adds both right-side local-width diagrams, connecting arrows, unchanged group counts, the color legend and summary sentence. Conv1 changes six useful plus two idle lanes into six lanes; FC2 changes eight-plus-two output groups into two five-lane groups. Teal marks useful lanes and amber idle lanes. Use compact labels and a plain summary sentence, with no large takeaway box.
 
 ### Speaker notes
-Output-lane width is separate from K_PAR. With global P8, Conv1 has six outputs, so two lanes are idle. We build six. FC2 has ten outputs: two five-lane groups finish in the same two issues as eight plus two. The schedule stays unchanged as arithmetic and weight words narrow. The measured resource result also includes fused pooling.
+First reveal: output-lane width is separate from K_PAR. With global P8, Conv1 has six outputs, so two lanes are idle. FC2 has ten outputs, requiring one full eight-lane group and a second group with only two useful lanes. Second reveal: build six lanes for Conv1 and five for FC2. Conv1 still needs one group, and FC2 still needs two. The schedule stays unchanged as arithmetic and weight words narrow. The measured resource result also includes fused pooling.
 
 ### Evidence
 - `../system_verilog/rtl/lenet.sv` — layer-local Conv1 and FC2 lane/group calculations and module instantiations.
@@ -438,10 +438,10 @@ Duration: 35 seconds | Window: 11:35–12:10
 - P8/K16 current: 50,161 first / 22,161 later cycles.
 
 ### Visual
-Three evenly spaced engine outlines each contain their layer sequence and a distinct MAC-bank box. Connect engines with short arrows. Below, align sequential reuse and concurrent execution explanations in two columns; show latency and result spacing in one compact table instead of oversized numbers. Pooling retains its own summation unit; the diagram identifies FC as occurring after pooling.
+Use five cumulative reveals with fixed positions. Reveal 1 shows Engine 1 and its initial convolution. Reveal 2 adds Engine 2 and its layer sequence, plus the connecting arrow. Reveal 3 adds Engine 3 and its layer sequence, plus the second connecting arrow. Reveal 4 adds all three MAC-bank boxes and their downward arrows together with both reuse/concurrency explanations. Reveal 5 adds the simulation statistics. The three engine outlines remain evenly spaced throughout. Below, align sequential reuse and concurrent execution explanations in two columns; show latency and result spacing in one compact table instead of oversized numbers. Pooling retains its own summation unit; the diagram identifies FC as occurring after pooling.
 
 ### Speaker notes
-Audio uses three independent engines, each with its own MAC bank. Within an engine, successive depthwise and pointwise layers reuse that bank and local buffers. Across engines, different clips overlap. We reuse checked LeNet MAC RTL with address generators for audio's different convolution shapes. Full-map handoffs handle its padding and stride patterns. The current run takes 50,161 cycles for the first clip and 22,161 between results. The registered MAC adds drain cycles; its physical area and timing benefits still need measurement.
+Reveals 1–3 introduce the engines one at a time: initial convolution; DW1/PW1 and DW2/PW2; then DW3/PW3, DW4/PW4 and FC after pooling. Reveal 4 shows that each engine has its own MAC bank. Within an engine, successive depthwise and pointwise layers reuse that bank and local buffers. Across engines, different clips overlap. We reuse checked LeNet MAC RTL with address generators for audio's different convolution shapes. Full-map handoffs handle its padding and stride patterns. Reveal 5: the current run takes 50,161 cycles for the first clip and 22,161 between results. The registered MAC adds drain cycles; its physical area and timing benefits still need measurement.
 
 ### Evidence
 - `../system_verilog/AUDIO_README.md` — repository implementation and current registered-MAC results
@@ -736,7 +736,7 @@ Duration: 15 seconds | Window: 22:15–22:30
 | Krish Jain (2024CS50045) | BERT, GPT (Transformers and optimizations) |
 
 ### Visual
-One table.
+One table, shown in full on a single reveal with all three members visible at once.
 
 ### Speaker notes
 Finally, the split of work. Arjav built the matmul engine, the MLP, the INT8 hardware, LayerNorm, softmax and the unified top. Harit handled complete RTL implementation, architectural and performance optimizations, verification, and benchmarking for LeNet and AudioCNN. Krish built the transformers, BERT and GPT, and their optimizations. Thank you.

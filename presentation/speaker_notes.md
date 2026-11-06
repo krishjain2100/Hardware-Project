@@ -90,7 +90,7 @@ LeNet is small enough to trace end to end. A padded digit passes through three f
 
 **60 seconds · 05:30–06:30**
 
-LeNet has three physical pipeline stages. The first streams Conv1 through ReLU and Pool1, storing only pooled results in Pool1 RAM. The second does the same for Conv2 and Pool2; it starts reading Pool1 words as soon as they are committed, while Conv1 continues. In the first-image schedule, this hides about 2,743 cycles of Conv2 work, leaving 1,368 cycles after Stage 1 finishes. The 1,368 figure is the remaining portion, not the total work performed by Stage 2. The third stage runs Conv3, then FC1, then FC2 in sequence, using local buffers for their handoffs. The standalone service counts are 4,175, about 4,111, and 3,600 cycles. The shaded interval shows both layers running at once, with Conv2 starting before Conv1 finishes. The first stage sets the sustained rate, so splitting the shorter tail again would add storage without making results arrive faster. The hidden-work figure is approximate because Stage 2's data-ready service count comes from the schedule.
+First reveal: LeNet has three physical pipeline stages. The first streams Conv1 through ReLU and Pool1 into Pool1 RAM; the second streams Conv2 through ReLU and Pool2 into Pool2 RAM. The third runs Conv3, then FC1, then FC2 sequentially. Their standalone service counts are 4,175, about 4,111, and 3,600 cycles. Second reveal: highlight Stage 1 as the bottleneck because its standalone service count is the largest and sets the sustained rate. Third reveal: Conv2 starts reading Pool1 words as soon as they are committed, while Conv1 continues. The shaded timeline shows this overlap, hiding approximately 2,743 cycles of Conv2 work. The label beneath Stage 2 appears with this timeline: only 1,368 cycles remain after Stage 1 finishes. This is the exposed portion, not Stage 2's total work. The first stage sets the sustained rate, so splitting the shorter tail again would add storage without making results arrive faster. The hidden-work figure is approximate because Stage 2's data-ready service count comes from the schedule.
 
 ## 10 — LeNet · Line buffers feed sliding windows
 
@@ -108,7 +108,7 @@ BRAM was the bottleneck, so we checked utilization by memory instance. Conv2's b
 
 **75 seconds · 07:45–09:00**
 
-Convolution maps to matrix multiplication: A holds image patches, B weights, and C outputs. P parallelizes output columns, but the original engine advanced only one reduction term per cycle. Conv1 has just six output channels versus 25 terms; Conv2 has sixteen channels versus 150 terms. Increasing P soon leaves lanes idle. K_PAR instead processes several A columns and matching B rows per issue. The patch matrix is conceptual; hardware streams its values. In the historical P8 comparison, K_PAR=1 took 59,510 cycles and K_PAR=5 took 15,033: a 3.96-times speedup. Both used counter-based addressing, before layer pipelining.
+First reveal: convolution maps to matrix multiplication: A holds image patches, B weights, and C outputs. Use the table and P arrow to show that P parallelizes output columns, but the original engine advanced only one reduction term per cycle. Conv1 has just six output channels versus 25 terms; Conv2 has sixteen channels versus 150 terms. Increasing P soon leaves lanes idle. Second reveal: K_PAR instead processes several A columns and matching B rows per issue. The patch matrix is conceptual; hardware streams its values. In the historical P8 comparison, K_PAR=1 took 59,510 cycles and K_PAR=5 took 15,033: a 3.96-times speedup. Both used counter-based addressing, before layer pipelining.
 
 
 For layer-specific tuning: Here we tune parallelism rather than maximize it. Eight-eight-eight gives a result every 4,176 cycles: about 23,946 images per second per engine at the simulation clock of 100 megahertz. Conv1 only needs five terms per row, so five lanes still finish that row in one issue. Conv2 keeps eight, while Conv3 drops to three. With two image slots, the longer tail causes bubbles; a third slot restores the original result rate. Going down to two in Conv3 increases the gap to 4,581 cycles, dropping throughput to 21,829 images per second. We therefore choose five-eight-three: Conv3 weight BRAM falls from 14.5 to eleven tiles, while sustained rate is preserved.
@@ -117,7 +117,7 @@ For layer-specific tuning: Here we tune parallelism rather than maximize it. Eig
 
 **25 seconds · 09:00–09:25**
 
-Output-lane width is separate from K_PAR. With global P8, Conv1 has six outputs, so two lanes are idle. We build six. FC2 has ten outputs: two five-lane groups finish in the same two issues as eight plus two. The schedule stays unchanged as arithmetic and weight words narrow. The measured resource result also includes fused pooling.
+First reveal: output-lane width is separate from K_PAR. With global P8, Conv1 has six outputs, so two lanes are idle. FC2 has ten outputs, requiring one full eight-lane group and a second group with only two useful lanes. Second reveal: build six lanes for Conv1 and five for FC2. Conv1 still needs one group, and FC2 still needs two. The schedule stays unchanged as arithmetic and weight words narrow. The measured resource result also includes fused pooling.
 
 ## 14 — LeNet · Two ideas that did not pay off
 
@@ -147,7 +147,7 @@ Depthwise separable convolution splits spatial filtering from channel mixing. A 
 
 **35 seconds · 11:35–12:10**
 
-Audio uses three independent engines, each with its own MAC bank. Within an engine, successive depthwise and pointwise layers reuse that bank and local buffers. Across engines, different clips overlap. We reuse checked LeNet MAC RTL with address generators for audio's different convolution shapes. Full-map handoffs handle its padding and stride patterns. The current run takes 50,161 cycles for the first clip and 22,161 between results. The registered MAC adds drain cycles; its physical area and timing benefits still need measurement.
+Reveals 1–3 introduce the engines one at a time: initial convolution; DW1/PW1 and DW2/PW2; then DW3/PW3, DW4/PW4 and FC after pooling. Reveal 4 shows that each engine has its own MAC bank. Within an engine, successive depthwise and pointwise layers reuse that bank and local buffers. Across engines, different clips overlap. We reuse checked LeNet MAC RTL with address generators for audio's different convolution shapes. Full-map handoffs handle its padding and stride patterns. Reveal 5: the current run takes 50,161 cycles for the first clip and 22,161 between results. The registered MAC adds drain cycles; its physical area and timing benefits still need measurement.
 
 ## 19 — LayerNorm
 

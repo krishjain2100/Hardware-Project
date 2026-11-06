@@ -358,6 +358,7 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 \vspace{8mm}
 {\fontsize{10}{13}\selectfont Model → Pipeline and memory optimizations → Results\par}
 \vfill
+
 \speakernote{08}
 \end{frame}
 
@@ -405,23 +406,25 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 \begin{frame}[t]{LeNet · Pipeline stages and layer overlap}
 \fontsize{8.3}{10.5}\selectfont
 \setlength{\parskip}{1pt}
+\alt<2->{\colorlet{StageOneFill}{Pale}\colorlet{StageOneAccent}{Amber}}%
+          {\colorlet{StageOneFill}{Paper}\colorlet{StageOneAccent}{Teal}}
 {\centering\begin{tikzpicture}[node distance=1.4mm]
-\node[box,fill=Pale,draw=Amber,text width=28mm,minimum height=15mm,inner sep=.8mm,font=\fontsize{8}{9.5}\selectfont] (a) {\textbf{Stage 1}\\Conv1 $\to$ ReLU\\$\to$ Pool1};
+\node[box,fill=StageOneFill,draw=StageOneAccent,text width=28mm,minimum height=15mm,inner sep=.8mm,font=\fontsize{8}{9.5}\selectfont] (a) {\textbf{Stage 1}\\Conv1 $\to$ ReLU\\$\to$ Pool1};
 \node[box,fill=Paper,draw=Teal,text width=9mm,minimum height=12mm,inner sep=.3mm,font=\fontsize{6.5}{8}\selectfont,right=of a] (p1) {\textbf{Pool1}\\RAM};
 \node[box,fill=Paper,draw=Teal,text width=28mm,minimum height=15mm,inner sep=.8mm,font=\fontsize{8}{9.5}\selectfont,right=of p1] (b) {\textbf{Stage 2}\\Conv2 $\to$ ReLU\\$\to$ Pool2};
 \node[box,fill=Paper,draw=Teal,text width=9mm,minimum height=12mm,inner sep=.3mm,font=\fontsize{6.5}{8}\selectfont,right=of b] (p2) {\textbf{Pool2}\\RAM};
 \node[box,fill=Paper,draw=Muted,text width=28mm,minimum height=15mm,inner sep=.8mm,font=\fontsize{8}{9.5}\selectfont,right=of p2] (c) {\textbf{Stage 3}\\Conv3 $\to$ FC1\\$\to$ FC2};
 \foreach \src/\dst in {a/p1,p1/b,b/p2}{\draw[draw=Teal,line width=.7pt,-{Stealth[length=1.2mm]}] (\src)--(\dst);}
 \draw[draw=Muted,dashed,line width=.7pt,-{Stealth[length=1.2mm]}] (p2)--(c);
-\node[font=\scriptsize\bfseries,text=Teal,anchor=south] at ([yshift=1mm]a.north) {STREAMING};
+\node[font=\scriptsize\bfseries,text=StageOneAccent,anchor=south] at ([yshift=1mm]a.north) {\alt<2->{BOTTLENECK}{STREAMING}};
 \node[font=\scriptsize\bfseries,text=Teal,anchor=south] at ([yshift=1mm]b.north) {STREAMING};
 \node[font=\scriptsize\bfseries,text=Muted,anchor=south] at ([yshift=1mm]c.north) {SEQUENTIAL TAIL};
-\node[font=\scriptsize\bfseries,text=Amber,anchor=north] at ([yshift=-1.5mm]a.south) {4,175 cycles};
+\node[font=\scriptsize\bfseries,text=StageOneAccent,anchor=north] at ([yshift=-1.5mm]a.south) {4,175 cycles};
 \node[font=\scriptsize\bfseries,text=Teal,anchor=north] (s2cycles) at ([yshift=-1.5mm]b.south) {$\approx$4,111 cycles total};
-\node[font=\fontsize{7.3}{9}\selectfont,text=Teal,anchor=north,inner sep=1pt] at ([yshift=-.6mm]s2cycles.south) {1,368 cycles after Stage 1 ends};
+\uncover<3->{\node[font=\fontsize{7.3}{9}\selectfont,text=Teal,anchor=north,inner sep=1pt] at ([yshift=-.6mm]s2cycles.south) {1,368 cycles after Stage 1 ends};}
 \node[font=\scriptsize\bfseries,text=Muted,anchor=north] at ([yshift=-1.5mm]c.south) {3,600 cycles};
 \end{tikzpicture}\par}
-\begin{uncoverenv}<2->
+\begin{uncoverenv}<3->
 \vspace{4mm}
 {\centering\eyebrow{Within one image / overlapping computation}
 \vspace{1mm}
@@ -438,6 +441,7 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 \foreach \x in {4.45,8.45}{\draw[Amber,dashed,line width=.55pt] (\x,.15)--(\x,1.77);}
 \draw[Amber,line width=.7pt] (4.45,.07)--(4.45,-.08)--(8.45,-.08)--(8.45,.07);
 \node[font=\fontsize{8.5}{10.5}\selectfont\bfseries,text=Amber,anchor=north] at (6.45,-.17) {$\approx$2,743 cycles overlapped};
+
 \end{tikzpicture}\par}
 \source{Stage 2 is a schedule-derived data-ready service estimate; hidden work is approximate.}
 \end{uncoverenv}
@@ -495,7 +499,6 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 
 % 12 — 06:15–06:55
 
-
 \begin{frame}[t]{LeNet · Why wide words wasted BRAM}
 \fontsize{8.3}{10.5}\selectfont
 \begin{columns}[T,onlytextwidth]
@@ -504,7 +507,7 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 \vspace{2mm}
 \includegraphics[width=\linewidth]{assets/lenet_memory_report_excerpt.png}\par
 \column{.44\textwidth}
-\begin{uncoverenv}<2->
+\begin{uncoverenv}<1->
 \eyebrow{Why 64 bytes occupied four blocks}
 \vspace{1mm}
 {\centering\begin{tikzpicture}[x=1cm,y=.7cm]
@@ -522,7 +525,7 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 \end{tikzpicture}\par}
 \end{uncoverenv}
 \end{columns}
-\begin{uncoverenv}<3->
+\begin{uncoverenv}<2->
 \vspace{2mm}
 \eyebrow{Change the mapping / check the synthesis result}
 {\fontsize{7.6}{9.2}\selectfont\renewcommand{\arraystretch}{1.1}\setlength{\tabcolsep}{4pt}
@@ -544,7 +547,6 @@ Result interval: \textbf{4,176 cycles throughout}. Later Conv3 narrowing + third
 \speakernote{12}
 \end{frame}
 
-
 % 13 — 06:55–08:10
 \begin{frame}[t]{LeNet · Parallel MAC computation}
 \fontsize{8.3}{10.5}\selectfont
@@ -558,8 +560,10 @@ Result interval: \textbf{4,176 cycles throughout}. Later Conv3 narrowing + third
 \foreach \y in {.87,1.29,1.71,2.13}{\draw[Rule] (.35,\y)--(2.65,\y);}
 \node[fill=Paper,inner sep=2pt,font=\small\bfseries] at (1.5,1.5) {A / patches};
 \node[font=\scriptsize] at (1.5,.12) {100 $\times$ 150};
+\uncover<2->{%
 \draw[Amber,line width=1pt,-{Stealth[length=2mm]}] (.4,2.86)--(2.6,2.86);
 \node[anchor=south,font=\scriptsize\bfseries,text=Amber] at (1.5,2.88) {K\_PAR across A columns};
+}
 \node[font=\Large] at (3.25,1.5) {$\times$};
 \filldraw[fill=Pale,draw=Amber,line width=.7pt] (4.15,.45) rectangle (7.6,2.55);
 \foreach \x in {4.58,5.01,5.44,5.87,6.30,6.73,7.16}{\draw[Amber!35] (\x,.45)--(\x,2.55);}
@@ -568,8 +572,10 @@ Result interval: \textbf{4,176 cycles throughout}. Later Conv3 narrowing + third
 \node[font=\scriptsize] at (5.87,.12) {150 $\times$ 16};
 \draw[Teal,line width=1pt,-{Stealth[length=2mm]}] (4.2,2.86)--(7.55,2.86);
 \node[anchor=south,font=\scriptsize\bfseries,text=Teal] at (5.87,2.88) {P across N columns};
+\uncover<2->{%
 \draw[Amber,line width=1pt,-{Stealth[length=2mm]}] (3.91,2.48)--(3.91,.5);
 \node[font=\scriptsize\bfseries,text=Amber,rotate=90] at (3.65,1.5) {matching B rows};
+}
 \node[font=\Large] at (8.32,1.5) {$=$};
 \filldraw[fill=Mist,draw=Teal,line width=.7pt] (9.1,.45) rectangle (11.4,2.55);
 \foreach \x in {9.55,10,10.45,10.9}{\draw[Rule] (\x,.45)--(\x,2.55);}
@@ -578,7 +584,6 @@ Result interval: \textbf{4,176 cycles throughout}. Later Conv3 narrowing + third
 \node[font=\scriptsize] at (10.25,.12) {100 $\times$ 16};
 \end{tikzpicture}\par}
 \vspace{1mm}
-\begin{uncoverenv}<2->
 {\fontsize{7.8}{9.5}\selectfont\renewcommand{\arraystretch}{1.08}
 \begin{tabularx}{\linewidth}{@{}L{22mm}XXX@{}}
 \toprule\textbf{LeNet layer} & \textbf{A / patches} & \textbf{B / weights} & \textbf{C / outputs}\\\midrule
@@ -586,6 +591,7 @@ Conv1 & 784 $\times$ 25 & 25 $\times$ 6 & 784 $\times$ 6\\
 Conv2 & 100 $\times$ 150 & 150 $\times$ 16 & 100 $\times$ 16\\
 Conv3 & 1 $\times$ 400 & 400 $\times$ 120 & 1 $\times$ 120\\\bottomrule
 \end{tabularx}}\par
+\begin{uncoverenv}<2->
 \vspace{2mm}
 \vspace{1mm}
 {\centering\begin{tikzpicture}[x=1cm,y=1cm]
@@ -612,25 +618,27 @@ Conv3 & 1 $\times$ 400 & 400 $\times$ 120 & 1 $\times$ 120\\\bottomrule
 \path[use as bounding box] (0,.1) rectangle (13,4.2);
 \node[anchor=west,font=\fontsize{8.3}{10.5}\selectfont\bfseries,text=Ink] at (0,3.58) {Conv1 / 6 outputs};
 \node[anchor=west,font=\scriptsize\bfseries,text=Muted] at (3.6,3.58) {GLOBAL / 8 LANES};
-\node[anchor=west,font=\scriptsize\bfseries,text=Teal] at (8,3.58) {LOCAL / 6 LANES};
+\uncover<2->{\node[anchor=west,font=\scriptsize\bfseries,text=Teal] at (8,3.58) {LOCAL / 6 LANES};}
 \foreach \i in {0,...,7}{
   \ifnum\i<6 \def\laneFill{Teal!78}\else\def\laneFill{Pale}\fi
   \filldraw[fill=\laneFill,draw=Paper,line width=.7pt] ({3.6+.37*\i},2.99) rectangle ++(.35,.36);
 }
+\uncover<2->{%
 \foreach \i in {0,...,5}{\filldraw[fill=Teal!78,draw=Paper,line width=.7pt] ({8+.37*\i},2.99) rectangle ++(.35,.36);}
 \draw[arr] (6.85,3.17)--(7.65,3.17);
 \node[anchor=west,font=\fontsize{8.3}{10.5}\selectfont\bfseries,text=Ink] at (10.7,3.17) {1 group → 1};
+}
 
-\uncover<2->{%
 \draw[Rule,line width=.5pt] (0,2.55)--(12.6,2.55);
 \node[anchor=west,font=\fontsize{8.3}{10.5}\selectfont\bfseries,text=Ink] at (0,2.05) {FC2 / 10 outputs};
 \node[anchor=west,font=\scriptsize\bfseries,text=Muted] at (3.6,2.05) {GLOBAL / 8 LANES};
-\node[anchor=west,font=\scriptsize\bfseries,text=Teal] at (8,2.05) {LOCAL / 5 LANES};
+\uncover<2->{\node[anchor=west,font=\scriptsize\bfseries,text=Teal] at (8,2.05) {LOCAL / 5 LANES};}
 \foreach \i in {0,...,7}{
   \filldraw[fill=Teal!78,draw=Paper,line width=.7pt] ({3.6+.37*\i},1.45) rectangle ++(.35,.32);
   \ifnum\i<2 \def\laneFill{Teal!78}\else\def\laneFill{Pale}\fi
   \filldraw[fill=\laneFill,draw=Paper,line width=.7pt] ({3.6+.37*\i},.96) rectangle ++(.35,.32);
 }
+\uncover<2->{%
 \foreach \i in {0,...,4}{
   \filldraw[fill=Teal!78,draw=Paper,line width=.7pt] ({8+.37*\i},1.45) rectangle ++(.35,.32);
   \filldraw[fill=Teal!78,draw=Paper,line width=.7pt] ({8+.37*\i},.96) rectangle ++(.35,.32);
@@ -872,19 +880,21 @@ Depthwise 3×3 + pointwise 1×1 & $9\times64+64\times64$ & \textcolor{Teal}{\tex
 \vspace{3mm}
 {\centering\begin{tikzpicture}[x=1cm,y=1cm]
 \foreach \x/\n in {0/1,4.65/2,9.3/3}{
+ \uncover<\n->{%
  \draw[Rule,rounded corners=2pt] (\x-2.08,-.05) rectangle (\x+2.08,2.52);
  \node[font=\fontsize{8}{9.5}\selectfont\bfseries,text=Teal] at (\x,2.22) {Engine \n};
- \node[cnnnode,draw=Teal,text width=28mm,minimum height=6mm] (bank\n) at (\x,.38) {MAC bank \n};
+ }
+ \uncover<4->{\node[cnnnode,draw=Teal,text width=28mm,minimum height=6mm] (bank\n) at (\x,.38) {MAC bank \n};}
 }
-\node[font=\fontsize{7.6}{9.2}\selectfont,align=center,text width=35mm,minimum height=10mm] (jobs1) at (0,1.45) {Initial convolution};
-\node[font=\fontsize{7.6}{9.2}\selectfont,align=center,text width=35mm,minimum height=10mm] (jobs2) at (4.65,1.45) {DW1 → PW1\\DW2 → PW2};
-\node[font=\fontsize{7.6}{9.2}\selectfont,align=center,text width=35mm,minimum height=10mm] (jobs3) at (9.3,1.45) {DW3 → PW3\\DW4 → PW4\\FC (after pooling)};
-\foreach \n in {1,2,3}{\draw[cnnflow] (jobs\n.south)--(bank\n.north);}
-\draw[cnnflow] (2.1,1.35)--(2.55,1.35);
-\draw[cnnflow] (6.75,1.35)--(7.2,1.35);
+\uncover<1->{\node[font=\fontsize{7.6}{9.2}\selectfont,align=center,text width=35mm,minimum height=10mm] (jobs1) at (0,1.45) {Initial convolution};}
+\uncover<2->{\node[font=\fontsize{7.6}{9.2}\selectfont,align=center,text width=35mm,minimum height=10mm] (jobs2) at (4.65,1.45) {DW1 → PW1\\DW2 → PW2};}
+\uncover<3->{\node[font=\fontsize{7.6}{9.2}\selectfont,align=center,text width=35mm,minimum height=10mm] (jobs3) at (9.3,1.45) {DW3 → PW3\\DW4 → PW4\\FC (after pooling)};}
+\uncover<4->{\foreach \n in {1,2,3}{\draw[cnnflow] (jobs\n.south)--(bank\n.north);}}
+\uncover<2->{\draw[cnnflow] (2.1,1.35)--(2.55,1.35);}
+\uncover<3->{\draw[cnnflow] (6.75,1.35)--(7.2,1.35);}
 \end{tikzpicture}\par}
 \vspace{3mm}
-\begin{uncoverenv}<2->
+\begin{uncoverenv}<4->
 \begin{columns}[T,onlytextwidth]
 \column{.48\textwidth}
 \eyebrow{Within an engine / sequential reuse}
@@ -893,6 +903,8 @@ Successive layers share its MAC bank and local feature buffers.
 \eyebrow{Across engines / concurrent clips}
 Independent banks preserve overlap between pipeline stages.
 \end{columns}
+\end{uncoverenv}
+\begin{uncoverenv}<5->
 \vspace{3mm}
 \eyebrow{RTL simulation / P8, K16 / three clip slots}
 {\fontsize{7.8}{10}\selectfont\renewcommand{\arraystretch}{1.12}
@@ -916,6 +928,7 @@ Independent banks preserve overlap between pipeline stages.
 \vspace{8mm}
 {\fontsize{10}{13}\selectfont How each works in integers → Bottlenecks → Optimizations\par}
 \vfill
+
 \speakernote{20}
 \end{frame}
 
@@ -1515,8 +1528,8 @@ All five bit-exact with the Python INT8 reference.\par
 \toprule
 \textbf{Member} & \textbf{Work}\\\midrule
 \textbf{Arjav Jain}\par{\small\color{Muted}2024CS10254} & Matmul, MLP (and optimizations), INT8 hardware\par LayerNorm, Softmax, Unified top\\
-\leavevmode\uncover<2->{\textbf{Harit Mangal}\par{\small\color{Muted}2024CS50497}} & \leavevmode\uncover<2->{LeNet and AudioCNN: complete RTL implementation, architectural and performance optimizations, verification, and benchmarking}\\
-\leavevmode\uncover<3->{\textbf{Krish Jain}\par{\small\color{Muted}2024CS50045}} & \leavevmode\uncover<3->{Transformer RTL implementation, optimization, verification, and performance evaluation}\\\bottomrule
+\textbf{Harit Mangal}\par{\small\color{Muted}2024CS50497} & LeNet and AudioCNN: complete RTL implementation, architectural and performance optimizations, verification, and benchmarking\\
+\textbf{Krish Jain}\par{\small\color{Muted}2024CS50045} & Transformer RTL implementation, optimization, verification, and performance evaluation\\\bottomrule
 \end{tabularx}\par}
 \speakernote{33}
 \end{frame}
