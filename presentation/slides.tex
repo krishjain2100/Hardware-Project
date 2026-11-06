@@ -1,5 +1,5 @@
 % Editable Beamer source. Compile with XeLaTeX, LuaLaTeX, or Tectonic.
-% Main talk: 32 frames / about 23 minutes.
+% Main talk: 33 frames / about 21 minutes.
 \documentclass[aspectratio=169,10pt]{beamer}
 \usepackage{fontspec}
 \IfFileExists{local_fonts.tex}{\input{local_fonts.tex}}{%
@@ -163,7 +163,7 @@ $y=\operatorname{clamp}\big((\mathit{acc}\cdot M+2^{s-1})\gg s,\;-128,\;127\big)
 \speakernote{03}
 \end{frame}
 
-% 04 — 01:35–02:15
+% 04 — 01:35–02:05
 \begin{frame}[t]{INT8 · Does it work? FP32 vs INT8}
 \fontsize{7.8}{9.6}\selectfont
 \begin{columns}[T,onlytextwidth]
@@ -195,7 +195,7 @@ BERT & 77.64\% & \textcolor{Teal}{77.29\%} & 15 / 872\\\bottomrule
 \speakernote{04}
 \end{frame}
 
-% 05 — 02:15–03:35
+% 05 — 02:05–02:55
 \begin{frame}[t]{Matmul · One input, 16 MACs, 16 accumulators}
 \fontsize{8}{10}\selectfont
 \begin{columns}[T,onlytextwidth]
@@ -243,7 +243,7 @@ DSPs grow linearly with P. Speedup flattens after 16: layers with 6--10 outputs 
 \speakernote{05}
 \end{frame}
 
-% 06 — 03:35–04:15
+% 06 — 02:55–03:25
 \begin{frame}[t]{MLP · FashionMNIST, 784 $\to$ 256 $\to$ 128 $\to$ 10}
 \fontsize{8}{10}\selectfont
 {\centering\begin{tikzpicture}[x=1cm,y=1cm]
@@ -292,7 +292,7 @@ The hardware matches the INT8 model bit for bit.\par
 \speakernote{06}
 \end{frame}
 
-% 07 — 04:15–04:50
+% 07 — 03:25–03:50
 \begin{frame}[t]{MLP · Speedup from P lanes}
 \fontsize{8}{10}\selectfont
 \begin{columns}[T,onlytextwidth]
@@ -337,8 +337,22 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 \speakernote{07}
 \end{frame}
 
+% 08 — 03:50–04:00
+\begin{frame}[plain]
+\vfill
+\eyebrow{Sliding windows / Line buffers / Layer pipelining / Memory mapping}
+\vspace{5mm}
+{\fontsize{32}{38}\selectfont\bfseries On to CNNs\par}
+\vspace{4mm}
+{\color{Teal}\fontsize{18}{23}\selectfont LeNet-5 and DS-CNN-S\par}
+\vspace{8mm}
+{\fontsize{10}{13}\selectfont Model → Pipeline and memory optimizations → Results\par}
+\vfill
+\speakernote{08}
+\end{frame}
+
 \renewcommand{\phase}{LENET / MATMUL AND EIGHT DESIGN DECISIONS}
-% 08 — 04:50–05:30
+% 09 — 04:00–04:40
 
 
 \begin{frame}[t]{LeNet · Model structure and quantization}
@@ -371,11 +385,11 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 \textbf{FP32 accuracy} & \textbf{INT8 accuracy} & \textbf{Change}\\\midrule
 98.88\% & \textcolor{Teal}{98.87\%} & −0.01 percentage points\\\bottomrule
 \end{tabular}\par}
-\speakernote{08}
+\speakernote{09}
 \end{frame}
 
 
-% 09 — 05:30–06:30
+% 10 — 04:40–05:40
 \begin{frame}[t]{LeNet · Pipeline stages and layer overlap}
 \fontsize{8.3}{10.5}\selectfont
 \setlength{\parskip}{1pt}
@@ -413,10 +427,10 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 \node[font=\fontsize{8.5}{10.5}\selectfont\bfseries,text=Amber,anchor=north] at (6.45,-.17) {$\approx$2,743 cycles overlapped};
 \end{tikzpicture}\par}
 \source{Stage 2 is a schedule-derived data-ready service estimate; hidden work is approximate.}
-\speakernote{09}
+\speakernote{10}
 \end{frame}
 
-% 10 — 06:30–07:05
+% 11 — 05:40–06:15
 
 \begin{frame}[t]{LeNet · Line buffers feed sliding windows}
 \fontsize{8.3}{10.5}\selectfont
@@ -460,10 +474,10 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 {\color{Teal}\fontsize{8.3}{10.5}\selectfont ≈59× fewer reads}\par
 \end{columns}
 \source{LeNet benchmark, Priority 3. Horizontal advance consumes one new raster pixel; row wrap requires extra shifts.}
-\speakernote{10}
+\speakernote{11}
 \end{frame}
 
-% 11 — 07:05–07:45
+% 12 — 06:15–06:55
 
 
 \begin{frame}[t]{LeNet · Why wide words wasted BRAM}
@@ -507,11 +521,11 @@ Small weight ROMs → LUTs; pack image slots & \textcolor{Teal}{21.5} & 19,737 &
 Result interval: \textbf{4,176 cycles throughout}. Later Conv3 narrowing + third slot: \textbf{18.5 tiles}.\par}
 \vspace{2mm}
 {\centering\includegraphics[width=.94\linewidth]{assets/lenet_shallow_memory_message.png}\par}
-\speakernote{11}
+\speakernote{12}
 \end{frame}
 
 
-% 12 — 07:45–09:00
+% 13 — 06:55–08:10
 \begin{frame}[t]{LeNet · Parallel MAC computation}
 \fontsize{8.3}{10.5}\selectfont
 \eyebrow{Logical Conv2 matrix view / image patches are streamed}
@@ -562,10 +576,10 @@ Conv3 & 1 $\times$ 400 & 400 $\times$ 120 & 1 $\times$ 120\\\bottomrule
 \node[font=\fontsize{9}{11}\selectfont,text=Teal,inner sep=1pt] at (3.65,0) {\textbf{3.96×} speedup};
 \end{tikzpicture}\par}
 \source{Logical im2col view of LeNet convolutions; matmul_v2 originally used K_PAR=1.}
-\speakernote{12}
+\speakernote{13}
 \end{frame}
 
-% 13 — 09:00–09:25
+% 14 — 08:10–08:35
 
 \begin{frame}[t]{LeNet · Match lanes to each layer}
 \fontsize{8.3}{10.5}\selectfont
@@ -605,10 +619,10 @@ Conv3 & 1 $\times$ 400 & 400 $\times$ 120 & 1 $\times$ 120\\\bottomrule
 \vspace{3mm}
 \textbf{Same output-group schedule.} Fewer MAC lanes and narrower weight / bias words.\par
 \end{minipage}
-\speakernote{13}
+\speakernote{14}
 \end{frame}
 
-% 14 — 09:25–09:55
+% 15 — 08:35–09:05
 
 \begin{frame}[t]{LeNet · Two ideas that did not pay off}
 \fontsize{8.3}{10.5}\selectfont
@@ -655,10 +669,10 @@ Whole-chip comparison for the matched revisions.
 \vspace{1mm}
 Equal result spacing in the tested fixture; no sparse synthesis comparison.
 \end{columns}
-\speakernote{14}
+\speakernote{15}
 \end{frame}
 
-% 15 — 09:55–10:30
+% 16 — 09:05–09:40
 
 
 \begin{frame}[t]{LeNet · The optimization journey}
@@ -691,12 +705,12 @@ Equal result spacing in the tested fixture; no sparse synthesis comparison.
   \node[anchor=north,align=center,font=\fontsize{7.6}{9.2}\selectfont,text=Ink] at (\x,-.02) {\label};
 }
 \end{tikzpicture}\par
-\speakernote{15}
+\speakernote{16}
 \end{frame}
 
 
 \renewcommand{\phase}{AUDIO / A DIFFERENT CONVOLUTION WORKLOAD}
-% 16 — 10:30–11:05
+% 17 — 09:40–10:15
 
 
 \begin{frame}[t]{Audio · DS-CNN-S on Speech Commands}
@@ -750,11 +764,11 @@ INT8 export & \textcolor{Teal}{\textbf{91.27\%}}\\
 \bottomrule
 \end{tabularx}\par}
 \end{columns}
-\speakernote{16}
+\speakernote{17}
 \end{frame}
 
 
-% 17 — 11:05–11:35
+% 18 — 10:15–10:45
 
 
 \begin{frame}[t]{Audio · Depthwise + pointwise savings}
@@ -810,11 +824,11 @@ Depthwise 3×3 + pointwise 1×1 & $9\times64+64\times64$ & \textcolor{Teal}{\tex
 \end{tabularx}\par}
 \vspace{2mm}
 {\centering\textcolor{Teal}{\textbf{7.89× fewer weights}}\par}
-\speakernote{17}
+\speakernote{18}
 \end{frame}
 
 
-% 18 — 11:35–12:10
+% 19 — 10:45–11:20
 
 \begin{frame}[t]{Audio · Reuse within each pipeline stage}
 \fontsize{8.3}{10.5}\selectfont
@@ -850,11 +864,25 @@ Independent banks preserve overlap between pipeline stages.
 \textbf{First-result cycles} & \textcolor{Teal}{\textbf{50,161}} & \textbf{Later-result gap} & \textcolor{Teal}{\textbf{22,161 cycles}}\\
 \bottomrule
 \end{tabularx}\par}
-\speakernote{18}
+\speakernote{19}
+\end{frame}
+
+% 20 — 11:20–11:30
+\begin{frame}[plain]
+\vfill
+\eyebrow{Normalization / Attention probabilities / Integer-only math}
+\vspace{5mm}
+{\fontsize{28}{34}\selectfont\bfseries Key Transformer Modules\par}
+\vspace{4mm}
+{\color{Teal}\fontsize{18}{23}\selectfont LayerNorm and Softmax\par}
+\vspace{8mm}
+{\fontsize{10}{13}\selectfont How each works in integers → Bottlenecks → Optimizations\par}
+\vfill
+\speakernote{20}
 \end{frame}
 
 \renewcommand{\phase}{LAYERNORM AND SOFTMAX / TRANSFORMER BUILDING BLOCKS}
-% 19 — 12:10–13:25
+% 21 — 11:30–12:20
 \begin{frame}[t]{LayerNorm}
 \fontsize{8}{10}\selectfont
 {\centering\begin{tikzpicture}[x=1cm,y=1cm]
@@ -887,10 +915,10 @@ One shared unit & BERT had 3 LayerNorm copies, never active together; keep one &
 \end{tabularx}\par}
 \smallnote{At the start, the three LayerNorm copies used 79\% of BERT's DSPs (1,728 of 2,176). Now one shared copy uses about 130 of BERT's 512 DSPs ($\approx$25\%).}
 \end{columns}
-\speakernote{19}
+\speakernote{21}
 \end{frame}
 
-% 20 — 13:25–14:05
+% 22 — 12:20–12:50
 \begin{frame}[t]{Softmax · Six steps in 17 cycles, with a max tree}
 \fontsize{8}{10}\selectfont
 {\centering\begin{tikzpicture}[x=1cm,y=1cm]
@@ -932,10 +960,10 @@ exp: a 256-entry ROM per lane. Divide: an exact long-division divider per lane, 
 \draw[draw=Teal,line width=.45pt] (b0.south)--(root.north);\draw[draw=Teal,line width=.45pt] (b1.south)--(root.north);
 \end{tikzpicture}\par}
 \end{columns}
-\speakernote{20}
+\speakernote{22}
 \end{frame}
 
-% 21 — 14:05–15:05
+% 23 — 12:50–13:40
 \begin{frame}[t]{Softmax · Scale, exp ROM and divider}
 \fontsize{7.8}{9.6}\selectfont
 \begin{columns}[T,onlytextwidth]
@@ -988,12 +1016,12 @@ Extra cycles / row & -- & \textcolor{Amber}{+7}\\\bottomrule
 \vspace{1mm}
 {\color{Teal}\bfseries All steps: LUT 29.2k $\to$ <7k, bit-exact.\par}
 \end{columns}
-\speakernote{21}
+\speakernote{23}
 \end{frame}
 
 \renewcommand{\phase}{TRANSFORMERS / REUSE AND TIMING}
 
-% 22 — 15:05–15:15
+% 24 — 13:40–13:50
 \begin{frame}[plain]
 \vfill
 \eyebrow{Attention Operation / Masking / Multi-headed / KV Cache}
@@ -1004,10 +1032,10 @@ Extra cycles / row & -- & \textcolor{Amber}{+7}\\\bottomrule
 \vspace{8mm}
 {\fontsize{10}{13}\selectfont Architecture → Baseline bottlenecks and optimizations → Results\par}
 \vfill
-\speakernote{22}
+\speakernote{24}
 \end{frame}
 
-% 23 — 15:15–16:20
+% 25 — 13:50–14:55
 \begin{frame}[t]{BERT and GPT: models and shared architecture}
 \begin{columns}[T]
 \column{.49\textwidth}
@@ -1064,7 +1092,7 @@ Output logits & CLS $\to$ 2 & 512 vocab scores\\\bottomrule
 \fill[Amber] (branch2) circle (.7pt);
 \end{tikzpicture}
 \end{columns}
-\speakernote{23}
+\speakernote{25}
 \end{frame}
 
 
@@ -1076,7 +1104,7 @@ Output logits & CLS $\to$ 2 & 512 vocab scores\\\bottomrule
   txflow/.style={-{Stealth[length=1.2mm,width=.9mm]},draw=Teal,line width=.55pt},
   txold/.style={txnode,fill=Pale,draw=Amber!65}}
 
-% 24 — 16:20–17:10
+% 26 — 14:55–15:45
 \begin{frame}[t]{1 · Share hardware when jobs do not overlap}
 \fontsize{7.8}{9.5}\selectfont\setlength{\parskip}{1pt}
 \vspace*{-4mm}
@@ -1120,10 +1148,10 @@ Matched cycles: unchanged in both models.
 \vspace{1mm}
 {\centering\includegraphics[width=.63\linewidth]{assets/bert_layernorm_report_excerpt.png}\par}
 {\centering\smallnote{Before sharing: three LayerNorm units.}\par}
-\speakernote{24}
+\speakernote{26}
 \end{frame}
 
-% 25 — 17:10–17:55
+% 27 — 15:45–16:30
 \begin{frame}[t]{2 · Parallelize the dominant computation}
 \fontsize{8.3}{10.5}\selectfont
 \begin{columns}[T,onlytextwidth]
@@ -1168,10 +1196,10 @@ GPT & 72,527 & 52,087 & \textcolor{Teal}{−28.2\%}\\\bottomrule
 \end{columns}
 \vspace{3mm}
 \smallnote{The same products enter the same accumulator. Bias, requantization and checked outputs stay unchanged.}
-\speakernote{25}
+\speakernote{27}
 \end{frame}
 
-% 26 — 17:55–18:40
+% 28 — 16:30–17:15
 \begin{frame}[t]{3 · Shorten the critical path}
 \fontsize{8.3}{10.5}\selectfont
 \begin{columns}[T,onlytextwidth]
@@ -1209,10 +1237,10 @@ FFs & 43,468 & \textcolor{Amber}{46,354 (+6.6\%)}\\\bottomrule
 \end{columns}
 \vspace{3mm}
 \smallnote{Measured four-cycle comparison; the integer division result stays exact.}
-\speakernote{26}
+\speakernote{28}
 \end{frame}
 
-% 27 — 18:40–19:25
+% 29 — 17:15–18:00
 \begin{frame}[t]{4 · Remove intermediate storage and copying}
 \fontsize{8.3}{10.5}\selectfont
 \begin{columns}[T,onlytextwidth]
@@ -1256,10 +1284,10 @@ GPT & 135.5 & 117.5 & 140\\\bottomrule
 \end{columns}
 \vspace{2mm}
 \smallnote{Separate matched revisions; their gains are not additive.}
-\speakernote{27}
+\speakernote{29}
 \end{frame}
 
-% 28 — 19:25–20:20
+% 30 — 18:00–18:55
 \begin{frame}[t]{5 · Skip unnecessary work}
 \begin{columns}[T,onlytextwidth]
 \column{.48\textwidth}
@@ -1318,10 +1346,10 @@ GPT & \textbf{All 32 padded rows each step} & 529,795 → 44,885 & \textcolor{Te
 \end{tabularx}\par}
 \vspace{2mm}
 {\fontsize{7.6}{9.5}\selectfont Checked outputs match in both pairs. GPT demo: 6 prompt + 5 generated tokens.\par}
-\speakernote{28}
+\speakernote{30}
 \end{frame}
 
-% 29 — 20:20–21:15
+% 31 — 18:55–19:50
 \begin{frame}[t]{Results · Do the gains survive place and route?}
 \fontsize{7.6}{9.2}\selectfont\setlength{\parskip}{0pt}
 \vspace*{-4.5mm}
@@ -1358,10 +1386,10 @@ Positive hold slack and zero routing errors in both runs.\par
 
 \vfill
 \smallnote{P16 · XCU250 · Vivado 2022.1 · 10 ns target. *Excludes integration overhead; not board-tested.}
-\speakernote{29}
+\speakernote{31}
 \end{frame}
 \renewcommand{\phase}{UNIFIED ACCELERATOR}
-% 30 — 21:15–22:15
+% 32 — 19:50–20:20
 \begin{frame}[t]{Unified top · One accelerator, five models}
 \fontsize{8}{10}\selectfont
 \begin{columns}[T,onlytextwidth]
@@ -1404,20 +1432,20 @@ All five bit-exact with the Python INT8 reference.\par
 \card{.30\linewidth}{Two lane widths}{P = 8 for MLP and CNNs, 16 inside BERT / GPT; one 64-bit bus.}\hfill
 \card{.30\linewidth}{CNN streaming}{Next input enters while one computes; in-order IDs. LeNet: one result per \textbf{6,112} cycles.}\hfill
 \card{.30\linewidth}{Layer reuse}{One block per transformer for all layers; GPT KV cache: \textbf{5,519} cycles / token.}\par}
-\speakernote{30}
+\speakernote{32}
 \end{frame}
 
-% 31 — 22:15–22:30
+% 33 — 20:20–20:35
 \begin{frame}[t]{Contributions}
 \vspace{4mm}
 {\renewcommand{\arraystretch}{1.6}\setlength{\tabcolsep}{6pt}
-\begin{tabularx}{\linewidth}{@{}L{48mm}X@{}}
+\begin{tabularx}{\linewidth}{@{}L{48mm}>{\raggedright\arraybackslash}X@{}}
 \toprule
 \textbf{Member} & \textbf{Work}\\\midrule
 \textbf{Arjav Jain}\par{\small\color{Muted}2024CS10254} & Matmul, MLP (and optimizations), INT8 hardware\par LayerNorm, Softmax, Unified top\\
 \textbf{Harit Mangal}\par{\small\color{Muted}2024CS50497} & LeNet, Audio (CNNs and optimizations)\\
-\textbf{Krish Jain}\par{\small\color{Muted}2024CS50045} & BERT, GPT (Transformers and optimizations)\\\bottomrule
+\textbf{Krish Jain}\par{\small\color{Muted}2024CS50045} & Transformer RTL implementation, optimization, verification, and performance evaluation\\\bottomrule
 \end{tabularx}\par}
-\speakernote{31}
+\speakernote{33}
 \end{frame}
 \end{document}
