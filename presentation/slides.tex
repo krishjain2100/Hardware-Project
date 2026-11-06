@@ -1169,6 +1169,7 @@ Output logits & CLS $\to$ 2 & 512 vocab scores\\\bottomrule
 \vspace*{-4mm}
 \begin{columns}[T,onlytextwidth]
 \column{.49\textwidth}
+\begin{uncoverenv}<3->
 \eyebrow{Hardware reuse}
 \vspace{1mm}
 Non-overlapping jobs share one unit, with selected inputs and parameters.\par
@@ -1186,6 +1187,7 @@ GPT DSPs & 448 & 320 & \textcolor{Teal}{−28.6\%}\\\bottomrule
 \end{tabularx}\par}
 \vspace{1mm}
 Matched cycles: unchanged in both models.
+\end{uncoverenv}
 \column{.47\textwidth}
 \begin{uncoverenv}<2->
 \eyebrow{One shared unit / five sequential calls}
@@ -1206,11 +1208,9 @@ Matched cycles: unchanged in both models.
 \end{tikzpicture}\par}
 \end{uncoverenv}
 \end{columns}
-\begin{uncoverenv}<3->
 \vspace{1mm}
 {\centering\includegraphics[width=.63\linewidth]{assets/bert_layernorm_report_excerpt.png}\par}
 {\centering\smallnote{Before sharing: three LayerNorm units.}\par}
-\end{uncoverenv}
 \speakernote{26}
 \end{frame}
 
@@ -1229,6 +1229,7 @@ Matched cycles: unchanged in both models.
   \node[anchor=west,font=\fontsize{8}{10}\selectfont,text=Teal] at (4.65,\y+.1) {\value\%};}
 \end{tikzpicture}\par
 \vspace{2mm}
+\begin{uncoverenv}<3->
 \eyebrow{Matched full-run cycles}
 \vspace{3mm}
 {\renewcommand{\arraystretch}{1.16}\setlength{\tabcolsep}{3pt}
@@ -1240,6 +1241,7 @@ GPT & 72,527 & 52,087 & \textcolor{Teal}{−28.2\%}\\\bottomrule
 \end{tabularx}\par}
 \vspace{3mm}
 \textbf{Hardware cost:} about +1.5\% LUTs and +0.6\% FFs in both models. BRAM and DSPs stay unchanged.
+\end{uncoverenv}
 \column{.47\textwidth}
 \begin{uncoverenv}<2->
 \eyebrow{K\_PAR = 2 / two terms per lane per cycle}
@@ -1275,6 +1277,7 @@ GPT & 72,527 & 52,087 & \textcolor{Teal}{−28.2\%}\\\bottomrule
 \vspace{1mm}
 Replace a one-cycle divide with four iterations of a shorter stage. The integer result stays exact.\par
 \vspace{3mm}
+\begin{uncoverenv}<3->
 \eyebrow{BERT / post-synthesis comparison}
 \vspace{3mm}
 {\renewcommand{\arraystretch}{1.16}\setlength{\tabcolsep}{3pt}
@@ -1287,6 +1290,7 @@ FFs & 43,468 & \textcolor{Amber}{46,354 (+6.6\%)}\\\bottomrule
 \end{tabularx}\par}
 \vspace{4mm}
 \textbf{Tradeoff:} +99 cycles (+0.10\%) and +2,886 FFs for intermediate state; a shorter clock period.\par
+\end{uncoverenv}
 \column{.47\textwidth}
 \begin{uncoverenv}<2->
 \eyebrow{One divider stage / reused in time}
@@ -1320,6 +1324,13 @@ FFs & 43,468 & \textcolor{Amber}{46,354 (+6.6\%)}\\\bottomrule
 \vspace{1mm}
 Deliver scores directly to softmax. Remove four score RAMs and the reread stage: \textbf{18 BRAM tiles per model}.\par
 \vspace{3mm}
+\eyebrow{The same idea elsewhere}
+\vspace{1mm}
+\textbf{K\textsuperscript{T} writes:} skip copying; −8 BRAM/model.\par
+\vspace{2mm}
+\textbf{Packed X:} skip reloads; −6 BRAM/model.\par
+\begin{uncoverenv}<3->
+\vspace{3mm}
 \eyebrow{Matched score-delivery revision}
 \vspace{3mm}
 {\renewcommand{\arraystretch}{1.16}\setlength{\tabcolsep}{3pt}
@@ -1329,12 +1340,7 @@ Deliver scores directly to softmax. Remove four score RAMs and the reread stage:
 BERT & 149 & 131 & 603\\
 GPT & 135.5 & 117.5 & 140\\\bottomrule
 \end{tabularx}\par}
-\vspace{3mm}
-\eyebrow{The same idea elsewhere}
-\vspace{1mm}
-\textbf{K\textsuperscript{T} writes:} skip copying; −8 BRAM/model.\par
-\vspace{2mm}
-\textbf{Packed X:} skip reloads; −6 BRAM/model.
+\end{uncoverenv}
 \column{.47\textwidth}
 \begin{uncoverenv}<2->
 \eyebrow{Store then reread → direct handoff}
@@ -1355,10 +1361,8 @@ GPT & 135.5 & 117.5 & 140\\\bottomrule
 {\centering\fontsize{8}{10}\selectfont Start softmax on the row's last group.\par}
 \end{uncoverenv}
 \end{columns}
-\begin{uncoverenv}<2->
 \vspace{2mm}
 \smallnote{Separate matched revisions; their gains are not additive.}
-\end{uncoverenv}
 \speakernote{29}
 \end{frame}
 
