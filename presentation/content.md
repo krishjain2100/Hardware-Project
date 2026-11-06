@@ -1,8 +1,10 @@
 # From models to efficient RTL — presentation draft 4
 
-**Format:** editable Beamer, 16:9, static PDF. **Talk:** 23 main slides, exactly 15:00 planned; five backup slides outside the clock.
+**Format:** editable Beamer, 16:9, static PDF. **Talk:** 32 main slides, 23:10 planned; five backup slides outside the clock.
 
-Revision: all models and datasets appear on slide 1; LeNet/matmul occupies slides 4–11; AudioCNN occupies slides 12–14; the transformer roadmap is slide 15, architecture is slide 16, four common optimization categories occupy slides 17–20, model-specific CLS/KV comparisons are slide 21, results are slide 22, followed by closing slide 23. The 15-minute schedule reserves 1:10 for the opening, 5:40 for LeNet/matmul, 1:40 for audio, 6:10 for transformer architecture/shared changes/combined results, and 0:20 for closing. No live demo or separate Q&A is included.
+Revision 5: INT8 (slides 3–4), the shared matmul engine (5) and the MLP (6–7) now open the technical part; LeNet/matmul is slides 8–15 and audio 16–18; LayerNorm (19) and softmax (20–22) come before the transformers (23–30); the unified top is slide 31 and the closing slide 32. Content of the LeNet, audio and transformer slides is unchanged; only their numbers and windows moved.
+
+Earlier revision (draft 4, original numbering): all models and datasets appear on slide 1; LeNet/matmul occupies slides 4–11; AudioCNN occupies slides 12–14; the transformer roadmap is slide 15, architecture is slide 16, four common optimization categories occupy slides 17–20, model-specific CLS/KV comparisons are slide 21, results are slide 22, followed by closing slide 23. The 15-minute schedule reserves 1:10 for the opening, 5:40 for LeNet/matmul, 1:40 for audio, 6:10 for transformer architecture/shared changes/combined results, and 0:20 for closing. No live demo or separate Q&A is included.
 
 LeNet/matmul slides 4–12 now follow the transformer section’s visual style: compact tables, body-sized comparisons, aligned diagrams and restrained highlights. Recent pipeline, buffer, BRAM and centering edits are preserved.
 
@@ -10,8 +12,25 @@ The Markdown holds slide content, notes, and evidence. Update visible content in
 
 Revision 3 removes source footers, course/section footers and visible section counters. Sources stay under Evidence. Model descriptions use editable tensor and operation diagrams.
 
-## 01 — From models to efficient RTL
-Duration: 20 seconds | Window: 00:00–00:20
+## 01 — NPU Hardware Accelerator
+Duration: 15 seconds | Window: 00:00–00:15
+
+### On slide
+- COL861 : Hardware for AI
+- NPU Hardware Accelerator
+- Arjav Jain (2024CS10254), Harit Mangal (2024CS50497), Krish Jain (2024CS50045)
+
+### Visual
+Plain title slide: course line, title, name and entry-number table.
+
+### Speaker notes
+Good morning. We are Arjav, Harit and Krish, and this is our NPU hardware accelerator for COL861: one INT8 FPGA design that runs five neural networks.
+
+### Evidence
+- Course and team details.
+
+## 02 — From models to efficient RTL
+Duration: 20 seconds | Window: 00:15–00:35
 
 ### On slide
 | Model | Dataset | Task |
@@ -34,50 +53,121 @@ We support five workloads: FashionMNIST MLP, MNIST LeNet, Speech Commands DS-CNN
 - `../system_verilog/AUDIO_README.md`
 - `../submission/01_MLP_FashionMNIST/README.md`
 
-## 02 — Why these workloads?
-Duration: 25 seconds | Window: 00:20–00:45
+## 03 — INT8 · Store in INT8, accumulate in INT32
+Duration: 60 seconds | Window: 00:35–01:35
 
 ### On slide
-- MLP exposes weight movement; CNNs expose local reuse and stage balance; transformers expose attention and token history.
-- Build MAC → matmul → complete models → profile / synthesize → fix bottlenecks.
-- Goal: useful results per second within available hardware.
-- Common host interface, five instantiated accelerators.
+- Datapath: INT8 x × INT8 w → Σ INT32 → + INT32 bias → post_proc → INT8 to the next layer; the last layer keeps INT32 logits for argmax.
+| INT8 / stored, moved | INT32 / arithmetic |
+|---|---|
+| Weights | Accumulators |
+| Activations between layers | Biases |
+| Inputs, embeddings, softmax / LayerNorm outputs | Final logits |
+- INT8: 4× less memory than FP32; small integer multipliers.
+- post_proc: y = clamp((acc × M + 2^(s−1)) >> s, −128, 127). Integer M and shift s set offline, so no floating point in hardware; rounds instead of truncating, saturates instead of wrapping; pipelined over 16 lanes.
 
 ### Visual
-Static, editable vector diagram or table; no overlays.
+Editable datapath strip across the top; two-width table on the left; post_proc formula and three bold-lead points on the right.
 
 ### Speaker notes
-We chose this spread because similar arithmetic creates different hardware bottlenecks. MACs and matrix multiplication gave us a reusable starting point. Complete models then exposed memory layout, interlayer waits, and timing limits. We measured each bottleneck and changed the schedule or storage. The five engines share a host interface; our objective is resource-constrained throughput.
+Our hardware works with two number sizes. Everything we store and pass between layers, the weights, the activations and the inputs, is 8-bit. That is four times smaller than floating point, so every model fits on chip, and 8-bit multipliers are tiny. Inside a layer, though, we add up hundreds of 8-bit products, and that sum quickly outgrows 8 and even 16 bits. So we accumulate in 32 bits and add the bias in 32 bits too. That leaves one problem: the next layer expects 8-bit inputs, so after every layer the 32-bit result must come back down to 8 bits. That is the job of post_proc. Think of it as rescaling. In the float model, the output would be multiplied by a small scale, for example about 0.0007 in the MLP's first layer. Hardware has no floating point, so offline we write that scale as an integer M divided by a power of two, 2 to the s; for that layer M is 24,809 and s is 25. In hardware this becomes one integer multiply by M, then a right shift by s, which is just a cheap division by 2 to the s. Before shifting we add half of 2 to the s, so the result rounds to the nearest integer instead of always rounding down; otherwise the error would build up layer after layer. Finally we clamp to the 8-bit range: anything above 127 becomes 127 instead of wrapping around to a negative number. When the layer has a ReLU, the clamp goes to zero to 127, so the ReLU comes for free. post_proc is pipelined over 16 lanes, so it converts 16 values every cycle and keeps up with the matmul engine. Only the last layer skips it: we keep its 32-bit logits, because we just need the largest one.
 
 ### Evidence
-- `../README.md`
-- `../Lenet_Optimizations.md`
-- `../Transformer_Optimizations.md`
+- `../arjav_ppt/int8_presentation.md` — slide 1 content and backup.
+- `../submission/common/HDL/rtl/post_proc.sv` — requantization pipeline.
+- `../system_verilog/results/analysis/matmul/run/fp32_vs_int8_metrics.json` — INT32 accumulator range −32,344 … 42,296 for the 3×11 × 11×7 test.
 
-## 03 — FP32 → INT8 is a numerical contract
-Duration: 25 seconds | Window: 00:45–01:10
+## 04 — INT8 · Does it work? FP32 vs INT8
+Duration: 40 seconds | Window: 01:35–02:15
 
 ### On slide
-- Train / calibrate → quantize and export → integer reference → RTL.
-- INT8 operands × INT8 operands → INT32 accumulation + bias.
-- Requantize: scale, round, shift, saturate; then the layer's activation.
-- 4× smaller operand payload than FP32; not a measured 4× total-area saving.
-- CNN training uses quantization-aware operations; transformer export uses fixed-point scales.
+| Model | FP32 | INT8 | Predictions that differ |
+|---|---:|---:|---:|
+| LeNet / MNIST | 98.88% | 98.87% | 11 / 10,000 |
+| MLP / FashionMNIST | 89.66% | 89.57% | 48 / 10,000 |
+| BERT / SST-2 | 77.64% | 77.29% | 15 / 872 |
+- Three FP32 / INT8 / FP32-vs-INT8 confusion-matrix figures: MLP, LeNet, BERT.
 
 ### Visual
-Static, editable vector diagram or table; no overlays.
+Table and figure legend on the left; three confusion-matrix figures stacked on the right.
 
 ### Speaker notes
-The datapaths use INT8 weights and activations with wider accumulation. We export quantized models and check RTL against an integer reference, including rounding, saturation, and activation order. INT8 operands take one quarter of FP32's raw storage; total hardware has other costs. Predictive accuracy and arithmetic correctness are separate checks, as the LeNet example shows.
+To check accuracy, we first made sure our INT8 Python model is bit-exact with the hardware: same integer logic, identical outputs. Then we compared it with the float model on the full test sets. In each figure, blue is float and orange is INT8. They look the same, and the mistakes are in the same places, like shirts confused with T-shirts. The green matrix compares the two models directly, and almost everything is on the diagonal. Only 11 of ten thousand images change for LeNet, 48 for the MLP, and 15 of 872 sentences for BERT. So INT8 costs well under half a percent of accuracy on these classifiers.
 
 ### Evidence
-- `../system_verilog/python/weight_gen/train_weights.py`
-- `../system_verilog/python/weight_gen/train_audio_weights.py`
-- `../system_verilog/python/weight_gen/train_bert.py`
-- `../system_verilog/python/weight_gen/train_tinystories.py`
+- `../arjav_ppt/int8_presentation.md` — slide 2 content, backup and sources.
+- `../arjav_ppt/int8_figs/` — confusion-matrix figures, copied to `assets/int8_*_confusion.png`.
+- MLP recomputed from `../system_verilog/mem/mlp/mlp_fp32.pt`; LeNet from `../system_verilog/results/analysis/lenet/run/`; BERT from `evaluate_bert_fp32_int8.py --run-dir system_verilog/mem/bert`; GPT from `../system_verilog/results/analysis/gpt/evaluation/metrics.json`.
 
-## 04 — LeNet · Model structure and quantization
-Duration: 40 seconds | Window: 01:10–01:50
+## 05 — Matmul · One input, 16 MACs, 16 accumulators
+Duration: 80 seconds | Window: 02:15–03:35
+
+### On slide
+- Each cycle: one activation x = A[row][k] is broadcast to 16 lanes; one packed read gives w0..w15 = B[k][cb..cb+15]; each lane multiplies and adds into its own INT32 accumulator; after K cycles, 16 outputs of C leave together.
+- Output stationary: each partial sum stays in its lane's accumulator for all K steps.
+| P | Cycles | Speedup | DSPs |
+|---:|---:|---:|---:|
+| 1 | 426,922 | 1.0× | 7 |
+| 4 | 117,870 | 3.6× | 33 |
+| 8 | 59,510 | 7.2× | 64 |
+| 16 | 40,876 | 10.4× | 128 |
+| 32 | 38,916 | 11.0× | 256 |
+- 16 → 32 lanes: 4.8% fewer cycles for 2× the DSPs; we chose P = 16.
+
+### Visual
+Editable broadcast diagram on the left (amber activation bus, teal packed-weight bus, lane boxes, output group); P-sweep table on the right.
+
+### Speaker notes
+Every layer in our accelerators is a matrix multiply, so we built one engine and reuse it everywhere: the MLP, LeNet and the transformers. Each cycle, it reads one activation from A and broadcasts it to 16 lanes. B is stored packed, so a single memory read gives the 16 weights of that row, one per lane. Each lane multiplies and adds into its own 32-bit accumulator. This is an output-stationary design: each lane owns one output, and its partial sum stays in that lane's accumulator for all K steps of the dot product, so partial sums never travel to memory and back. After K cycles, the 16 accumulators hold 16 finished outputs of C, which come out together. Then the engine moves to the next 16 columns, and then to the next row. The reads, the multiply and the accumulate are pipelined, so a new term enters every cycle. The cost is one multiplier per lane, so DSPs grow linearly with P. On the whole LeNet accelerator, the speedup is close to linear up to 8 lanes and flattens after 16, because small layers, with 6 to 10 outputs, cannot fill the lanes. Going from 16 to 32 gives under 5 percent for double the hardware, so P equals 16 is our sweet spot. Later, in the LeNet section, K_PAR adds a second kind of parallelism inside each lane.
+
+### Evidence
+- `../arjav_ppt/matmul_presentation.md` — slide content and backup.
+- `../submission/common/HDL/rtl/matmul_v2.sv`, `../submission/common/HDL/rtl/mac_array.sv`.
+- P sweep: whole LeNet accelerator, Vivado synthesis and RTL simulation.
+
+## 06 — MLP · FashionMNIST, 784 → 256 → 128 → 10
+Duration: 40 seconds | Window: 03:35–04:15
+
+### On slide
+- Image (784 INT8) → FC1 → h1 RAM → FC2 → h2 RAM → FC3 → streaming argmax → class; one mlp_core per layer: matmul_v2 (P MACs) → bias → requant → ReLU.
+- 28×28 clothing image, 10 classes; 3 fully connected layers, 235k parameters; INT8 weights and activations, INT32 accumulators.
+- 10,000 test images: 89.66% FP32 → 89.57% INT8; hardware matches the INT8 model bit for bit.
+- Chained layers, hidden post-processing (5-stage pipeline), free ReLU (clamp 0..127), streaming argmax.
+
+### Visual
+Editable layer chain across the top; what-it-does and how-it-works columns below.
+
+### Speaker notes
+The MLP classifies FashionMNIST clothing images with three fully connected layers, all in INT8. Quantizing cost only 0.09 points of accuracy, and the hardware matches the INT8 model exactly. Each layer is one mlp_core: the matmul engine we just saw, followed by a bias, requantization and ReLU pipeline that overlaps with the next group's MACs. ReLU costs nothing, because requantization already clamps to zero to 127. h1 and h2 are the hidden-layer activations, the 256 outputs of FC1 and the 128 outputs of FC2. Each layer writes its outputs straight into one of these small on-chip RAMs, which is the next layer's input, and a small FSM starts the next layer when the previous one is done. The logits go through a running argmax, so the class is ready as soon as the last logit is written.
+
+### Evidence
+- `../arjav_ppt/mlp_presentation.md` — slide 1 content and backup.
+- `../submission/01_MLP_FashionMNIST/HDL/rtl/mlp_net.sv`, `../submission/common/HDL/rtl/mlp_core.sv`.
+
+## 07 — MLP · Speedup from P lanes
+Duration: 35 seconds | Window: 04:15–04:50
+
+### On slide
+| P | Cycles / image | At 100 MHz | Speedup |
+|---:|---:|---:|---:|
+| 4 | 58,791 | 0.59 ms | 1.0× |
+| 8 | 29,479 | 0.29 ms | 2.0× |
+| 16 | 14,759 | 0.15 ms | 4.0× |
+- Every weight is used exactly once per image: cycles ≈ weights / P = 234,752 / 16 ≈ 14.7k.
+- Per layer at P = 16: FC1 12,544 cycles (85%), FC2 2,048, FC3 128 (10 of 16 lanes).
+
+### Visual
+Bar chart and table on the left; scaling explanation and per-layer table on the right.
+
+### Speaker notes
+Each doubling of P halves the cycles, down to about 15 thousand cycles, or 0.15 milliseconds per image at 16 lanes. The reason is that an MLP uses every weight exactly once per image, so the time is just the number of weights divided by P. FC1 and FC2 have 256 and 128 outputs, so all the lanes stay busy; only FC3, with 10 outputs, leaves some idle, and it is 1 percent of the time. FC1 alone holds 200 thousand of the 235 thousand weights, so it takes 85 percent of the time.
+
+### Evidence
+- `../arjav_ppt/mlp_presentation.md` — slide 2 content and per-layer backup.
+- `../arjav_ppt/mlp_figs/02_p_scaling.png` — same data as the redrawn bars.
+
+## 08 — LeNet · Model structure and quantization
+Duration: 40 seconds | Window: 04:50–05:30
 
 ### On slide
 - MNIST: 60,000 training / 10,000 test digits; 28×28 input padded to 32×32.
@@ -97,8 +187,8 @@ LeNet is small enough to trace end to end. A padded digit passes through three f
 - `../system_verilog/results/analysis/lenet/run/metrics.json`
 - `../system_verilog/results/analysis/lenet/python/train_and_compare_lenet.py`
 
-## 05 — LeNet · Pipeline stages and layer overlap
-Duration: 60 seconds | Window: 01:50–02:50
+## 09 — LeNet · Pipeline stages and layer overlap
+Duration: 60 seconds | Window: 05:30–06:30
 
 ### On slide
 - Stage 1 streams Conv1 → ReLU → Pool1 into Pool1 RAM: 4,175 standalone service cycles. Stage 2 streams Conv2 → ReLU → Pool2 into Pool2 RAM: approximately 4,111 total data-ready service cycles, with 1,368 cycles remaining after Stage 1 ends. Stage 3 runs Conv3 → FC1 → FC2 sequentially: 3,600 cycles.
@@ -119,8 +209,8 @@ LeNet has three physical pipeline stages. The first streams Conv1 through ReLU a
 - Development first-result accounting: 4,175 + 1,368 exposed Stage 2 + 3,600 + 5 control = 9,148 cycles; the submission counter gives 9,149. The selected design's Stage 2 no-producer-stall service is approximately 4,111 cycles, derived from its row-chunk schedule. Subtracting 1,368 exposed cycles gives approximately 2,743 hidden cycles. This is not a direct measured standalone Stage 2 busy interval.
 - This three-stage balance argument is for the selected configuration, not an exhaustive partition sweep.
 
-## 06 — LeNet · Line buffers feed sliding windows
-Duration: 35 seconds | Window: 02:50–03:25
+## 10 — LeNet · Line buffers feed sliding windows
+Duration: 35 seconds | Window: 06:30–07:05
 
 ### On slide
 - Adjacent stride-one 5×5 windows share 20 of 25 spatial positions.
@@ -140,8 +230,8 @@ Follow the path across the top: prefetch packed RAM words into a FIFO, assemble 
 - `../system_verilog/LENET_BENCHMARK.md` — Priority 3 design, cycle model and activation-memory traffic
 - `../system_verilog/rtl/conv_line_buffer.sv`
 
-## 07 — LeNet · Why wide words wasted BRAM
-Duration: 40 seconds | Window: 03:25–04:05
+## 11 — LeNet · Why wide words wasted BRAM
+Duration: 40 seconds | Window: 07:05–07:45
 
 ### On slide
 - **The clue:** Conv2 biases store only **64 bytes**, yet use **4 BRAM tiles**.
@@ -175,8 +265,8 @@ BRAM was the bottleneck, so we checked utilization by memory instance. Conv2's b
 - Total LUTs: 20,911 → 21,532 → 19,737. The initial mapping costs 621 LUTs; combined mapping and packing saves 1,174 overall. Do not attribute the net saving solely to LUTRAM inference.
 - `../system_verilog/README_LENET_STREAMING.md` — historical memory-policy comparison and exact 30-tile decomposition. Later Conv3 weight BRAM 14.5 → 11, plus a 0.5-tile third slot, takes total 21.5 → 18.5. This later step is separate from the three-row table.
 
-## 08 — LeNet · Parallel MAC computation
-Duration: 75 seconds | Window: 04:05–05:20
+## 12 — LeNet · Parallel MAC computation
+Duration: 75 seconds | Window: 07:45–09:00
 
 ### On slide
 - A convolution can be read logically as A (output-position patches, M×K) × B (weights, K×N) = C (outputs, M×N). Patches are streamed by the RTL; no materialized im2col matrix is claimed.
@@ -216,8 +306,8 @@ Parameter-tuning evidence (covered verbally on this slide):
 - `../system_verilog/rtl/convLayer.sv` — row chunks = ceil(KERNEL × IN_C / K_PAR). Chunks do not cross kernel rows; final partial chunks are zero-padded.
 - `../system_verilog/LENET_BENCHMARK.md` — retained background: counter-only changes leave P8 at 59,510 cycles; K_PAR=5 gives 15,033 before later layer-pipeline work.
 
-## 09 — LeNet · Match lanes to each layer
-Duration: 25 seconds | Window: 05:20–05:45
+## 13 — LeNet · Match lanes to each layer
+Duration: 25 seconds | Window: 09:00–09:25
 
 ### On slide
 - Global P=8 can leave arithmetic lanes idle in layers with fewer outputs or an awkward final group.
@@ -235,8 +325,8 @@ Output-lane width is separate from K_PAR. With global P8, Conv1 has six outputs,
 - `../system_verilog/rtl/lenet.sv` — layer-local Conv1 and FC2 lane/group calculations and module instantiations.
 - `../system_verilog/LENET_BENCHMARK.md` — Priorities 4 + 5 were benchmarked together; P8 lane counts 8→6 for Conv1 and 8→5 for FC2; group count and cycles unchanged by layer-local widths. The reported −1,430 LUT and −5.5 BRAM for that revision also include fused pooling and must not be attributed solely to lane narrowing.
 
-## 10 — LeNet · Two ideas that did not pay off
-Duration: 30 seconds | Window: 05:45–06:15
+## 14 — LeNet · Two ideas that did not pay off
+Duration: 30 seconds | Window: 09:25–09:55
 
 ### On slide
 | Experiment | Observation | Why it did not help |
@@ -259,8 +349,8 @@ Two ideas did not pay off. The systolic Conv2 tile added fill, drain, and collec
 - `../Lenet_Optimizations.md` — Priority 8 (removed bitmap scheduler)
 - `../ideas.md` — separately notes that `matmul_v2` zero skip was removed after worse synthesis results; that is a different experiment from LeNet's all-zero-chunk scheduler and supplies no LeNet sparse-throughput percentage.
 
-## 11 — LeNet · The optimization journey
-Duration: 35 seconds | Window: 06:15–06:50
+## 15 — LeNet · The optimization journey
+Duration: 35 seconds | Window: 09:55–10:30
 
 ### On slide
 Two aligned graphs share the six optimization milestones: teal bars show projected whole-chip throughput; an amber line shows BRAM tiles per copy. Throughput is a **whole-chip resource bound at each row's post-synthesis estimated clock**, not measured board throughput.
@@ -293,8 +383,8 @@ Read the graphs together: teal is projected whole-chip throughput; amber is BRAM
 - `../system_verilog/README_LENET_STREAMING.md` — deterministic compact-memory row and current trained result
 - `../system_verilog/README_AUDIO_STREAMING.md` — trained LeNet synthesis (only its LeNet section)
 
-## 12 — Audio · DS-CNN-S on Speech Commands
-Duration: 35 seconds | Window: 06:50–07:25
+## 16 — Audio · DS-CNN-S on Speech Commands
+Duration: 35 seconds | Window: 10:30–11:05
 
 ### On slide
 - Select DS-CNN-S from Zhang et al., *Hello Edge: Keyword Spotting on Microcontrollers*, Table 7 (2017 preprint; revised 2018).
@@ -315,8 +405,8 @@ For audio we selected DS-CNN-S from the Hello Edge paper. Speech Commands suppli
 - `../system_verilog/AUDIO_README.md` — active model, local implementation and measured results
 - `../system_verilog/mem/audio/dscnn_s/metrics.json`
 
-## 13 — Audio · Depthwise + pointwise savings
-Duration: 30 seconds | Window: 07:25–07:55
+## 17 — Audio · Depthwise + pointwise savings
+Duration: 30 seconds | Window: 11:05–11:35
 
 ### On slide
 - Dense 3×3 convolution, 64 input and 64 output channels: 3×3×64×64 = 36,864 weights.
@@ -335,8 +425,8 @@ Depthwise separable convolution splits spatial filtering from channel mixing. A 
 - [Hello Edge §3.5](https://arxiv.org/html/1711.07128) — depthwise/pointwise factorization
 - Parameter and MAC-count ratios are direct arithmetic for the repository model dimensions. Counts exclude biases and normalization; the ratio is not measured RTL speedup.
 
-## 14 — Audio · Reuse within each pipeline stage
-Duration: 35 seconds | Window: 07:55–08:30
+## 18 — Audio · Reuse within each pipeline stage
+Duration: 35 seconds | Window: 11:35–12:10
 
 ### On slide
 - Engine 1: initial convolution, private MAC bank.
@@ -358,8 +448,72 @@ Audio uses three independent engines, each with its own MAC bank. Within an engi
 - `../system_verilog/rtl/audioCNN.sv`
 - `../demo lenet audiocnn.md` — audio engine mapping and MAC timing
 
-## 15 — On to Transformers
-Duration: 10 seconds | Window: 08:30–08:40
+## 19 — LayerNorm
+Duration: 75 seconds | Window: 12:10–13:25
+
+### On slide
+- FSM strip: CALC_MEAN (64-input tree sum, ÷64) → CALC_VAR → CALC_ADDR → RSQRT_WAIT (2 KB ROM) → SCALE_NORM ((d·r ≫ k)·γ + β) → DRAIN_PP (requant → INT8).
+- No sqrt or divide unit: 1/√var from a 1,024-entry ROM, shift trick for variances up to ~16k; ÷64 is a shift.
+- 64 lanes in parallel: one row in ~10 cycles (28 with the read and write).
+- Bit-exact with the integer golden model: unit test 80/80; BERT logits and GPT tokens match.
+| Change | Idea | Result |
+|---|---|---|
+| Skip the ×1 | LN always requantizes with M = 1 | DSP 2,176 → 1,792 |
+| Narrow widths | INT8 in, so x − μ fits 9 bits | DSP 1,792 → 707 (−61%) |
+| One shared unit | 3 copies, never active together | LUT −28%, DSP −128, +0 cycles |
+| Adder trees | 6-level trees + register stage | Shorter critical path, +1 cycle / row |
+
+### Visual
+Editable FSM strip across the top, ROM step outlined in teal; highlights left, optimization table right.
+
+### Speaker notes
+LayerNorm takes each token's 64 values and rescales them to mean zero and variance one, then applies a learned scale and shift. Transformers add each block's output back onto its input, so without this the values drift layer by layer. For us it matters even more, because INT8 has only 256 levels: rows that grow saturate, and rows that shrink lose precision. In hardware the hard parts are the square root and the divide, and we have neither. The divide is by 64, which is just a shift, and one over root-variance comes from a 1,024-entry ROM. Variance can reach about 16 thousand, so for big variances we divide by 4 or 16 before the lookup and shift the answer back. Our hidden width is 64, so a token row has 64 values, and we give each value its own lane: all 64 are normalized at once, and a row takes about 10 cycles. At the start, BERT had three separate LayerNorm copies, and together they used 79 percent of its DSPs. With INT8 inputs, x minus mean always fits in 9 bits, so we cut the 32-bit multipliers to 9 bits: 61 percent fewer DSPs. The three copies also took about half the LUTs but never ran at the same time, so we kept one and shared it: 28 percent fewer LUTs, at zero extra cycles. We come back to that sharing in the transformer section. Every output is still bit-exact.
+
+### Evidence
+- `../arjav_ppt/layernorm_presentation.md` — slide content and backup.
+- `../system_verilog/TRANSFORMER_BENCHMARK.md` (T2, T3, T5 + T10), `../Transformer_Optimizations.md` (T15).
+- `../system_verilog/rtl/layernorm.sv`, `rsqrt_rom.sv`, `ln_row_stage.sv`.
+
+## 20 — Softmax · Six steps in 17 cycles, with a max tree
+Duration: 40 seconds | Window: 13:25–14:05
+
+### On slide
+- 32 lanes in parallel: max → subtract → exp ROM → sum → divide → INT8; 17 cycles per row.
+- No exp unit: 256-entry ROM per lane. No divide operator: exact long-division divider per lane.
+- Output INT8 with 1.0 = 127, straight into the A·V matmul.
+- Max: serial scan 31 compares deep (157 logic levels, ~34 ns) → pairwise tree, 5 levels, own FSM state (+1 cycle). With 13-bit scores, GPT 29 → 62 MHz. Masked lanes never win; ties go to the lower index.
+
+### Visual
+Editable six-step strip (max and divide outlined in teal); serial-chain versus tree diagram on the right.
+
+### Speaker notes
+Softmax turns each row of attention scores into probabilities, using an exponential and a division. Our context is 32 tokens, so each row compares one query with 32 keys and holds 32 scores. We give each score its own lane, so all 32 work in parallel: find the row maximum, subtract it, look up the exponential in a small ROM, add them up, and divide each lane by the sum. A row takes 17 cycles. Range analysis showed the divider only needs 23 by 13 bits, not 48 by 32, which alone halved the softmax LUTs. The first step, the maximum, started as a chain of 31 comparisons, the slowest path on the whole chip. As a tree it is only 5 comparisons deep. Ties go to the lower index, so the result is identical to the scan, and the clock doubled.
+
+### Evidence
+- `../arjav_ppt/softmax_presentation.md` — slide 1 content.
+- `../Transformer_Optimizations.md` (T5, T10); `../system_verilog/rtl/softmax.sv`, `exp_rom.sv`.
+
+## 21 — Softmax · Scale, exp ROM and divider
+Duration: 60 seconds | Window: 14:05–15:05
+
+### On slide
+- Q, K are INT8 Q3.4, so raw = 256·(q·k); logit x = raw / 1024. raw ≫ 10 gives whole numbers only (2.7× per step); raw ≫ 7 = 8x keeps 3 fractional bits (13% per step); ×1/8 baked into ROM[d] = round(127·e^(−d/8)).
+- Subtracting the row max: d = max − s ≥ 0, no overflow, d is the ROM address.
+- Worked example: raw 5120 / 4096 / 3072 / 0 → INT8 84 / 31 / 11 / 1, against float 84.1 / 31.0 / 11.4 / 0.6.
+- Divider: 24 steps in one cycle (65 logic levels, 15.9 ns) → 3 steps per cycle over 8 cycles; GPT 62 → 194 MHz; LUT per softmax 12.4k → 6.9k; FFs +24%; +7 cycles per row; still exact.
+
+### Visual
+Scale explanation and worked-example table on the left; editable divider loop and comparison table on the right.
+
+### Speaker notes
+Q and K are INT8 with four fractional bits, so their dot product comes out 256 times too large. Attention also divides by root d_k, where d_k is the width of one attention head: our hidden width of 64 split over 4 heads gives 16, and the square root of 16 is 4. So the true logit is the raw dot product divided by 1,024. Shifting by 10 would give exactly that, but only as a whole number, and one step in the exponent is a factor of 2.7. So we shift by 7 and keep three fractional bits; the last factor of one eighth is built into the exponential ROM. Subtracting the row maximum does not change softmax, but makes every exponent e to the minus d, which is at most one, so nothing overflows. In this example the hardware gives 84, 31, 11 and 1, against 84.1, 31, 11.4 and 0.6 in float. The last step is the division that makes the probabilities: each lane divides its own exponential, e_j, by the sum of all 32. That division first did all 24 steps of long division in one cycle and limited the clock. Now each lane has a small stage that does three steps per cycle and reuses it for eight cycles, keeping the remainder in registers: 194 megahertz, with less logic, for seven extra cycles per row. Altogether, each softmax went from 29 thousand LUTs to under 7 thousand and stayed bit-exact. Classifiers skip softmax entirely: the largest logit is also the most probable class, so they only need an argmax.
+
+### Evidence
+- `../arjav_ppt/softmax_presentation.md` — slide 2 content and fixed-point backup.
+- `../Transformer_Optimizations.md` (T12, T12b, T18); `include/*_params.svh` (`SCALE_SHIFT`).
+
+## 22 — On to Transformers
+Duration: 10 seconds | Window: 15:05–15:15
 
 ### On slide
 - Attention Operation / Masking / Multi-headed / KV Cache
@@ -376,8 +530,8 @@ Now we move on to transformers: BERT and GPT. I will first recap the architectur
 ### Evidence
 - Section transition introducing the transformer models on the following slide.
 
-## 16 — BERT and GPT: models and shared architecture
-Duration: 65 seconds | Window: 08:40–09:45
+## 23 — BERT and GPT: models and shared architecture
+Duration: 65 seconds | Window: 15:15–16:20
 
 ### On slide
 | Configuration | BERT | GPT |
@@ -408,8 +562,8 @@ We started with a compact BERT for SST-2 sentiment classification. The dimension
 - `../system_verilog/python/weight_gen/train_bert.py` and `../system_verilog/python/weight_gen/train_tinystories.py` — datasets and trained tokenizers.
 - [Stanford SST documentation](https://github.com/stanfordnlp/sentiment-treebank) — binary versus five-class sentiment labels. The simpler task is a presentation rationale, not a measured SST-1/SST-2 hardware comparison.
 
-## 17 — 1 · Share hardware when jobs do not overlap
-Duration: 50 seconds | Window: 09:45–10:35
+## 24 — 1 · Share hardware when jobs do not overlap
+Duration: 50 seconds | Window: 16:20–17:10
 
 ### On slide
 - An earlier pre-sharing hierarchy showed three physical LayerNorm instances for embedding, LN1 and LN2. Across two logical layers they run as five non-overlapping calls, so one physical LayerNorm unit can serve them all. The categories group changes by motivation, rather than chronological implementation order.
@@ -427,8 +581,8 @@ The LUT count was higher than we expected for a small model. The hierarchy repor
 - `../Transformer_Optimizations.md` — T15 shared LayerNorm matched BERT/GPT results and five sequential jobs. The documented counts are exactly cycle-identical: BERT 64,060 and GPT 52,087. Its netlist analysis attributes additional variance logic to the parent hierarchy; the displayed hierarchy excerpt alone does not establish the complete LayerNorm cost.
 - `../benchmark_results/transformers_20261031_current/bert/utilization_hierarchical.rpt` and `assets/bert_layernorm_report_excerpt.png` — earlier report and rendered excerpt; distinct from the matched revision.
 
-## 18 — 2 · Parallelize the dominant computation
-Duration: 45 seconds | Window: 10:35–11:20
+## 25 — 2 · Parallelize the dominant computation
+Duration: 45 seconds | Window: 17:10–17:55
 
 ### On slide
 - The FFN occupied **69% of BERT cycles** and **57% of GPT cycles**, yet only about 3% of LUTs. This made it the right place to spend extra arithmetic.
@@ -446,8 +600,8 @@ Area was only one bottleneck. In the simulation waveforms, the FFN occupied long
 - `../system_verilog/demo/TRANSFORMER_OPT_EXPERIMENTS.md`, BERT/GPT flow views — waveforms show long FFN state intervals. These demo traces are different revisions/scopes from the pre-T13 percentage profile; do not assign their durations to that baseline.
 - `../system_verilog/rtl/ffn_core.sv` and `../system_verilog/rtl/packed_row_ram_2r.sv` — implemented two-way reduction and two-read weight storage.
 
-## 19 — 3 · Shorten the critical path
-Duration: 45 seconds | Window: 11:20–12:05
+## 26 — 3 · Shorten the critical path
+Duration: 45 seconds | Window: 17:55–18:40
 
 ### On slide
 - After earlier optimization, one 23÷13-bit softmax divide was the longest single-cycle path. The first timing-closing iterative milestone reused a six-step restoring-divider stage for **four cycles**.
@@ -465,8 +619,8 @@ Cycle profiling tells us where execution time goes; timing reports tell us what 
 - `../system_verilog/TRANSFORMER_BENCHMARK.md` — T12/T12b post-synthesis path, exactness, cycles and separately routed timing.
 - `../Transformer_Optimizations.md` — T12/T12b notes on the iterative divider and four-cycle comparison.
 
-## 20 — 4 · Remove intermediate storage and copying
-Duration: 45 seconds | Window: 12:05–12:50
+## 27 — 4 · Remove intermediate storage and copying
+Duration: 45 seconds | Window: 18:40–19:25
 
 ### On slide
 - Lead example: score groups now feed softmax as matmul produces them, removing four intermediate score RAMs and the reread stage. In its matched six-cycle-divider comparison, BRAM falls **149 → 131** for BERT and **135.5 → 117.5** for GPT: **18 tiles per model**. BERT also saves **603 cycles**; GPT saves **140**.
@@ -483,8 +637,8 @@ Next we looked at movement that did no useful computation. Matmul wrote scores i
 - `../Transformer_Optimizations.md` — T19 direct scores on the same divider setting, T16 direct Kᵀ, T17 packed X matched revisions.
 - `../system_verilog/rtl/attention_core.sv`, `../system_verilog/rtl/matmul_v2.sv` and `../system_verilog/demo/TRANSFORMER_OPT_EXPERIMENTS.md` — implemented path and activation trace.
 
-## 21 — 5 · Skip unnecessary work
-Duration: 55 seconds | Window: 12:50–13:45
+## 28 — 5 · Skip unnecessary work
+Duration: 55 seconds | Window: 19:25–20:20
 
 ### On slide
 - **BERT:** earlier layer computes all rows. The final layer computes only the CLS query and output, retaining every token's K/V context.
@@ -506,8 +660,8 @@ The last category uses what each model actually consumes. BERT’s classifier ne
 - `evidence_snapshot.json` — archived demo metrics; BERT reduction 44.037227% and GPT reduction 91.528%.
 - BERT changes the last-layer flag in a separate build; it is not a runtime mode switch. Its final Q, scores, AV, output projection, FFN and both LayerNorm calls compute row 0; K/V retain all 32 rows. GPT prompt processing fills the cache before generation.
 
-## 22 — Results · Did the optimizations survive place and route?
-Duration: 55 seconds | Window: 13:45–14:40
+## 29 — Results · Did the optimizations survive place and route?
+Duration: 55 seconds | Window: 20:20–21:15
 
 ### On slide
 | Cumulative full-top RTL metric | BERT baseline → final | Reduction | GPT baseline → final | Reduction |
@@ -545,137 +699,47 @@ Finally, the cumulative comparison shows 40.4 percent fewer BERT cycles and 38.0
 - The separate GPT 6 ns target run reached a 6.052 ns timing estimate (WNS −0.052 ns), narrowly missing the tighter constraint; see `../system_verilog/GPT_PLACE_AND_ROUTE.md`, “6 ns target”.
 - Generated GPT IDs 9, 40, 53, 66, 26 match the INT8 Python reference. Correct RTL execution, not predictive accuracy, is the validation objective.
 
-## 23 — What this project demonstrates
-Duration: 20 seconds | Window: 14:40–15:00
+## 30 — Unified top · One accelerator, five models
+Duration: 60 seconds | Window: 21:15–22:15
 
 ### On slide
-- Breadth: five workloads spanning dense, convolutional, and attention-based inference.
-- Method: establish numerical correctness → profile → optimize → recheck.
-- Main gains: reuse data, overlap independent work, remove redundant storage, shorten critical paths.
-- Next: audio timing closure, stronger quantization evaluation, and board-level validation.
-- Closing thought: optimize the bottleneck the measurements reveal.
+- Host sets a 3-bit model_sel, writes the input over one shared 64-bit bus, pulses start; demux + control FSM → five engines → output mux + argmax + cycle counter.
+| Model | model_sel | Cycles | At 100 MHz |
+|---|:---:|---:|---:|
+| MLP | 000 | 29,481 | 0.29 ms |
+| LeNet-5 | 001 | 10,324 | 0.10 ms |
+| DS-CNN-S | 010 | 50,162 | 0.50 ms |
+| BERT | 011 | 58,149 | 0.58 ms |
+| GPT (5 tokens) | 100 | 44,887 | 0.45 ms |
+- All five bit-exact with the Python INT8 reference.
+- Two lane widths (P = 8; transformer P = 16); CNN streaming (LeNet one result every 6,112 cycles); layer reuse and GPT KV cache (5,519 cycles per token).
 
 ### Visual
-Static, editable vector diagram or table; no overlays.
+Editable block diagram on the left; cycles table on the right; three cards along the bottom.
 
 ### Speaker notes
-Across five models, the common method is to check correctness, measure the bottleneck, change the hardware, and recheck. LeNet benefited from overlap and better memory use; audio from its own mapping; transformers from less redundant work and storage. Next come audio timing closure and board validation.
+Instead of five separate designs, we built one accelerator with one interface. The host picks a model with model_sel, writes the input over a shared 8-lane INT8 bus, and pulses start. A small FSM routes the data to that engine, and an output mux returns the logits, the class or GPT's tokens, and a cycle count. All five models are bit-exact with our Python reference, and each finishes in under 0.6 milliseconds at 100 megahertz. Each engine runs at its best width: 8 lanes for the CNNs and MLP, 16 inside the transformers. The two CNNs are pipelined, so the next image goes in before the previous one is out, and results come back in order with an ID. And the transformers reuse one physical block for all their layers, with a KV cache for GPT.
 
 ### Evidence
-- Sources cited throughout slides 1–23.
+- `../arjav_ppt/unified_top_presentation.md` — slide content and backup.
+- `../system_verilog/WRAPPER_README.md` — interface, cycles, CNN streaming.
+- `../system_verilog/TRANSFORMER_BENCHMARK.md` — GPT per-token cycles; `../system_verilog/demo/unified_3model/out/order_*.log` — audio cycles.
 
-## A1 — Accuracy: show the metric and its scope
-Duration: 0 seconds | Window: Appendix / Q&A
+## 31 — Contributions
+Duration: 15 seconds | Window: 22:15–22:30
 
 ### On slide
-| Evaluation | FP32 / training reference | INT8 | Change |
-|---|---:|---:|---:|
-| LeNet software-only pair, MNIST 10,000 | 98.88% | 98.87% | −0.01 pp |
-| BERT software pair, SST-2 dev 872 | 77.87% | 78.56% | +0.69 pp |
-| GPT software pair, 4,096 next-token targets | 43.16% | 38.18% | −4.98 pp |
-| DS-CNN-S test 3,209 | 91.74% fake-quant | 91.27% | −0.47 pp |
-- Deployed LeNet checkpoint: 96.98% on 10,000 MNIST test images; different from the software-only pair above.
-- MLP: no verified dataset-accuracy result located.
-- GPT evaluation split provenance is not recorded; its raw-logit perplexity is not a valid calibrated FP32/INT8 comparison.
+| Member | Work |
+|---|---|
+| Arjav Jain (2024CS10254) | Matmul, MLP (and optimizations), INT8 hardware; LayerNorm, Softmax, Unified top |
+| Harit Mangal (2024CS50497) | LeNet, Audio (CNNs and optimizations) |
+| Krish Jain (2024CS50045) | BERT, GPT (Transformers and optimizations) |
 
 ### Visual
-Static, editable vector diagram or table; no overlays.
+One table.
 
 ### Speaker notes
-This table needs careful reading. The first three rows are paired software evaluations, not full-dataset RTL simulations. A separate LeNet experiment reaches ninety-eight point eight-eight percent in floating point and ninety-eight point eight-seven after quantization. That is only a zero point zero-one percentage-point drop, but that experiment explicitly does not use the HDL memories. The deployed LeNet checkpoint instead scores ninety-six point nine-eight percent. BERT changes from seventy-seven point eight-seven to seventy-eight point five-six on the SST-2 development set; this small increase is an observed result, not evidence that quantization universally improves accuracy. GPT next-token accuracy falls by about five points on four thousand ninety-six targets, and the retained metric file does not establish a held-out split. Audio compares a model already using fake-quantized activations with its integer export, losing about zero point four-seven points. We have no verified MLP dataset accuracy. The retained GPT perplexity calculation lacks the integer-logit scale correction needed for comparison.
+Finally, the split of work. Arjav built the matmul engine, the MLP, the INT8 hardware, LayerNorm, softmax and the unified top. Harit built the CNNs, LeNet and audio, and their optimizations. Krish built the transformers, BERT and GPT, and their optimizations. Thank you.
 
 ### Evidence
-- `../system_verilog/results/analysis/lenet/run/metrics.json`
-- `../system_verilog/results/analysis/lenet/python/train_and_compare_lenet.py` — explicitly software-only
-- `../system_verilog/results/analysis/bert/evaluation/metrics.json`
-- `../system_verilog/results/analysis/gpt/evaluation/metrics.json`
-- `../system_verilog/results/analysis/gpt/python/evaluate_gpt_fp32_int8.py`
-- `../system_verilog/mem/audio/dscnn_s/metrics.json`
-- `../system_verilog/mem/lenet/trained/p8_k5_8_3/metrics.json`
-- `../system_verilog/out/mlp_parallel/results.json`
-
-## A2 — Common interface, workload-specific engines
-Duration: 0 seconds | Window: Appendix / Q&A
-
-### On slide
-- Python preprocessing / ROM export → packed host interface → selected model engine → logits or tokens.
-- Unified wrapper selects among five instantiated accelerators.
-- Shared RTL building blocks: MAC / matmul, requantization, packed RAM / ROM.
-- Default host bus: 64 bits; CNN lanes P=8; transformer lanes independently configured at P=16.
-- CNN ready/valid handshake supports ordered streams and output stalls.
-
-### Visual
-Static, editable vector diagram or table; no overlays.
-
-### Speaker notes
-At the top level, Python handles preprocessing and prepares model memories. The host interface writes packed input words and selects a model. The wrapper contains five accelerator instances and routes control and results to the selected one. Sharing a source module does not mean that all five models execute on one physical compute array; these are distinct instantiated engines. Within each engine we reuse building blocks such as matrix multiplication, requantization, and packed memories. The default host bus is sixty-four bits, carrying eight input bytes, while transformer arithmetic has its own sixteen-lane parameter. For the CNNs, ready and valid signals let inputs and outputs proceed safely even when the host stalls. Result IDs preserve sample ordering.
-
-### Evidence
-- `../system_verilog/WRAPPER_README.md`
-- `../system_verilog/rtl/unified_accelerator_top.sv`
-
-## A3 — Dataset and evaluation details
-Duration: 0 seconds | Window: Appendix / Q&A
-
-### On slide
-- MNIST deployed LeNet: 60,000 train / 10,000 test; 5 epochs, seed 2026.
-- Audio: official V1 file-list partition; sampled 12-class splits 23,172 / 3,221 / 3,209; 25 epochs; checkpoint selected using validation.
-- BERT paired result: all 872 SST-2 dev examples; local compact vocabulary.
-- GPT paired result: 128 sequences / 4,096 next-token targets; retained metrics do not establish the input corpus split.
-- FashionMNIST MLP: architecture present; verified dataset accuracy unavailable.
-
-### Visual
-Static, editable vector diagram or table; no overlays.
-
-### Speaker notes
-Use this slide only if asked about dataset selection or evaluation. The datasets connect each architecture to a concrete task. Audio uses official validation and test file lists, with sampled unknown and silence classes and repository-specific preprocessing. We do not claim to reproduce the reference paper's accuracy. The GPT result is a limited software evaluation whose saved metadata does not identify a held-out split. Keep that limitation explicit. The MLP implementation and synthetic correctness evidence do not establish FashionMNIST classification accuracy.
-
-### Evidence
-- `../system_verilog/mem/lenet/trained/p8_k5_8_3/metrics.json`
-- `../system_verilog/mem/audio/dscnn_s/metrics.json`
-- `../system_verilog/results/analysis/bert/python/evaluate_bert_fp32_int8.py`
-- `../system_verilog/results/analysis/gpt/python/evaluate_gpt_fp32_int8.py`
-
-## A4 — What each kind of evidence proves
-Duration: 0 seconds | Window: Appendix / Q&A
-
-### On slide
-| Evidence | Establishes | Does not establish |
-|---|---|---|
-| Dataset evaluation | Predictive quality for that checkpoint / split | RTL correctness |
-| Integer reference vs RTL | Numerical agreement on checked inputs | Full-dataset accuracy |
-| Cycle trace | Latency, spacing, overlap under stated host schedule | Attainable FPGA clock |
-| Synthesis / routed timing | Resource use / implementation timing | Board power or host throughput |
-- Demo: LeNet 40/40 logits; audio 48/48 logits matched Python for four inputs each.
-- BERT ablations match features / logits; GPT ablations match generated tokens.
-
-### Visual
-Static, editable vector diagram or table; no overlays.
-
-### Speaker notes
-The strongest demonstration compares every output, not only the winning class. The rehearsal reports all forty LeNet logits and all forty-eight audio logits matching the independent Python outputs. The transformer ablations also retain the checked outputs. Those are finite-input checks, so they do not replace dataset evaluation. Separately, cycle traces explain scheduling, and implementation reports support timing. Whole-device replication estimates require additional routing, bandwidth, and host-interface validation before becoming measured board throughput.
-
-### Evidence
-- `../demo lenet audiocnn.md`
-- `../system_verilog/demo/TRANSFORMER_OPT_EXPERIMENTS.md`
-- `../system_verilog/TRANSFORMER_BENCHMARK.md`
-
-## A5 — Reading and reproducing the numbers
-Duration: 0 seconds | Window: Appendix / Q&A
-
-### On slide
-- LeNet architecture / sweep: `system_verilog/README_LENET_STREAMING.md`
-- Active audio model: `system_verilog/AUDIO_README.md`
-- Transformer synthesis / route: `system_verilog/TRANSFORMER_BENCHMARK.md`
-- FP32 / INT8 analysis: `system_verilog/results/analysis/`
-- Submission rehearsal: `demo lenet audiocnn.md`
-- Source inventory and caveats: `presentation/README.md` and `content.md`
-
-### Visual
-Static, editable vector diagram or table; no overlays.
-
-### Speaker notes
-The Markdown draft links every numerical claim to a repository file. Some raw metrics and logs are ignored by Git and may not exist in another checkout. This presentation therefore includes a small evidence snapshot for the paired accuracy results and demo cycle counts. The deck does not rerun training, synthesis, or RTL benchmarks. It consolidates the recorded evidence and identifies revisions rather than treating all historical reports as the current design.
-
-### Evidence
-- All paths above are relative to the repository root.
+- Team record.

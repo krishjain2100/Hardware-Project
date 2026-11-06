@@ -1,6 +1,10 @@
-# COL8085 presentation — draft 4
+# COL861 presentation: NPU Hardware Accelerator
 
-Start with **[slides.pdf](slides.pdf)**. It contains **23 main slides for a 15-minute talk**, followed by five backup slides. All pages are static and self-contained; no PDF animation support is required.
+Start with **[slides.pdf](slides.pdf)**. It has **31 slides (22:30 planned)** and no appendix. All pages are static and self-contained; no PDF animation support is required.
+
+Order: intro (1), workloads (2), INT8 and `post_proc` (3–4), shared matmul engine (5), MLP (6–7), LeNet (8–15), audio (16–18), LayerNorm (19), softmax (20–21), transformers (22–29), unified top (30), contributions (31). Slide numbers mentioned further below are from draft 4.
+
+Build on Windows (MiKTeX): `python prepare_notes.py`, then run `xelatex slides.tex` and `xelatex slides_with_notes.tex` twice each. `local_fonts.tex` points the DejaVu fonts at MiKTeX's `dejavu` package.
 
 ## Files to review and edit
 
@@ -25,7 +29,7 @@ The transformer section now runs from slides 15–22: roadmap, architecture, fou
 
 - 16:9, DejaVu Serif typography, warm white background, dark text, teal highlights, amber for measured costs.
 - Static diagrams and chart pairs. No animation or duplicate overlay pages.
-- 23 main slides total exactly 900 seconds. The timed script is generated from `content.md`; rehearse once and adjust delivery if pointing at diagrams needs more time.
+- 32 main slides total 1,390 seconds (23:10). The timed script is generated from `content.md`; rehearse once and adjust delivery if pointing at diagrams needs more time.
 - Appendix is outside the 15 minutes. No live-demo time or separate Q&A time is included.
 - Names are not invented. Add the presenting team's names to the title slide when ready.
 

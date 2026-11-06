@@ -16,12 +16,12 @@ def tex_escape(text):
 
 
 def main():
-    content = (ROOT / "content.md").read_text()
+    content = (ROOT / "content.md").read_text(encoding="utf-8")
     slides = re.split(r"(?m)^## ", content)[1:]
     note_tex = ["% Generated from content.md by prepare_notes.py.",
                 r"\newcommand{\speakernote}[1]{\csname speakernote#1\endcsname}"]
-    rehearsal = ["# Speaker notes — 15-minute rehearsal", "",
-                 "23 timed slides, 900 seconds total. Appendix is outside the clock.",
+    rehearsal = ["# Speaker notes — rehearsal", "",
+                 "31 timed slides, 1,350 seconds (22:30) total.",
                  "The script leaves room to point to diagrams and pause between ideas.", ""]
     schedule = ["| Slide | Duration | Window |", "|---|---:|---|"]
     total = 0
@@ -41,10 +41,10 @@ def main():
                         + r"\par\medskip\footnotesize " + tex_escape(notes) + "}}")
         rehearsal.extend([f"## {title}", "", f"**{seconds} seconds · {window}**", "", notes, ""])
         schedule.append(f"| {title} | {seconds}s | {window} |")
-    assert total == 900, f"Expected 15 minutes, found {total} seconds"
-    assert len(slides) == 28, f"Expected 23 main + 5 appendix, found {len(slides)}"
-    (ROOT / "notes.tex").write_text("\n".join(note_tex) + "\n")
-    (ROOT / "speaker_notes.md").write_text("\n".join(rehearsal[:5] + [""] + schedule + [""] + rehearsal[5:]))
+    assert total == 1350, f"Expected 22:30, found {total} seconds"
+    assert len(slides) == 31, f"Expected 31 slides, found {len(slides)}"
+    (ROOT / "notes.tex").write_text("\n".join(note_tex) + "\n", encoding="utf-8")
+    (ROOT / "speaker_notes.md").write_text("\n".join(rehearsal[:5] + [""] + schedule + [""] + rehearsal[5:]), encoding="utf-8")
     print(f"Generated {len(slides)} notes; main talk {total}s, {talk_words} spoken words.")
 
 
