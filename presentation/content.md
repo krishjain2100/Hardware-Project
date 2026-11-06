@@ -413,7 +413,7 @@ Duration: 50 seconds | Window: 09:45–10:35
 
 ### On slide
 - An earlier pre-sharing hierarchy showed three physical LayerNorm instances for embedding, LN1 and LN2. Across two logical layers they run as five non-overlapping calls, so one physical LayerNorm unit can serve them all. The categories group changes by motivation, rather than chronological implementation order.
-- Matched sharing revision: BERT LUTs **109,922 → 79,191 (−28.0%)**, DSPs **640 → 512**, cycles **64,060 unchanged**; GPT LUTs **107,205 → 76,135 (−29.0%)**, cycles unchanged.
+- Matched sharing revision: BERT LUTs **109,922 → 79,191 (−28.0%)**, DSPs **640 → 512 (−20.0%)**, cycles **64,060 unchanged**; GPT LUTs **107,205 → 76,135 (−29.0%)**, DSPs **448 → 320 (−28.6%)**, cycles unchanged. Include both models' DSPs as rows in the resource table.
 - Matched FFs: BERT **38,474 → 31,959 (−16.9%)**; GPT **39,552 → 33,068 (−16.4%)**, reflecting removal of duplicated register state.
 - The displayed report is an earlier pre-sharing snapshot (111,310 top-level LUTs), not the 109,922-LUT before row of the matched revision.
 

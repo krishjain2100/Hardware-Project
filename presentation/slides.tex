@@ -740,6 +740,7 @@ Output logits & CLS $\to$ 2 & 512 vocab scores\\\bottomrule
 % 17 — 09:45–10:35
 \begin{frame}[t]{1 · Share hardware when jobs do not overlap}
 \fontsize{7.8}{9.5}\selectfont\setlength{\parskip}{1pt}
+\vspace*{-4mm}
 \begin{columns}[T,onlytextwidth]
 \column{.49\textwidth}
 \eyebrow{Hardware reuse}
@@ -753,10 +754,11 @@ Non-overlapping jobs share one unit, with selected inputs and parameters.\par
 BERT LUTs & 109,922 & 79,191 & \textcolor{Teal}{−28.0\%}\\
 GPT LUTs & 107,205 & 76,135 & \textcolor{Teal}{−29.0\%}\\
 BERT FFs & 38,474 & 31,959 & \textcolor{Teal}{−16.9\%}\\
-GPT FFs & 39,552 & 33,068 & \textcolor{Teal}{−16.4\%}\\\bottomrule
+GPT FFs & 39,552 & 33,068 & \textcolor{Teal}{−16.4\%}\\
+BERT DSPs & 640 & 512 & \textcolor{Teal}{−20.0\%}\\
+GPT DSPs & 448 & 320 & \textcolor{Teal}{−28.6\%}\\\bottomrule
 \end{tabularx}\par}
 \vspace{1mm}
-BERT DSPs: 640 → 512.\par
 Matched cycles: unchanged in both models.
 \column{.47\textwidth}
 \eyebrow{One shared unit / five sequential calls}
