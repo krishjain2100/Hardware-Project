@@ -1,6 +1,8 @@
 # COL861 presentation: NPU Hardware Accelerator
 
-Start with **[slides.pdf](slides.pdf)**. It has **31 slides (22:30 planned)** and no appendix. All pages are static and self-contained; no PDF animation support is required.
+Start with **[slides.pdf](slides.pdf)**. Content slides throughout the deck use progressive reveals; title and section-divider slides remain single views. Each reveal is a separate PDF page, so ordinary PDF viewers work without animation support. The live preview groups these pages under their original slide number and shows the current reveal step.
+
+In the live preview, press **Right Arrow / Space** or click the slide to reveal the next part; **Left Arrow** goes back one step. The slide-number field jumps to the first step of a slide. Two-column slides introduce the left column before the right; stacked layouts introduce the main diagram before the supporting table or chart. Substantial lower evidence can have a third step. Footers and brief takeaways appear with the related content, never as a separate step. Already visible content stays in place.
 
 Order: intro (1), workloads (2), INT8 and `post_proc` (3–4), shared matmul engine (5), MLP (6–7), LeNet (8–15), audio (16–18), LayerNorm (19), softmax (20–21), transformers (22–29), unified top (30), contributions (31). Slide numbers mentioned further below are from draft 4.
 

@@ -23,35 +23,51 @@
   <strong>Hardware project</strong>
   <span id="status" role="status">Building presentation…</span>
   <a id="log" href="/build.log" target="_blank" hidden>Build log</a>
-  <button id="prev" aria-label="Previous slide">←</button>
+  <button id="prev" aria-label="Previous reveal or slide">←</button>
   <label>Slide <input id="page" type="number" min="1" value="1"></label>
   <span id="count">/ —</span>
-  <button id="next" aria-label="Next slide">→</button>
+  <span id="step" aria-live="polite"></span>
+  <button id="next" aria-label="Next reveal or slide">→</button>
   <button id="full">Full screen</button>
   <a id="pdf" target="_blank" hidden>PDF</a>
   <a id="notes" target="_blank" hidden>With notes</a>
 </header>
 <main><img id="slide" alt="Presentation slide" hidden></main>
-<footer>Changes appear automatically · Use ← → to navigate</footer>
+<footer>Changes appear automatically · Use ← →, Space, or click the slide to reveal the next part</footer>
 <script>
-  let page = Number(location.hash.slice(1)) || 1, pages = 0, revision = '';
+  const initial = location.hash.slice(1).split('.').map(Number);
+  let page = 1, pages = 0, revision = '', frames = [];
+  let slideNumber = initial[0] || 1, reveal = initial[1] || 1;
   const el = id => document.getElementById(id);
   function show(number) {
+    if (!frames.length) return;
     page = Math.max(1, Math.min(pages || 1, Math.trunc(Number(number)) || 1));
-    el('page').value = page;
-    el('page').max = pages || 1;
+    slideNumber = frames.findIndex(([start, end]) => page >= start && page <= end) + 1;
+    const [start, end] = frames[slideNumber - 1];
+    reveal = page - start + 1;
+    el('page').value = slideNumber;
+    el('page').max = frames.length;
+    el('count').textContent = '/ ' + frames.length;
+    el('step').textContent = end > start ? 'Step ' + reveal + ' / ' + (end - start + 1) : '';
     el('prev').disabled = page <= 1;
     el('next').disabled = page >= pages;
-    history.replaceState(null, '', '#' + page);
+    history.replaceState(null, '', '#' + slideNumber + '.' + reveal);
     if (revision) {
       el('slide').src = '/' + revision + '/' + page + '.png';
-      el('slide').alt = 'Presentation slide ' + page;
+      el('slide').alt = 'Presentation slide ' + slideNumber + ', step ' + reveal;
       el('slide').hidden = false;
     }
   }
+  function goToSlide(number, step = 1) {
+    if (!frames.length) return;
+    const index = Math.max(1, Math.min(frames.length, Math.trunc(Number(number)) || 1)) - 1;
+    const [start, end] = frames[index];
+    show(Math.min(end, start + Math.max(1, step) - 1));
+  }
   el('prev').onclick = () => show(page - 1);
   el('next').onclick = () => show(page + 1);
-  el('page').onchange = event => show(event.target.value);
+  el('slide').onclick = () => show(page + 1);
+  el('page').onchange = event => goToSlide(event.target.value);
   el('full').onclick = () => document.fullscreenElement
     ? document.exitFullscreen() : document.documentElement.requestFullscreen();
   document.addEventListener('keydown', event => {
@@ -69,11 +85,11 @@
       el('log').hidden = state.phase !== 'error';
       if (state.revision && state.revision !== revision) {
         revision = state.revision; pages = state.pages;
-        el('count').textContent = '/ ' + pages;
+        frames = state.frames?.length ? state.frames : Array.from({length: pages}, (_, i) => [i + 1, i + 1]);
         for (const [id, file] of [['pdf', 'slides.pdf'], ['notes', 'slides_with_notes.pdf']]) {
           el(id).href = '/' + revision + '/' + file; el(id).hidden = false;
         }
-        show(page);
+        goToSlide(slideNumber, reveal);
       }
     } catch (_) { el('status').textContent = 'Preview disconnected · reconnecting…'; }
     setTimeout(poll, 1000);

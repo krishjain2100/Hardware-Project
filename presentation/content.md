@@ -732,14 +732,14 @@ Duration: 15 seconds | Window: 22:15–22:30
 | Member | Work |
 |---|---|
 | Arjav Jain (2024CS10254) | Matmul, MLP (and optimizations), INT8 hardware; LayerNorm, Softmax, Unified top |
-| Harit Mangal (2024CS50497) | LeNet, Audio (CNNs and optimizations) |
+| Harit Mangal (2024CS50497) | LeNet and AudioCNN: complete RTL implementation, architectural and performance optimizations, verification, and benchmarking |
 | Krish Jain (2024CS50045) | BERT, GPT (Transformers and optimizations) |
 
 ### Visual
 One table.
 
 ### Speaker notes
-Finally, the split of work. Arjav built the matmul engine, the MLP, the INT8 hardware, LayerNorm, softmax and the unified top. Harit built the CNNs, LeNet and audio, and their optimizations. Krish built the transformers, BERT and GPT, and their optimizations. Thank you.
+Finally, the split of work. Arjav built the matmul engine, the MLP, the INT8 hardware, LayerNorm, softmax and the unified top. Harit handled complete RTL implementation, architectural and performance optimizations, verification, and benchmarking for LeNet and AudioCNN. Krish built the transformers, BERT and GPT, and their optimizations. Thank you.
 
 ### Evidence
 - Team record.

@@ -225,4 +225,4 @@ Instead of five separate designs, we built one accelerator with one interface. T
 
 **15 seconds · 22:15–22:30**
 
-Finally, the split of work. Arjav built the matmul engine, the MLP, the INT8 hardware, LayerNorm, softmax and the unified top. Harit built the CNNs, LeNet and audio, and their optimizations. Krish built the transformers, BERT and GPT, and their optimizations. Thank you.
+Finally, the split of work. Arjav built the matmul engine, the MLP, the INT8 hardware, LayerNorm, softmax and the unified top. Harit handled complete RTL implementation, architectural and performance optimizations, verification, and benchmarking for LeNet and AudioCNN. Krish built the transformers, BERT and GPT, and their optimizations. Thank you.

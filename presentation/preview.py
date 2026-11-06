@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,7 +15,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".preview"
 PUBLIC = CACHE / "public"
-STATE = {"phase": "building", "revision": "", "pages": 0}
+STATE = {"phase": "building", "revision": "", "pages": 0, "frames": []}
 LOCK = threading.Lock()
 
 
@@ -57,6 +58,13 @@ def build():
                 result = subprocess.run([str(renderer), str(stage / "slides.pdf"),
                                          str(destination)], stdout=subprocess.PIPE,
                                         stderr=stream, text=True, check=True)
+                pages = int(result.stdout.strip())
+                frames = [[int(start), int(end)] for start, end in re.findall(
+                    r"\\beamer@framepages\s*\{(\d+)\}\{(\d+)\}",
+                    (stage / "slides.nav").read_text())]
+                if not frames or [p for start, end in frames for p in range(start, end + 1)] != list(range(1, pages + 1)):
+                    raise ValueError("Slide/reveal mapping does not match the rendered PDF")
+                (destination / "frames.json").write_text(json.dumps(frames))
                 for name in ("slides.pdf", "slides_with_notes.pdf"):
                     shutil.copy2(stage / name, destination / name)
                     pending = ROOT / (".preview-" + name)
@@ -64,8 +72,8 @@ def build():
                     os.replace(pending, ROOT / name)
                 for name in ("notes.tex", "speaker_notes.md"):
                     shutil.copy2(stage / name, ROOT / name)
-                update(phase="ready", revision=revision, pages=int(result.stdout.strip()))
-                print(f"Preview updated: {STATE['pages']} slides", flush=True)
+                update(phase="ready", revision=revision, pages=pages, frames=frames)
+                print(f"Preview updated: {len(frames)} slides / {pages} reveal pages", flush=True)
     except Exception as error:
         with log.open("a") as stream:
             stream.write(f"\n{error}\n")

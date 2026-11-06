@@ -12,7 +12,7 @@ elif [[ -x /tmp/hardware-presentation-tools/tectonic ]]; then
 fi
 if [[ -n "${tex_compiler:-}" ]]; then
     export XDG_CACHE_HOME="${XDG_CACHE_HOME:-/tmp/hardware-presentation-tools/cache}"
-    "$tex_compiler" --keep-logs slides.tex
+    "$tex_compiler" --keep-logs --keep-intermediates slides.tex
     "$tex_compiler" --keep-logs slides_with_notes.tex
 elif command -v xelatex >/dev/null 2>&1; then
     for deck in slides slides_with_notes; do

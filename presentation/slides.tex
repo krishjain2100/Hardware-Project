@@ -99,18 +99,18 @@
 
 \begin{frame}[plain]
 \vspace{3mm}\eyebrow{COL861 hardware project / five workloads}
-\vspace{3mm}{\fontsize{27}{31}\selectfont\bfseries From models to efficient RTL\par}
+\vspace{3mm}{\fontsize{24}{29}\selectfont\bfseries From models to efficient RTL\par}
 \vspace{2mm}\large Five supported workloads, from model choice to hardware optimization.
 \vspace{3mm}\small
 \begin{tabularx}{\linewidth}{@{}L{29mm}L{43mm}X@{}}
 \toprule\textbf{Model} & \textbf{Dataset} & \textbf{Task}\\\midrule
 MLP & FashionMNIST & Clothing classification\\
-LeNet & MNIST & Handwritten digits\\
-DS-CNN-S / AudioCNN & Speech Commands V1 & 10 commands + unknown + silence\\
-Small BERT & SST-2 & Sentiment classification\\
-Small GPT & TinyStories & Next-token prediction\\\bottomrule
+\leavevmode\uncover<2->{LeNet} & \leavevmode\uncover<2->{MNIST} & \leavevmode\uncover<2->{Handwritten digits}\\
+\leavevmode\uncover<2->{DS-CNN-S / AudioCNN} & \leavevmode\uncover<2->{Speech Commands V1} & \leavevmode\uncover<2->{10 commands + unknown + silence}\\
+\leavevmode\uncover<3->{Small BERT} & \leavevmode\uncover<3->{SST-2} & \leavevmode\uncover<3->{Sentiment classification}\\
+\leavevmode\uncover<3->{Small GPT} & \leavevmode\uncover<3->{TinyStories} & \leavevmode\uncover<3->{Next-token prediction}\\\bottomrule
 \end{tabularx}\par
-\vfill\smallnote{Hand-written SystemVerilog\quad /\quad INT8 inference\quad /\quad FPGA design}
+\vfill\begin{uncoverenv}<3->\smallnote{Hand-written SystemVerilog\quad /\quad INT8 inference\quad /\quad FPGA design}\end{uncoverenv}
 \speakernote{02}
 \end{frame}
 
@@ -148,6 +148,7 @@ Inputs, softmax, LayerNorm & Final logits\\\bottomrule
 \vspace{2mm}
 \textbf{INT8:} 4$\times$ less memory than FP32; small multipliers.\par
 \column{.51\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{post\_proc / INT32 $\to$ INT8}
 \vspace{1mm}
 \begin{beamercolorbox}[sep=1.6mm,wd=\linewidth,center]{block body}
@@ -159,6 +160,7 @@ $y=\operatorname{clamp}\big((\mathit{acc}\cdot M+2^{s-1})\gg s,\;-128,\;127\big)
 \textbf{Round, then saturate.} Large values clamp at 127 instead of wrapping.\par
 \vspace{1.2mm}
 \textbf{16 lanes, pipelined.} 16 values per cycle: keeps up with the matmul.\par
+\end{uncoverenv}
 \end{columns}
 \speakernote{03}
 \end{frame}
@@ -185,12 +187,14 @@ BERT & 77.64\% & \textcolor{Teal}{77.29\%} & 15 / 872\\\bottomrule
 {\color{FigOrange}\rule{1.8mm}{1.8mm}}\ \textbf{INT8:} true vs predicted\par
 {\color{FigGreen}\rule{1.8mm}{1.8mm}}\ \textbf{FP32 vs INT8:} off the diagonal = answer changed\par
 \column{.55\textwidth}
+\begin{uncoverenv}<2->
 {\centering
 \includegraphics[height=20mm]{assets/int8_mlp_confusion.png}\par
 \vspace{.8mm}
 \includegraphics[height=20mm]{assets/int8_lenet_confusion.png}\par
 \vspace{.8mm}
 \includegraphics[height=20mm]{assets/int8_bert_confusion.png}\par}
+\end{uncoverenv}
 \end{columns}
 \speakernote{04}
 \end{frame}
@@ -223,6 +227,7 @@ BERT & 77.64\% & \textcolor{Teal}{77.29\%} & 15 / 872\\\bottomrule
 \vspace{1mm}
 \textbf{Output stationary:} each output's partial sum stays in its lane's accumulator for all $K$ steps; only finished outputs leave the array.\par
 \column{.41\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{Whole LeNet / sweep of P}
 \vspace{1mm}
 {\fontsize{7.8}{9.6}\selectfont\renewcommand{\arraystretch}{1.1}\setlength{\tabcolsep}{3.5pt}
@@ -239,6 +244,7 @@ BERT & 77.64\% & \textcolor{Teal}{77.29\%} & 15 / 872\\\bottomrule
 DSPs grow linearly with P. Speedup flattens after 16: layers with 6--10 outputs cannot fill the lanes.\par
 \vspace{2mm}
 {\color{Teal}\bfseries 16 $\to$ 32 lanes: 4.8\% fewer cycles for 2$\times$ the DSPs. We chose P = 16.\par}
+\end{uncoverenv}
 \end{columns}
 \speakernote{05}
 \end{frame}
@@ -279,6 +285,7 @@ Classifies a 28$\times$28 clothing image into 10 classes. 3 dense layers, \textb
 \vspace{1mm}
 The hardware matches the INT8 model bit for bit.\par
 \column{.51\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{How the hardware does it}
 \vspace{.5mm}
 \textbf{Chained layers.} Each layer writes into the next layer's input RAM; nothing goes back to the host.\par
@@ -288,6 +295,7 @@ The hardware matches the INT8 model bit for bit.\par
 \textbf{Free ReLU.} Requant clamps to 0..127.\par
 \vspace{1.2mm}
 \textbf{Streaming argmax.} Class ready as the last logit is written.\par
+\end{uncoverenv}
 \end{columns}
 \speakernote{06}
 \end{frame}
@@ -316,6 +324,7 @@ The hardware matches the INT8 model bit for bit.\par
 \textcolor{Teal}{\textbf{16}} & \textcolor{Teal}{\textbf{14,759}} & \textcolor{Teal}{\textbf{0.15 ms}} & \textcolor{Teal}{\textbf{4.0$\times$}}\\\bottomrule
 \end{tabularx}\par}
 \column{.49\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{Why it scales perfectly}
 \vspace{.5mm}
 One input vector, so \textbf{every weight is used once} per image. Each cycle reads one packed row of P weights and does P MACs.\par
@@ -333,6 +342,7 @@ FC1 & 200,704 & 12,544 & \textcolor{Teal}{85\%}\\
 FC2 & 32,768 & 2,048 & 14\%\\
 FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 \end{tabularx}\par}
+\end{uncoverenv}
 \end{columns}
 \speakernote{07}
 \end{frame}
@@ -376,6 +386,7 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 \foreach \x/\label in {.5/32$^2\!\times$1,2.4/28$^2\!\times$6,4/14$^2\!\times$6,5.5/10$^2\!\times$16,6.95/5$^2\!\times$16,8.25/120,9.5/84,11.1/10}{\node[font=\scriptsize] at (\x,.15) {\label};}
 \node[font=\scriptsize,text=Muted] at (5.7,-.35) {5$\times$5 convolutions\qquad 2$\times$2 max pooling\qquad ReLU after convs and FC1};
 \end{tikzpicture}\par
+\begin{uncoverenv}<2->
 \vspace{5mm}\centering
 \eyebrow{Paired software quantization / 10,000 test digits}
 \vspace{1mm}
@@ -385,6 +396,7 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 \textbf{FP32 accuracy} & \textbf{INT8 accuracy} & \textbf{Change}\\\midrule
 98.88\% & \textcolor{Teal}{98.87\%} & −0.01 percentage points\\\bottomrule
 \end{tabular}\par}
+\end{uncoverenv}
 \speakernote{09}
 \end{frame}
 
@@ -409,6 +421,7 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 \node[font=\fontsize{7.3}{9}\selectfont,text=Teal,anchor=north,inner sep=1pt] at ([yshift=-.6mm]s2cycles.south) {1,368 cycles after Stage 1 ends};
 \node[font=\scriptsize\bfseries,text=Muted,anchor=north] at ([yshift=-1.5mm]c.south) {3,600 cycles};
 \end{tikzpicture}\par}
+\begin{uncoverenv}<2->
 \vspace{4mm}
 {\centering\eyebrow{Within one image / overlapping computation}
 \vspace{1mm}
@@ -427,6 +440,7 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 \node[font=\fontsize{8.5}{10.5}\selectfont\bfseries,text=Amber,anchor=north] at (6.45,-.17) {$\approx$2,743 cycles overlapped};
 \end{tikzpicture}\par}
 \source{Stage 2 is a schedule-derived data-ready service estimate; hidden work is approximate.}
+\end{uncoverenv}
 \speakernote{10}
 \end{frame}
 
@@ -462,6 +476,7 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 \node[font=\scriptsize,align=center] at (3,-1.3) {Adjacent 5×5 windows\\share 20 / 25 positions};
 \end{tikzpicture}\par}
 \column{.56\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{Keep data close to the MACs}
 \vspace{2mm}
 {\fontsize{8.3}{10.5}\selectfont
@@ -472,6 +487,7 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 {\fontsize{11}{13}\selectfont\bfseries 22,240 $\to$ 374}\quad{\fontsize{8.3}{10.5}\selectfont packed reads/image}\par
 \vspace{1mm}
 {\color{Teal}\fontsize{8.3}{10.5}\selectfont ≈59× fewer reads}\par
+\end{uncoverenv}
 \end{columns}
 \source{LeNet benchmark, Priority 3. Horizontal advance consumes one new raster pixel; row wrap requires extra shifts.}
 \speakernote{11}
@@ -488,6 +504,7 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 \vspace{2mm}
 \includegraphics[width=\linewidth]{assets/lenet_memory_report_excerpt.png}\par
 \column{.44\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{Why 64 bytes occupied four blocks}
 \vspace{1mm}
 {\centering\begin{tikzpicture}[x=1cm,y=.7cm]
@@ -503,7 +520,9 @@ FC3 (10 of 16 lanes) & 1,280 & 128 & 1\%\\\bottomrule
 }
 \node[font=\fontsize{7}{8.5}\selectfont,text=Teal] at (2.65,-.23) {Only two logical rows are needed};
 \end{tikzpicture}\par}
+\end{uncoverenv}
 \end{columns}
+\begin{uncoverenv}<3->
 \vspace{2mm}
 \eyebrow{Change the mapping / check the synthesis result}
 {\fontsize{7.6}{9.2}\selectfont\renewcommand{\arraystretch}{1.1}\setlength{\tabcolsep}{4pt}
@@ -521,6 +540,7 @@ Small weight ROMs → LUTs; pack image slots & \textcolor{Teal}{21.5} & 19,737 &
 Result interval: \textbf{4,176 cycles throughout}. Later Conv3 narrowing + third slot: \textbf{18.5 tiles}.\par}
 \vspace{2mm}
 {\centering\includegraphics[width=.94\linewidth]{assets/lenet_shallow_memory_message.png}\par}
+\end{uncoverenv}
 \speakernote{12}
 \end{frame}
 
@@ -558,6 +578,7 @@ Result interval: \textbf{4,176 cycles throughout}. Later Conv3 narrowing + third
 \node[font=\scriptsize] at (10.25,.12) {100 $\times$ 16};
 \end{tikzpicture}\par}
 \vspace{1mm}
+\begin{uncoverenv}<2->
 {\fontsize{7.8}{9.5}\selectfont\renewcommand{\arraystretch}{1.08}
 \begin{tabularx}{\linewidth}{@{}L{22mm}XXX@{}}
 \toprule\textbf{LeNet layer} & \textbf{A / patches} & \textbf{B / weights} & \textbf{C / outputs}\\\midrule
@@ -576,6 +597,7 @@ Conv3 & 1 $\times$ 400 & 400 $\times$ 120 & 1 $\times$ 120\\\bottomrule
 \node[font=\fontsize{9}{11}\selectfont,text=Teal,inner sep=1pt] at (3.65,0) {\textbf{3.96×} speedup};
 \end{tikzpicture}\par}
 \source{Logical im2col view of LeNet convolutions; matmul_v2 originally used K_PAR=1.}
+\end{uncoverenv}
 \speakernote{13}
 \end{frame}
 
@@ -599,6 +621,7 @@ Conv3 & 1 $\times$ 400 & 400 $\times$ 120 & 1 $\times$ 120\\\bottomrule
 \draw[arr] (6.85,3.17)--(7.65,3.17);
 \node[anchor=west,font=\fontsize{8.3}{10.5}\selectfont\bfseries,text=Ink] at (10.7,3.17) {1 group → 1};
 
+\uncover<2->{%
 \draw[Rule,line width=.5pt] (0,2.55)--(12.6,2.55);
 \node[anchor=west,font=\fontsize{8.3}{10.5}\selectfont\bfseries,text=Ink] at (0,2.05) {FC2 / 10 outputs};
 \node[anchor=west,font=\scriptsize\bfseries,text=Muted] at (3.6,2.05) {GLOBAL / 8 LANES};
@@ -615,9 +638,10 @@ Conv3 & 1 $\times$ 400 & 400 $\times$ 120 & 1 $\times$ 120\\\bottomrule
 \draw[arr] (6.85,1.37)--(7.65,1.37);
 \node[anchor=west,font=\fontsize{8.3}{10.5}\selectfont\bfseries,text=Ink] at (10.7,1.37) {2 groups → 2};
 \node[anchor=west,font=\scriptsize,text=Muted] at (3.6,.48) {Teal = useful lane\quad Amber = idle lane};
+}
 \end{tikzpicture}\par
 \vspace{3mm}
-\textbf{Same output-group schedule.} Fewer MAC lanes and narrower weight / bias words.\par
+\uncover<2->{\textbf{Same output-group schedule.} Fewer MAC lanes and narrower weight / bias words.\par}
 \end{minipage}
 \speakernote{14}
 \end{frame}
@@ -642,6 +666,7 @@ Tile setup and output collection outweighed the gain for this small convolution.
 \path[use as bounding box] (-2.9,0) rectangle (2.9,2.2);
 \end{tikzpicture}\par}
 \column{.48\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{Sparse chunk scheduler / removed}
 \vspace{2mm}
 \begin{minipage}[t][14mm][t]{\linewidth}
@@ -657,6 +682,7 @@ Skip only all-zero K\_PAR chunks. A single nonzero term keeps the chunk active.
 \node[anchor=west,font=\fontsize{7.6}{9.2}\selectfont,text=Amber] at (1,.65) {→ compute};
 \path[use as bounding box] (-2.9,0) rectangle (2.9,2.2);
 \end{tikzpicture}\par}
+\end{uncoverenv}
 \end{columns}
 \vspace{4mm}
 \begin{columns}[T,onlytextwidth]
@@ -665,9 +691,11 @@ Skip only all-zero K\_PAR chunks. A single nonzero term keeps the chunk active.
 \vspace{1mm}
 Whole-chip comparison for the matched revisions.
 \column{.48\textwidth}
+\begin{uncoverenv}<2->
 {\color{Amber}\fontsize{10}{12}\selectfont\bfseries No cycle gain}\par
 \vspace{1mm}
 Equal result spacing in the tested fixture; no sparse synthesis comparison.
+\end{uncoverenv}
 \end{columns}
 \speakernote{15}
 \end{frame}
@@ -690,6 +718,7 @@ Equal result spacing in the tested fixture; no sparse synthesis comparison.
   \fill[Teal!80] (\x-.43,2.45) rectangle (\x+.43,{2.45+.48*\v});
   \node[anchor=south,font=\fontsize{7.6}{9.2}\selectfont\bfseries,text=Teal] at (\x,{2.49+.48*\v}) {\v};
 }
+\uncover<2->{%
 \node[anchor=west,font=\fontsize{8.3}{10.5}\selectfont\bfseries,text=Amber] at (-.5,1.95) {BRAM per copy};
 \node[anchor=east,font=\fontsize{7.6}{9.2}\selectfont,text=Muted] at (13,1.95) {Tiles · lower leaves room for more copies};
 \foreach \v in {0,30,60}{
@@ -700,6 +729,7 @@ Equal result spacing in the tested fixture; no sparse synthesis comparison.
 \foreach \x/\v in {.8/40.5,3/56,5.2/54,7.4/51.5,9.6/21.5,11.8/18.5}{
   \fill[Amber] (\x,{.15+.020*\v}) circle (1.6pt);
   \node[anchor=south,font=\fontsize{7.6}{9.2}\selectfont\bfseries,text=Amber] at (\x,{.20+.020*\v}) {\v};
+}
 }
 \foreach \x/\label in {.8/{Initial\\serial},3/{K\_PAR=5\\+ counters},5.2/{Line buffers\\+ no bubbles},7.4/{Fused pool\\+ pipeline},9.6/{Packing\\+ LUT memories},11.8/{Current trained\\K=5/8/3}}{
   \node[anchor=north,align=center,font=\fontsize{7.6}{9.2}\selectfont,text=Ink] at (\x,-.02) {\label};
@@ -753,6 +783,7 @@ Ten commands + unknown + silence.\par
 \vspace{2mm}
 Compact keyword spotting: separate spatial filtering from channel mixing.
 \column{.48\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{Test accuracy / 3,209 clips}
 {\fontsize{7.8}{10}\selectfont\renewcommand{\arraystretch}{1.12}
 \begin{tabularx}{\linewidth}{@{}Xr@{}}
@@ -763,6 +794,7 @@ Fake-quantized reference & 91.74\%\\
 INT8 export & \textcolor{Teal}{\textbf{91.27\%}}\\
 \bottomrule
 \end{tabularx}\par}
+\end{uncoverenv}
 \end{columns}
 \speakernote{17}
 \end{frame}
@@ -792,6 +824,7 @@ One spatial filter per input channel.\par
 \node[font=\fontsize{7}{8.5}\selectfont,align=center] at (3.85,-.4) {Filtered\\maps};
 \end{tikzpicture}\par}
 \column{.48\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{Pointwise / channel mixing}
 \vspace{1mm}
 Mix channels with 1×1 weighted sums.\par
@@ -810,7 +843,9 @@ Mix channels with 1×1 weighted sums.\par
 \node[font=\fontsize{7}{8.5}\selectfont,align=center] at (2.3,-.4) {1$\times$1\\mix};
 \node[font=\fontsize{7}{8.5}\selectfont,align=center] at (3.85,-.4) {Output\\channels};
 \end{tikzpicture}\par}
+\end{uncoverenv}
 \end{columns}
+\begin{uncoverenv}<3->
 \vspace{4mm}
 \eyebrow{One block / 64 input and 64 output channels}
 {\fontsize{7.8}{10}\selectfont\renewcommand{\arraystretch}{1.15}
@@ -824,6 +859,7 @@ Depthwise 3×3 + pointwise 1×1 & $9\times64+64\times64$ & \textcolor{Teal}{\tex
 \end{tabularx}\par}
 \vspace{2mm}
 {\centering\textcolor{Teal}{\textbf{7.89× fewer weights}}\par}
+\end{uncoverenv}
 \speakernote{18}
 \end{frame}
 
@@ -848,6 +884,7 @@ Depthwise 3×3 + pointwise 1×1 & $9\times64+64\times64$ & \textcolor{Teal}{\tex
 \draw[cnnflow] (6.75,1.35)--(7.2,1.35);
 \end{tikzpicture}\par}
 \vspace{3mm}
+\begin{uncoverenv}<2->
 \begin{columns}[T,onlytextwidth]
 \column{.48\textwidth}
 \eyebrow{Within an engine / sequential reuse}
@@ -864,6 +901,7 @@ Independent banks preserve overlap between pipeline stages.
 \textbf{First-result cycles} & \textcolor{Teal}{\textbf{50,161}} & \textbf{Later-result gap} & \textcolor{Teal}{\textbf{22,161 cycles}}\\
 \bottomrule
 \end{tabularx}\par}
+\end{uncoverenv}
 \speakernote{19}
 \end{frame}
 
@@ -904,6 +942,7 @@ Independent banks preserve overlap between pipeline stages.
 \vspace{1.5mm}
 \textbf{Bit-exact} with the integer golden model: unit test 80/80; BERT logits and GPT tokens match.\par
 \column{.56\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{Optimizations / BERT, post-synthesis}
 \vspace{.5mm}
 {\fontsize{7.4}{9}\selectfont\renewcommand{\arraystretch}{1.12}\setlength{\tabcolsep}{3pt}
@@ -914,6 +953,7 @@ Narrow widths & INT8 in, so $x-\mu$ fits 9 bits, not 32 & DSP \textcolor{Teal}{\
 One shared unit & BERT had 3 LayerNorm copies, never active together; keep one & LUT \textcolor{Teal}{\textbf{$-$28\%}}, DSP $-$128, +0 cycles\\\bottomrule
 \end{tabularx}\par}
 \smallnote{At the start, the three LayerNorm copies used 79\% of BERT's DSPs (1,728 of 2,176). Now one shared copy uses about 130 of BERT's 512 DSPs ($\approx$25\%).}
+\end{uncoverenv}
 \end{columns}
 \speakernote{21}
 \end{frame}
@@ -944,6 +984,7 @@ exp: a 256-entry ROM per lane. Divide: an exact long-division divider per lane, 
 \vspace{1.2mm}
 \textbf{Now:} pairs, then pairs of winners: \textcolor{Teal}{5 levels}, +1 cycle, same result. {\color{Teal}\bfseries GPT clock 29 $\to$ 62 MHz.}\par
 \column{.52\textwidth}
+\begin{uncoverenv}<2->
 {\centering\begin{tikzpicture}[x=1cm,y=.82cm]
 \node[font=\fontsize{7.3}{9}\selectfont\bfseries,text=Amber,anchor=west] at (-3.5,3.2) {Serial: 7 compares for 8 lanes};
 \foreach \i in {0,...,6}{\node[cnnnode,fill=Pale,draw=Amber,minimum width=7mm,minimum height=4.5mm,inner sep=1pt,font=\fontsize{6.4}{7.5}\selectfont] (c\i) at (-3.1+.98*\i,2.65) {max};}
@@ -959,6 +1000,7 @@ exp: a 256-entry ROM per lane. Divide: an exact long-division divider per lane, 
 \node[cnnnode,draw=Teal,minimum width=7mm,minimum height=4.5mm,inner sep=1pt,font=\fontsize{6.4}{7.5}\selectfont] (root) at (0,-.3) {max};
 \draw[draw=Teal,line width=.45pt] (b0.south)--(root.north);\draw[draw=Teal,line width=.45pt] (b1.south)--(root.north);
 \end{tikzpicture}\par}
+\end{uncoverenv}
 \end{columns}
 \speakernote{22}
 \end{frame}
@@ -990,6 +1032,7 @@ $\mathrm{ROM}[d]$ ($\Sigma=192$) & 127 & 47 & 17 & 1\\
 Float softmax $\times$127 & 84.1 & 31.0 & 11.4 & 0.6\\\bottomrule
 \end{tabularx}\par}
 \column{.40\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{Divider / reused over 8 cycles}
 \vspace{.5mm}
 Each lane computes its own $e_j/\Sigma e$ with one 3-step stage, reused for 8 cycles.\par
@@ -1015,6 +1058,7 @@ Extra cycles / row & -- & \textcolor{Amber}{+7}\\\bottomrule
 \end{tabularx}\par}
 \vspace{1mm}
 {\color{Teal}\bfseries All steps: LUT 29.2k $\to$ <7k, bit-exact.\par}
+\end{uncoverenv}
 \end{columns}
 \speakernote{23}
 \end{frame}
@@ -1059,6 +1103,7 @@ Output logits & CLS $\to$ 2 & 512 vocab scores\\\bottomrule
 \vspace{3mm}
 \noindent{\raggedright\fontsize{8}{10}\selectfont\textcolor{Teal}{\textbf{Why compact?}} A practical scale for correct RTL, simulation and synthesis.\par}
 \column{.49\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{Shared logical block structure}
 \vspace{4mm}
 \centering
@@ -1091,6 +1136,7 @@ Output logits & CLS $\to$ 2 & 512 vocab scores\\\bottomrule
 \fill[Amber] (branch1) circle (.7pt);
 \fill[Amber] (branch2) circle (.7pt);
 \end{tikzpicture}
+\end{uncoverenv}
 \end{columns}
 \speakernote{25}
 \end{frame}
@@ -1128,6 +1174,7 @@ GPT DSPs & 448 & 320 & \textcolor{Teal}{−28.6\%}\\\bottomrule
 \vspace{1mm}
 Matched cycles: unchanged in both models.
 \column{.47\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{One shared unit / five sequential calls}
 \vspace{2mm}
 {\centering\begin{tikzpicture}[x=1cm,y=1cm]
@@ -1144,10 +1191,13 @@ Matched cycles: unchanged in both models.
 \foreach \x in {-2.4,-1.2,0,1.2}{\draw[txflow] (\x+.51,.05)--(\x+.68,.05);}
 \node[font=\fontsize{7}{8.5}\selectfont,text=Muted] at (0,-.45) {L0:1 = first layer's LN1; calls run left to right};
 \end{tikzpicture}\par}
+\end{uncoverenv}
 \end{columns}
+\begin{uncoverenv}<3->
 \vspace{1mm}
 {\centering\includegraphics[width=.63\linewidth]{assets/bert_layernorm_report_excerpt.png}\par}
 {\centering\smallnote{Before sharing: three LayerNorm units.}\par}
+\end{uncoverenv}
 \speakernote{26}
 \end{frame}
 
@@ -1178,6 +1228,7 @@ GPT & 72,527 & 52,087 & \textcolor{Teal}{−28.2\%}\\\bottomrule
 \vspace{3mm}
 \textbf{Hardware cost:} about +1.5\% LUTs and +0.6\% FFs in both models. BRAM and DSPs stay unchanged.
 \column{.47\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{K\_PAR = 2 / two terms per lane per cycle}
 \vspace{2mm}
 {\centering\begin{tikzpicture}[x=1cm,y=1cm]
@@ -1193,9 +1244,12 @@ GPT & 72,527 & 52,087 & \textcolor{Teal}{−28.2\%}\\\bottomrule
 \draw[txflow] (sum)--(acc);
 \end{tikzpicture}\par}
 {\fontsize{8}{10}\selectfont One packed X read supplies both activations; two BRAM ports supply the weight rows.\par}
+\end{uncoverenv}
 \end{columns}
+\begin{uncoverenv}<2->
 \vspace{3mm}
 \smallnote{The same products enter the same accumulator. Bias, requantization and checked outputs stay unchanged.}
+\end{uncoverenv}
 \speakernote{27}
 \end{frame}
 
@@ -1221,6 +1275,7 @@ FFs & 43,468 & \textcolor{Amber}{46,354 (+6.6\%)}\\\bottomrule
 \vspace{4mm}
 \textbf{Tradeoff:} +99 cycles (+0.10\%) and +2,886 FFs for intermediate state; a shorter clock period.\par
 \column{.47\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{One divider stage / reused in time}
 \vspace{2mm}
 {\centering\begin{tikzpicture}[x=1cm,y=1cm]
@@ -1234,9 +1289,12 @@ FFs & 43,468 & \textcolor{Amber}{46,354 (+6.6\%)}\\\bottomrule
 \node[rotate=90,fill=Paper,inner sep=1.5pt,font=\fontsize{7}{8}\selectfont,text=Teal] at (2.5,2.15) {repeat};
 \end{tikzpicture}\par}
 {\centering\fontsize{8}{10}\selectfont Four iterations of the same hardware.\par}
+\end{uncoverenv}
 \end{columns}
+\begin{uncoverenv}<2->
 \vspace{3mm}
 \smallnote{Measured four-cycle comparison; the integer division result stays exact.}
+\end{uncoverenv}
 \speakernote{28}
 \end{frame}
 
@@ -1265,6 +1323,7 @@ GPT & 135.5 & 117.5 & 140\\\bottomrule
 \vspace{2mm}
 \textbf{Packed X:} skip reloads; −6 BRAM/model.
 \column{.47\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{Store then reread → direct handoff}
 \vspace{3mm}
 {\centering\begin{tikzpicture}[x=1cm,y=.9cm]
@@ -1281,9 +1340,12 @@ GPT & 135.5 & 117.5 & 140\\\bottomrule
 \node[fill=Paper,inner sep=3pt,align=center,font=\fontsize{7.6}{9.2}\selectfont,text=Teal] at (1.5,2.1) {Score groups\\directly};
 \end{tikzpicture}\par}
 {\centering\fontsize{8}{10}\selectfont Start softmax on the row's last group.\par}
+\end{uncoverenv}
 \end{columns}
+\begin{uncoverenv}<2->
 \vspace{2mm}
 \smallnote{Separate matched revisions; their gains are not additive.}
+\end{uncoverenv}
 \speakernote{29}
 \end{frame}
 
@@ -1313,6 +1375,7 @@ GPT & 135.5 & 117.5 & 140\\\bottomrule
 \path[use as bounding box] (-2.85,-.05) rectangle (2.85,3.20);
 \end{tikzpicture}\par}
 \column{.48\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{GPT / KV cache during decode}
 \vspace{1mm}
 {\fontsize{8}{10}\selectfont Compute only the new token's row.\\Append its K/V; reuse the cached history.\par}
@@ -1335,7 +1398,9 @@ GPT & 135.5 & 117.5 & 140\\\bottomrule
 \pgfresetboundingbox
 \path[use as bounding box] (-2.85,-.05) rectangle (2.85,3.20);
 \end{tikzpicture}\par}
+\end{uncoverenv}
 \end{columns}
+\begin{uncoverenv}<3->
 \vspace{2mm}
 {\fontsize{7.8}{10}\selectfont\renewcommand{\arraystretch}{1.15}\setlength{\tabcolsep}{4pt}
 \begin{tabularx}{\linewidth}{@{}lXrr@{}}
@@ -1346,6 +1411,7 @@ GPT & \textbf{All 32 padded rows each step} & 529,795 → 44,885 & \textcolor{Te
 \end{tabularx}\par}
 \vspace{2mm}
 {\fontsize{7.6}{9.5}\selectfont Checked outputs match in both pairs. GPT demo: 6 prompt + 5 generated tokens.\par}
+\end{uncoverenv}
 \speakernote{30}
 \end{frame}
 
@@ -1371,6 +1437,7 @@ DSPs & 2,176 → 512 & \textcolor{Teal}{\textbf{76.5\%}} & 2,176 → 320 & \text
 \smallnote{Post-synthesis resource ceiling: \textbf{23 BERT or 24 GPT copies}, each model alone.*}
 \vspace{.5mm}
 BERT: one classification. GPT: six prompt + five generated tokens.\par
+\begin{uncoverenv}<2->
 \vspace{2.5mm}
 {\color{Teal}\fontsize{11}{13}\selectfont\bfseries Both meet 100 MHz after routing}\par
 \vspace{2mm}
@@ -1386,6 +1453,7 @@ Positive hold slack and zero routing errors in both runs.\par
 
 \vfill
 \smallnote{P16 · XCU250 · Vivado 2022.1 · 10 ns target. *Excludes integration overhead; not board-tested.}
+\end{uncoverenv}
 \speakernote{31}
 \end{frame}
 \renewcommand{\phase}{UNIFIED ACCELERATOR}
@@ -1411,6 +1479,7 @@ Positive hold slack and zero routing errors in both runs.\par
 \draw[cnnflow] (6.47,1.85)--(7.7,1.85);
 \end{tikzpicture}\par}
 \column{.42\textwidth}
+\begin{uncoverenv}<2->
 \eyebrow{Cycles per run}
 \vspace{1mm}
 {\fontsize{7.8}{9.6}\selectfont\renewcommand{\arraystretch}{1.1}\setlength{\tabcolsep}{4pt}
@@ -1426,12 +1495,15 @@ GPT (5 tokens) & 44,887 & 0.45 ms\\\bottomrule
 \vspace{1.5mm}
 All five bit-exact with the Python INT8 reference.\par
 \smallnote{P = 8; transformer P = 16.}
+\end{uncoverenv}
 \end{columns}
+\begin{uncoverenv}<2->
 \vspace{3mm}
 {\fontsize{7.8}{9.6}\selectfont
 \card{.30\linewidth}{Two lane widths}{P = 8 for MLP and CNNs, 16 inside BERT / GPT; one 64-bit bus.}\hfill
 \card{.30\linewidth}{CNN streaming}{Next input enters while one computes; in-order IDs. LeNet: one result per \textbf{6,112} cycles.}\hfill
 \card{.30\linewidth}{Layer reuse}{One block per transformer for all layers; GPT KV cache: \textbf{5,519} cycles / token.}\par}
+\end{uncoverenv}
 \speakernote{32}
 \end{frame}
 
@@ -1443,8 +1515,8 @@ All five bit-exact with the Python INT8 reference.\par
 \toprule
 \textbf{Member} & \textbf{Work}\\\midrule
 \textbf{Arjav Jain}\par{\small\color{Muted}2024CS10254} & Matmul, MLP (and optimizations), INT8 hardware\par LayerNorm, Softmax, Unified top\\
-\textbf{Harit Mangal}\par{\small\color{Muted}2024CS50497} & LeNet, Audio (CNNs and optimizations)\\
-\textbf{Krish Jain}\par{\small\color{Muted}2024CS50045} & Transformer RTL implementation, optimization, verification, and performance evaluation\\\bottomrule
+\leavevmode\uncover<2->{\textbf{Harit Mangal}\par{\small\color{Muted}2024CS50497}} & \leavevmode\uncover<2->{LeNet and AudioCNN: complete RTL implementation, architectural and performance optimizations, verification, and benchmarking}\\
+\leavevmode\uncover<3->{\textbf{Krish Jain}\par{\small\color{Muted}2024CS50045}} & \leavevmode\uncover<3->{Transformer RTL implementation, optimization, verification, and performance evaluation}\\\bottomrule
 \end{tabularx}\par}
 \speakernote{33}
 \end{frame}
