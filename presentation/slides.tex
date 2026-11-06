@@ -1,10 +1,11 @@
 % Editable Beamer source. Compile with XeLaTeX, LuaLaTeX, or Tectonic.
-% Main talk: 22 frames / 15 minutes. Appendix: 5 frames, outside the clock.
+% Main talk: 23 frames / 15 minutes. Appendix: 5 frames, outside the clock.
 \documentclass[aspectratio=169,10pt]{beamer}
 \usepackage{fontspec}
-\setmainfont{DejaVu Serif}
-\setsansfont{DejaVu Serif}
-\setmonofont{DejaVu Sans Mono}
+\IfFileExists{local_fonts.tex}{\input{local_fonts.tex}}{%
+  \setmainfont{DejaVu Serif}
+  \setsansfont{DejaVu Serif}
+  \setmonofont{DejaVu Sans Mono}}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning,calc}
 \usepackage{booktabs,array,tabularx}
@@ -652,12 +653,27 @@ Independent banks preserve overlap between pipeline stages.
 \end{frame}
 
 \renewcommand{\phase}{TRANSFORMERS / REUSE AND TIMING}
-% 15 — 08:30–09:10
+
+% 15 — 08:30–08:40
+\begin{frame}[plain]
+\vfill
+\eyebrow{Attention Operation / Masking / Multi-headed / KV Cache}
+\vspace{5mm}
+{\fontsize{32}{38}\selectfont\bfseries On to Transformers\par}
+\vspace{4mm}
+{\color{Teal}\fontsize{18}{23}\selectfont BERT and GPT\par}
+\vspace{8mm}
+{\fontsize{10}{13}\selectfont Architecture → Baseline bottlenecks and optimizations → Results\par}
+\vfill
+\speakernote{15}
+\end{frame}
+
+% 16 — 08:40–09:45
 \begin{frame}[t]{BERT and GPT: models and shared architecture}
 \begin{columns}[T]
 \column{.49\textwidth}
 \eyebrow{Our transformer models}
-\vspace{1mm}
+\vspace{3mm}
 {\fontsize{8.3}{10}\selectfont\renewcommand{\arraystretch}{1.06}
 \begin{tabularx}{\linewidth}{@{}L{23mm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
 \toprule
@@ -674,9 +690,9 @@ Visibility & Bidirectional & Causal\\
 Output logits & CLS $\to$ 2 & 512 vocab scores\\\bottomrule
 \end{tabularx}}\par
 \vspace{3mm}
-\noindent{\raggedright\fontsize{8}{10}\selectfont\textcolor{Teal}{\textbf{Why compact?}} Correct RTL that synthesizes in Vivado. Inference accuracy is not the target.\par}
+\noindent{\raggedright\fontsize{8}{10}\selectfont\textcolor{Teal}{\textbf{Why compact?}} A practical scale for correct RTL, simulation and synthesis.\par}
 \column{.49\textwidth}
-\eyebrow{Shared block structure}
+\eyebrow{Shared logical block structure}
 \vspace{4mm}
 \centering
 % Explicit dimensions keep text, branch points and arrowheads apart.
@@ -709,8 +725,11 @@ Output logits & CLS $\to$ 2 & 512 vocab scores\\\bottomrule
 \fill[Amber] (branch2) circle (.7pt);
 \end{tikzpicture}
 \end{columns}
-\speakernote{15}
+\speakernote{16}
 \end{frame}
+
+
+
 % Shared transformer slides use the architecture slide's compact typography.
 \tikzset{
   txnode/.style={draw=Rule,fill=Mist,rounded corners=2pt,align=center,
@@ -718,25 +737,27 @@ Output logits & CLS $\to$ 2 & 512 vocab scores\\\bottomrule
   txflow/.style={-{Stealth[length=1.2mm,width=.9mm]},draw=Teal,line width=.55pt},
   txold/.style={txnode,fill=Pale,draw=Amber!65}}
 
-% 16 — 09:10–10:00
-\begin{frame}[t]{Share hardware when jobs do not overlap}
-\fontsize{8.3}{10.5}\selectfont
+% 17 — 09:45–10:35
+\begin{frame}[t]{1 · Share hardware when jobs do not overlap}
+\fontsize{7.8}{9.5}\selectfont\setlength{\parskip}{1pt}
 \begin{columns}[T,onlytextwidth]
 \column{.49\textwidth}
-\eyebrow{Selected example / LayerNorm sharing}
+\eyebrow{Hardware reuse}
 \vspace{1mm}
 Non-overlapping jobs share one unit, with selected inputs and parameters.\par
 \vspace{2mm}
 {\fontsize{7.8}{10}\selectfont\renewcommand{\arraystretch}{1.12}\setlength{\tabcolsep}{3pt}
 \begin{tabularx}{\linewidth}{@{}Xrrr@{}}
 \toprule
-\textbf{LUTs} & \textbf{Before} & \textbf{After} & \textbf{Change}\\\midrule
-BERT & 109,922 & 79,191 & \textcolor{Teal}{−28.0\%}\\
-GPT & 107,205 & 76,135 & \textcolor{Teal}{−29.0\%}\\\bottomrule
+\textbf{Metric} & \textbf{Before} & \textbf{After} & \textbf{Change}\\\midrule
+BERT LUTs & 109,922 & 79,191 & \textcolor{Teal}{−28.0\%}\\
+GPT LUTs & 107,205 & 76,135 & \textcolor{Teal}{−29.0\%}\\
+BERT FFs & 38,474 & 31,959 & \textcolor{Teal}{−16.9\%}\\
+GPT FFs & 39,552 & 33,068 & \textcolor{Teal}{−16.4\%}\\\bottomrule
 \end{tabularx}\par}
 \vspace{1mm}
 BERT DSPs: 640 → 512.\par
-Cycles unchanged in both models.
+Matched cycles: unchanged in both models.
 \column{.47\textwidth}
 \eyebrow{One shared unit / five sequential calls}
 \vspace{2mm}
@@ -755,14 +776,14 @@ Cycles unchanged in both models.
 \node[font=\fontsize{7}{8.5}\selectfont,text=Muted] at (0,-.45) {L0:1 = first layer's LN1; calls run left to right};
 \end{tikzpicture}\par}
 \end{columns}
-\vspace{2mm}
-{\centering\includegraphics[width=.75\linewidth]{assets/bert_layernorm_report_excerpt.png}\par}
+\vspace{1mm}
+{\centering\includegraphics[width=.63\linewidth]{assets/bert_layernorm_report_excerpt.png}\par}
 {\centering\smallnote{Before sharing: three LayerNorm units.}\par}
-\speakernote{16}
+\speakernote{17}
 \end{frame}
 
-% 17 — 10:00–10:50
-\begin{frame}[t]{Spend parallelism on the dominant computation}
+% 18 — 10:35–11:20
+\begin{frame}[t]{2 · Parallelize the dominant computation}
 \fontsize{8.3}{10.5}\selectfont
 \begin{columns}[T,onlytextwidth]
 \column{.49\textwidth}
@@ -777,6 +798,7 @@ Cycles unchanged in both models.
 \end{tikzpicture}\par
 \vspace{2mm}
 \eyebrow{Matched full-run cycles}
+\vspace{3mm}
 {\renewcommand{\arraystretch}{1.16}\setlength{\tabcolsep}{3pt}
 \begin{tabularx}{\linewidth}{@{}Xrrr@{}}
 \toprule
@@ -785,7 +807,7 @@ BERT & 97,848 & 64,060 & \textcolor{Teal}{−34.5\%}\\
 GPT & 72,527 & 52,087 & \textcolor{Teal}{−28.2\%}\\\bottomrule
 \end{tabularx}\par}
 \vspace{3mm}
-\textbf{Hardware cost:} about +1.5\% LUTs. BRAM, DSPs and estimated clock stay unchanged.
+\textbf{Hardware cost:} about +1.5\% LUTs and +0.6\% FFs in both models. BRAM and DSPs stay unchanged.
 \column{.47\textwidth}
 \eyebrow{K\_PAR = 2 / two terms per lane per cycle}
 \vspace{2mm}
@@ -805,11 +827,11 @@ GPT & 72,527 & 52,087 & \textcolor{Teal}{−28.2\%}\\\bottomrule
 \end{columns}
 \vspace{3mm}
 \smallnote{The same products enter the same accumulator. Bias, requantization and checked outputs stay unchanged.}
-\speakernote{17}
+\speakernote{18}
 \end{frame}
 
-% 18 — 10:50–11:40
-\begin{frame}[t]{A few extra cycles can shorten the critical path}
+% 19 — 11:20–12:05
+\begin{frame}[t]{3 · Shorten the critical path}
 \fontsize{8.3}{10.5}\selectfont
 \begin{columns}[T,onlytextwidth]
 \column{.49\textwidth}
@@ -818,15 +840,17 @@ GPT & 72,527 & 52,087 & \textcolor{Teal}{−28.2\%}\\\bottomrule
 Replace a one-cycle divide with four iterations of a shorter stage. The integer result stays exact.\par
 \vspace{3mm}
 \eyebrow{BERT / post-synthesis comparison}
+\vspace{3mm}
 {\renewcommand{\arraystretch}{1.16}\setlength{\tabcolsep}{3pt}
 \begin{tabularx}{\linewidth}{@{}Xrr@{}}
 \toprule
  & \textbf{Before} & \textbf{Iterative}\\\midrule
 Critical period & 16.074 ns & \textcolor{Teal}{7.537 ns}\\
-Full-run cycles & 97,754 & 97,853\\\bottomrule
+Full-run cycles & 97,754 & 97,853\\
+FFs & 43,468 & \textcolor{Amber}{46,354 (+6.6\%)}\\\bottomrule
 \end{tabularx}\par}
-\vspace{1mm}
-\textbf{Tradeoff:} +99 full-run cycles (+0.10\%) for a shorter clock period.\par
+\vspace{4mm}
+\textbf{Tradeoff:} +99 cycles (+0.10\%) and +2,886 FFs for intermediate state; a shorter clock period.\par
 \column{.47\textwidth}
 \eyebrow{One divider stage / reused in time}
 \vspace{2mm}
@@ -843,12 +867,12 @@ Full-run cycles & 97,754 & 97,853\\\bottomrule
 {\centering\fontsize{8}{10}\selectfont Four iterations of the same hardware.\par}
 \end{columns}
 \vspace{3mm}
-\smallnote{This measured four-cycle milestone precedes the final eight-cycle setting. Both retain the integer division result.}
-\speakernote{18}
+\smallnote{Measured four-cycle comparison; the integer division result stays exact.}
+\speakernote{19}
 \end{frame}
 
-% 19 — 11:40–12:30
-\begin{frame}[t]{Remove intermediate storage and copying}
+% 20 — 12:05–12:50
+\begin{frame}[t]{4 · Remove intermediate storage and copying}
 \fontsize{8.3}{10.5}\selectfont
 \begin{columns}[T,onlytextwidth]
 \column{.49\textwidth}
@@ -857,6 +881,7 @@ Full-run cycles & 97,754 & 97,853\\\bottomrule
 Deliver scores directly to softmax. Remove four score RAMs and the reread stage: \textbf{18 BRAM tiles per model}.\par
 \vspace{3mm}
 \eyebrow{Matched score-delivery revision}
+\vspace{3mm}
 {\renewcommand{\arraystretch}{1.16}\setlength{\tabcolsep}{3pt}
 \begin{tabularx}{\linewidth}{@{}Xrrr@{}}
 \toprule
@@ -890,13 +915,11 @@ GPT & 135.5 & 117.5 & 140\\\bottomrule
 \end{columns}
 \vspace{2mm}
 \smallnote{Separate matched revisions; their gains are not additive.}
-\vfill
-{\color{Muted}\fontsize{7.5}{9.5}\selectfont\itshape FlightLLM: “Activations reside in the on-chip memory during the decode stage.”\par}
-\speakernote{19}
+\speakernote{20}
 \end{frame}
 
-% 20 — 12:30–13:40
-\begin{frame}[t]{Skip unnecessary work}
+% 21 — 12:50–13:45
+\begin{frame}[t]{5 · Skip unnecessary work}
 \begin{columns}[T,onlytextwidth]
 \column{.48\textwidth}
 \eyebrow{BERT / CLS-only final layer}
@@ -954,44 +977,50 @@ GPT & \textbf{All 32 padded rows each step} & 529,795 → 44,885 & \textcolor{Te
 \end{tabularx}\par}
 \vspace{2mm}
 {\fontsize{7.6}{9.5}\selectfont Checked outputs match in both pairs. GPT demo: 6 prompt + 5 generated tokens.\par}
-\speakernote{20}
+\speakernote{21}
 \end{frame}
 
-% 21 — 13:40–14:40
+% 22 — 13:45–14:40
 \begin{frame}[t]{Results · Do the gains survive place and route?}
-\fontsize{8.3}{10.5}\selectfont
+\fontsize{7.6}{9.2}\selectfont\setlength{\parskip}{0pt}
+\vspace*{-4.5mm}
 \eyebrow{Cumulative full-top RTL / baseline → final}
 \vspace{1mm}
-{\renewcommand{\arraystretch}{1.02}\setlength{\tabcolsep}{5pt}
-\begin{tabularx}{\linewidth}{@{}Xrr@{}}
+{\renewcommand{\arraystretch}{1.02}\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\linewidth}{@{}Xrr@{\hspace{8mm}}rr@{}}
 \toprule
-\textbf{Metric} & \textbf{BERT} & \textbf{GPT}\\\midrule
-Cycles / complete run & 97,622 → \textcolor{Teal}{58,149} & 72,390 → \textcolor{Teal}{44,887}\\
-LUTs / post-synthesis & 187,618 → \textcolor{Teal}{73,334} & 284,092 → \textcolor{Teal}{70,126}\\
-BRAM tiles / post-synthesis & 178 → \textcolor{Teal}{116} & 164.5 → \textcolor{Teal}{102.5}\\
-DSPs / post-synthesis & 2,176 → \textcolor{Teal}{512} & 2,176 → \textcolor{Teal}{320}\\\bottomrule
+ & \multicolumn{2}{c@{\hspace{8mm}}}{\textbf{BERT}} & \multicolumn{2}{c}{\textbf{GPT}}\\
+\cmidrule(lr{8mm}){2-3}\cmidrule(l){4-5}
+\multicolumn{1}{@{}l}{\raisebox{2.6mm}[0pt][0pt]{\textbf{Metric}}} & \textbf{Baseline → final} & \textbf{Reduction} & \textbf{Baseline → final} & \textbf{Reduction}\\\midrule
+Cycles / run & 97,622 → 58,149 & \textcolor{Teal}{\textbf{40.4\%}} & 72,390 → 44,887 & \textcolor{Teal}{\textbf{38.0\%}}\\
+LUTs & 187,618 → 73,334 & \textcolor{Teal}{\textbf{60.9\%}} & 284,092 → 70,126 & \textcolor{Teal}{\textbf{75.3\%}}\\
+FFs & 52,395 → 32,658 & \textcolor{Teal}{\textbf{37.7\%}} & 51,828 → 34,745 & \textcolor{Teal}{\textbf{33.0\%}}\\
+BRAM tiles & 178 → 116 & \textcolor{Teal}{\textbf{34.8\%}} & 164.5 → 102.5 & \textcolor{Teal}{\textbf{37.7\%}}\\
+DSPs & 2,176 → 512 & \textcolor{Teal}{\textbf{76.5\%}} & 2,176 → 320 & \textcolor{Teal}{\textbf{85.3\%}}\\\bottomrule
 \end{tabularx}\par}
-\vspace{1.5mm}
+\vspace{.5mm}
+\smallnote{Post-synthesis resource ceiling: \textbf{23 BERT or 24 GPT copies}, each model alone.*}
+\vspace{.5mm}
 BERT: one classification. GPT: six prompt + five generated tokens.\par
-\vspace{1.5mm}
+\vspace{2.5mm}
 {\color{Teal}\fontsize{11}{13}\selectfont\bfseries Both meet 100 MHz after routing}\par
-\vspace{1.5mm}
+\vspace{2mm}
 {\renewcommand{\arraystretch}{1.02}\setlength{\tabcolsep}{5pt}
 \begin{tabularx}{\linewidth}{@{}l l X@{}}
 \toprule
 \textbf{Model} & \textbf{Setup slack} & \textbf{Limiting path: shared LayerNorm}\\\midrule
-BERT & \textcolor{Teal}{+2.516 ns} & LayerNorm — normalization step\\
-GPT & \textcolor{Teal}{+2.504 ns} & LayerNorm — variance calculation\\\bottomrule
+BERT & \textcolor{Teal}{+2.516 ns} & LayerNorm – normalization step\\
+GPT & \textcolor{Teal}{+2.504 ns} & LayerNorm – variance calculation\\\bottomrule
 \end{tabularx}\par}
 \vspace{1.5mm}
 Positive hold slack and zero routing errors in both runs.\par
 
 \vfill
-\smallnote{P16 · XCU250 · Vivado 2022.1 · Out-of-context route, 10 ns target; no board measurement.}
-\speakernote{21}
+\smallnote{P16 · XCU250 · Vivado 2022.1 · 10 ns target. *Excludes integration overhead; not board-tested.}
+\speakernote{22}
 \end{frame}
 \renewcommand{\phase}{RESULTS AND LESSONS}
-% 22 — 14:40–15:00
+% 23 — 14:40–15:00
 \begin{frame}{What this project demonstrates}
 \vspace{2mm}
 \eyebrow{Breadth}
@@ -1006,7 +1035,7 @@ Positive hold slack and zero routing errors in both runs.\par
 \smallnote{Next: audio timing closure\quad /\quad stronger quantization evaluation\quad /\quad board validation}
 \takeaway{Optimize the bottleneck the measurements reveal.}
 
-\speakernote{22}
+\speakernote{23}
 \end{frame}
 \appendix
 \renewcommand{\phase}{BACKUP / OUTSIDE THE 15-MINUTE TALK}

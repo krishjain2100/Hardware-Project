@@ -8,3 +8,5 @@
 *.xdv
 rendered/
 presentation_draft_*.zip
+local_fonts.tex
+.preview/

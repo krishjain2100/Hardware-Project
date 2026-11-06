@@ -2,7 +2,7 @@
 
 **Format:** editable Beamer, 16:9, static PDF. **Talk:** 23 main slides, exactly 15:00 planned; five backup slides outside the clock.
 
-Revision: all models and datasets appear on slide 1; LeNet/matmul occupies slides 4–11; AudioCNN occupies slides 12–14; transformer architecture is slide 15, shared hardware transformations are slides 16–19, paired CLS/KV comparisons are slide 20, combined results are slide 21, followed directly by the closing slide 22. The 15-minute schedule reserves 1:10 for the opening, 5:40 for LeNet/matmul, 1:40 for audio, 6:10 for transformer architecture/shared changes/combined results, and 0:20 for closing. No live demo or separate Q&A is included.
+Revision: all models and datasets appear on slide 1; LeNet/matmul occupies slides 4–11; AudioCNN occupies slides 12–14; the transformer roadmap is slide 15, architecture is slide 16, four common optimization categories occupy slides 17–20, model-specific CLS/KV comparisons are slide 21, results are slide 22, followed by closing slide 23. The 15-minute schedule reserves 1:10 for the opening, 5:40 for LeNet/matmul, 1:40 for audio, 6:10 for transformer architecture/shared changes/combined results, and 0:20 for closing. No live demo or separate Q&A is included.
 
 LeNet/matmul slides 4–12 now follow the transformer section’s visual style: compact tables, body-sized comparisons, aligned diagrams and restrained highlights. Recent pipeline, buffer, BRAM and centering edits are preserved.
 
@@ -358,8 +358,26 @@ Audio uses three independent engines, each with its own MAC bank. Within an engi
 - `../system_verilog/rtl/audioCNN.sv`
 - `../demo lenet audiocnn.md` — audio engine mapping and MAC timing
 
-## 15 — BERT and GPT: models and shared architecture
-Duration: 40 seconds | Window: 08:30–09:10
+## 15 — On to Transformers
+Duration: 10 seconds | Window: 08:30–08:40
+
+### On slide
+- Attention Operation / Masking / Multi-headed / KV Cache
+- On to Transformers
+- BERT and GPT
+- Architecture → Baseline bottlenecks and optimizations → Results
+
+### Visual
+A simple section divider with a large left-aligned title, teal model names and generous whitespace, matching the deck’s background and typography.
+
+### Speaker notes
+Now we move on to transformers: BERT and GPT. I will first recap the architecture, then explain what motivated our changes to the baseline, and finish with the measured results.
+
+### Evidence
+- Section transition introducing the transformer models on the following slide.
+
+## 16 — BERT and GPT: models and shared architecture
+Duration: 65 seconds | Window: 08:40–09:45
 
 ### On slide
 | Configuration | BERT | GPT |
@@ -375,96 +393,98 @@ Duration: 40 seconds | Window: 08:30–09:10
 | Attention visibility | Bidirectional | Causal |
 | Output head | CLS vector → 2 sentiment logits | 512 next-token logits |
 - Shared model structure: token and position embeddings → embedding LayerNorm → two transformer blocks → task head. Each block has self-attention, residual + LayerNorm, a 64 → 256 → ReLU → 64 FFN, then residual + LayerNorm.
-- Why compact? Correct RTL that synthesizes in Vivado. Inference accuracy is not the target.
+- Why compact? A practical scale for correct RTL, simulation and synthesis; dimensions were not selected by an optimal-size sweep.
 
 ### Visual
 The existing model comparison table and editable shared-block schematic remain unchanged. Amber arrows carry inputs into residual sums, rather than skipping attention or the FFN. The right bracket marks two logical layers.
 
 ### Speaker notes
-Both models use two logical layers, width 64, four heads, and a 256-wide feed-forward network. BERT uses bidirectional attention for SST-2 sentiment; GPT uses causal attention for TinyStories generation. Their tokenizers give different vocabulary sizes. These compact models let us check synthesizable RTL, rather than target leading predictive accuracy. Next are selected optimization examples, grouped by design principle rather than implementation order. We finish with the combined resource, cycle and routed-timing results.
+We started with a compact BERT for SST-2 sentiment classification. The dimensions were a practical starting point, not the outcome of a size sweep: two layers, width 64 and four heads. SST-2 gives us a binary task while still exercising the encoder. The aim was correct RTL with manageable simulation and synthesis. We then used the same building blocks for a small GPT on TinyStories. As a quick recap: embeddings enter multi-head attention, then residual plus normalization, the feed-forward network, and another residual plus normalization. BERT uses bidirectional attention and a CLS classifier; GPT uses causal masking and a next-token head. One physical block runs the two logical layers with different weights. The RTL is modular, so adding decoder layers can reuse the existing attention, FFN and normalization blocks. We would still need to extend the layer controller, layer indexing and per-layer storage, then verify the deeper configuration.
 
 ### Evidence
 - `../system_verilog/include/bert_params.svh` and `../system_verilog/include/gpt_params.svh` — topology and vocabulary sizes.
 - `../system_verilog/rtl/transformer_block.sv` — attention, FFN, residual and LayerNorm order.
+- `../system_verilog/rtl/gpt_decoder_top.sv` — reusable physical decoder block, but explicit `S_DEC_L0` / `S_DEC_L1` states and a one-bit layer ID. `transformer_block.sv` also accepts a one-bit layer ID; increasing `NUM_LAYERS` alone does not implement arbitrary depth.
 - `../system_verilog/python/weight_gen/train_bert.py` and `../system_verilog/python/weight_gen/train_tinystories.py` — datasets and trained tokenizers.
+- [Stanford SST documentation](https://github.com/stanfordnlp/sentiment-treebank) — binary versus five-class sentiment labels. The simpler task is a presentation rationale, not a measured SST-1/SST-2 hardware comparison.
 
-## 16 — Share hardware when jobs do not overlap
-Duration: 50 seconds | Window: 09:10–10:00
+## 17 — 1 · Share hardware when jobs do not overlap
+Duration: 50 seconds | Window: 09:45–10:35
 
 ### On slide
-- An earlier pre-sharing hierarchy showed three physical LayerNorm instances for embedding, LN1 and LN2. Across two logical layers they run as five non-overlapping calls, so one physical LayerNorm unit can serve them all. These are selected optimization examples, not a chronological sequence.
+- An earlier pre-sharing hierarchy showed three physical LayerNorm instances for embedding, LN1 and LN2. Across two logical layers they run as five non-overlapping calls, so one physical LayerNorm unit can serve them all. The categories group changes by motivation, rather than chronological implementation order.
 - Matched sharing revision: BERT LUTs **109,922 → 79,191 (−28.0%)**, DSPs **640 → 512**, cycles **64,060 unchanged**; GPT LUTs **107,205 → 76,135 (−29.0%)**, cycles unchanged.
+- Matched FFs: BERT **38,474 → 31,959 (−16.9%)**; GPT **39,552 → 33,068 (−16.4%)**, reflecting removal of duplicated register state.
 - The displayed report is an earlier pre-sharing snapshot (111,310 top-level LUTs), not the 109,922-LUT before row of the matched revision.
 
 ### Visual
 Compact LUT comparison table on the left; a shared datapath and five-call schedule on the right. The saved hierarchy excerpt sits below, with a short provenance caption. Typography follows the architecture slide; no oversized metric headlines.
 
 ### Speaker notes
-The hierarchy showed three LayerNorm units, but the embedding pass, LN1 and LN2 never need them together. The schedule has five calls across two layers, all sequential. We put a selector before one shared LayerNorm unit: the same arithmetic circuits and registers serve each call, with the appropriate inputs and parameters. In before/after comparisons, BERT LUTs fell 28 percent and GPT LUTs 29 percent, with no cycle penalty. The report image is earlier evidence of duplication, not the before value in those measurements.
+The LUT count was higher than we expected for a small model. The hierarchy report revealed three separate LayerNorm units; the accompanying netlist analysis also traced variance logic into the parent hierarchy. Together, normalization was a major area cost. But these units never needed to run together. We replaced them with one unit and selected the input and parameters for each of five calls. LUTs fell by 28 percent for BERT and 29 percent for GPT. Removing duplicated registers also cut FFs by 16.9 and 16.4 percent, respectively. The matched cycle counts were exactly unchanged. The report image is an earlier snapshot. In a larger design, the same principle applies within a group of non-overlapping calls, rather than necessarily sharing globally.
 
 ### Evidence
-- `../Transformer_Optimizations.md` — T15 shared LayerNorm matched BERT/GPT results and five sequential jobs.
+- `../Transformer_Optimizations.md` — T15 shared LayerNorm matched BERT/GPT results and five sequential jobs. The documented counts are exactly cycle-identical: BERT 64,060 and GPT 52,087. Its netlist analysis attributes additional variance logic to the parent hierarchy; the displayed hierarchy excerpt alone does not establish the complete LayerNorm cost.
 - `../benchmark_results/transformers_20261031_current/bert/utilization_hierarchical.rpt` and `assets/bert_layernorm_report_excerpt.png` — earlier report and rendered excerpt; distinct from the matched revision.
 
-## 17 — Spend parallelism on the dominant computation
-Duration: 50 seconds | Window: 10:00–10:50
+## 18 — 2 · Parallelize the dominant computation
+Duration: 45 seconds | Window: 10:35–11:20
 
 ### On slide
 - The FFN occupied **69% of BERT cycles** and **57% of GPT cycles**, yet only about 3% of LUTs. This made it the right place to spend extra arithmetic.
 - `K_PAR=2` reduces two adjacent activation-weight terms per cycle. One packed activation read supplies both values; dual-port BRAM supplies two weight rows. Accumulation, bias, requantization and output remain bit-exact.
-- Matched full runs: BERT **97,848 → 64,060 cycles (−34.5%)**; GPT **72,527 → 52,087 (−28.2%)**. LUTs rise about **1.5%**, while BRAM, DSP count and estimated clock are unchanged.
+- Matched full runs: BERT **97,848 → 64,060 cycles (−34.5%)**; GPT **72,527 → 52,087 (−28.2%)**. LUTs rise about **1.5%** and FFs about **0.6%** in both models; BRAM and DSP count are unchanged. Matched FFs: BERT **41,896 → 42,164**; GPT **43,100 → 43,365**.
 
 ### Visual
 Bars labelled “Cycles spent in the FFN” and a matched cycle table on the left; two operand pairs, parallel multipliers, an adder and the unchanged accumulator on the right. Metrics use body-sized table text.
 
 ### Speaker notes
-Profiling showed the feed-forward network consumed 69 percent of BERT cycles and 57 percent of GPT cycles, although it used little area. So we process two adjacent reduction terms at once. The activations come from one packed read and the weights from two BRAM ports. The matched runs cut BERT cycles by 34.5 percent and GPT cycles by 28.2 percent for about 1.5 percent more LUTs, without changing the checked outputs.
+Area was only one bottleneck. In the simulation waveforms, the FFN occupied long stretches of execution; the measured profile put it at 69 percent of BERT cycles and 57 percent of GPT cycles. That motivated spending a little more hardware there. As discussed in the CNN section, K_PAR processes multiple terms of a dot product in parallel. We brought that same idea into the transformer FFN: with K_PAR equal to two, each output lane accumulates two products per cycle. One packed activation read and two weight-memory ports feed the calculation. Complete-run cycles fall by 34.5 and 28.2 percent, for about 1.5 percent more LUTs and 0.6 percent more FFs. BRAM and DSP counts stay unchanged, and checked outputs match.
 
 ### Evidence
-- `../Transformer_Optimizations.md` — T13 profile, hardware mapping and matched full-top measurements.
+- `../Transformer_Optimizations.md` — T13 profile (69% BERT / 57% GPT), hardware mapping and matched full-top measurements.
+- `../system_verilog/demo/TRANSFORMER_OPT_EXPERIMENTS.md`, BERT/GPT flow views — waveforms show long FFN state intervals. These demo traces are different revisions/scopes from the pre-T13 percentage profile; do not assign their durations to that baseline.
 - `../system_verilog/rtl/ffn_core.sv` and `../system_verilog/rtl/packed_row_ram_2r.sv` — implemented two-way reduction and two-read weight storage.
 
-## 18 — A few extra cycles can shorten the critical path
-Duration: 50 seconds | Window: 10:50–11:40
+## 19 — 3 · Shorten the critical path
+Duration: 45 seconds | Window: 11:20–12:05
 
 ### On slide
 - After earlier optimization, one 23÷13-bit softmax divide was the longest single-cycle path. The first timing-closing iterative milestone reused a six-step restoring-divider stage for **four cycles**.
 - Matched BERT post-synthesis critical period **16.074 → 7.537 ns**; complete-run cycles **97,754 → 97,853 (+99, +0.10%)**. Exact integer quotient and bit-exact regression were retained.
-- The final RTL later uses eight divide cycles; this slide isolates the earlier four-cycle clock-versus-cycle tradeoff. Routed validation is presented with the final combined results on slide 22.
+- Matched BERT FFs: **43,468 → 46,354 (+2,886; +6.6%)**. The iterative divider retains intermediate state in registers.
+- This slide isolates the measured four-cycle clock-versus-cycle tradeoff. Routed validation is presented with the final combined results on slide 22.
 
 ### Visual
 Compact critical-period and cycle table on the left, followed by the +99-cycle tradeoff. On the right, a restoring-divider stage feeds remainder/quotient registers and a feedback arrow shows iterative reuse. The clock tradeoff is explained without a large numeric headline.
 
 ### Speaker notes
-After simpler paths were fixed, the softmax divider limited the clock. A single cycle had to do the full quotient. We reused a shorter six-step divider stage over four cycles, keeping exactly the same integer answer. In this milestone, BERT adds only 99 whole-run cycles, about a tenth of a percent, while the estimated critical period falls from 16.07 to 7.54 nanoseconds. The final design tunes this further to eight divider cycles. We will show final routed timing with the combined results.
-
-If asked about this intermediate version: its separate out-of-context route met the 10 ns constraint with +0.982 ns BERT and +1.726 ns GPT setup slack. These belong to the earlier four-cycle divider, not the final design.
+Cycle profiling tells us where execution time goes; timing reports tell us what limits the clock. Here the softmax divide was the longest path. We kept the integer calculation exact but reused a shorter divider stage across four cycles. The same division work is spread across clock edges, so less logic must settle within one cycle. The estimated critical period falls from 16.074 to 7.537 ns, while the complete BERT run gains only 99 cycles. Retaining intermediate divider state raises FF usage by 6.6 percent. At a fixed clock this improves timing closure, not cycle count.
 
 ### Evidence
 - `../system_verilog/TRANSFORMER_BENCHMARK.md` — T12/T12b post-synthesis path, exactness, cycles and separately routed timing.
-- `../Transformer_Optimizations.md` — T12/T18 notes on divider iteration and later eight-cycle choice.
+- `../Transformer_Optimizations.md` — T12/T12b notes on the iterative divider and four-cycle comparison.
 
-## 19 — Remove intermediate storage and copying
-Duration: 50 seconds | Window: 11:40–12:30
+## 20 — 4 · Remove intermediate storage and copying
+Duration: 45 seconds | Window: 12:05–12:50
 
 ### On slide
 - Lead example: score groups now feed softmax as matmul produces them, removing four intermediate score RAMs and the reread stage. In its matched six-cycle-divider comparison, BRAM falls **149 → 131** for BERT and **135.5 → 117.5** for GPT: **18 tiles per model**. BERT also saves **603 cycles**; GPT saves **140**.
 - Supporting examples from separate revisions: direct writes to Kᵀ remove the K copy/transpose (**eight BRAM tiles per model**); one packed X RAM removes activation reloads and private head copies (**six BRAM tiles per model**).
-- FlightLLM's statement, “Activations reside in the on-chip memory during the decode stage,” motivates locality. Its HBM result is distinct from our on-chip copy elimination. These separate matched improvements are not additive.
+- These separate matched improvements are not additive.
 
 ### Visual
-A compact score-delivery comparison and two supporting examples occupy the left column. Aligned vertical before/after paths on the right show the removed score RAM. The FlightLLM quote is a separate bottom line.
+A compact score-delivery comparison and two supporting examples occupy the left column. Aligned vertical before/after paths on the right show the removed score RAM.
 
 ### Speaker notes
-The strongest storage example is direct score delivery. The old attention core wrote every score row into RAM, then read it back for softmax, even though nothing reused it. The new path streams the groups directly and starts normalization at the last group. In a matched comparison that removes 18 BRAM tiles per model and saves 603 BERT cycles. Direct K-transpose writes and a single packed X RAM apply the same principle elsewhere, removing a copy step and duplicate activation stores. FlightLLM motivates locality, but these numbers are ours and come from separate comparisons.
+Next we looked at movement that did no useful computation. Matmul wrote scores into RAM, then reread them for softmax. Direct delivery removes that intermediate store: softmax starts when the row is complete, and can overlap the next row’s score computation. This saves 18 BRAM tiles per model, plus 603 BERT cycles and 140 GPT cycles in the matched comparison. Direct K-transpose writes and shared packed activations apply the same idea elsewhere. The tradeoff is tighter producer-consumer coordination. These figures come from separate matched comparisons.
 
 ### Evidence
 - `../Transformer_Optimizations.md` — T19 direct scores on the same divider setting, T16 direct Kᵀ, T17 packed X matched revisions.
 - `../system_verilog/rtl/attention_core.sv`, `../system_verilog/rtl/matmul_v2.sv` and `../system_verilog/demo/TRANSFORMER_OPT_EXPERIMENTS.md` — implemented path and activation trace.
-- [Zeng et al., *FlightLLM*, introduction and §4.1](https://arxiv.org/html/2401.03868v2) — exact short quotation and off-chip locality context.
 
-## 20 — Skip unnecessary work: CLS-only and KV cache
-Duration: 70 seconds | Window: 12:30–13:40
+## 21 — 5 · Skip unnecessary work
+Duration: 55 seconds | Window: 12:50–13:45
 
 ### On slide
 - **BERT:** earlier layer computes all rows. The final layer computes only the CLS query and output, retaining every token's K/V context.
@@ -477,7 +497,7 @@ Duration: 70 seconds | Window: 12:30–13:40
 Two compact, aligned diagrams each show one query, the retained K/V context, attention, and a simple output label. BERT keeps all tokens' K/V; GPT highlights the newly appended cache row. A single small comparison table below both diagrams holds the baselines, cycle counts, and 44.0% / 91.5% reductions at body-text size. No standalone metric headlines.
 
 ### Speaker notes
-Both models avoid producing rows that nobody consumes. BERT's classifier only reads CLS, so the final layer computes that output row alone. The earlier layer still processes every row, and the final layer retains all tokens' keys and values: CLS still attends to the full context. The paired builds save 44 percent of complete-run cycles with identical logits. GPT instead keeps past keys and values across generation steps and computes the new token's row. That saves 91.5 percent in this paired demo, with identical generated tokens. The baseline matters: our uncached mode recomputes all 32 padded rows each step. These are two paired comparisons, not additional multipliers on the cumulative results.
+The last category uses what each model actually consumes. BERT’s classifier needs only CLS, so we compute only the final layer’s CLS output. Earlier layers still process every token, and final-layer keys and values retain the full context. The paired demo saves 44 percent of cycles with matching logits. GPT uses causal attention, so previous tokens’ keys and values remain reusable when a new token arrives. We cache them and compute the new row. Our demo saves 91.5 percent, but its uncached baseline recomputes all 32 padded rows each step. That percentage belongs to this comparison; it is not an additional gain to multiply into the final results.
 
 ### Evidence
 - `../system_verilog/demo/TRANSFORMER_OPT_EXPERIMENTS.md` — CLS-only build-time comparison and KV-cache runtime comparison.
@@ -486,30 +506,32 @@ Both models avoid producing rows that nobody consumes. BERT's classifier only re
 - `evidence_snapshot.json` — archived demo metrics; BERT reduction 44.037227% and GPT reduction 91.528%.
 - BERT changes the last-layer flag in a separate build; it is not a runtime mode switch. Its final Q, scores, AV, output projection, FFN and both LayerNorm calls compute row 0; K/V retain all 32 rows. GPT prompt processing fills the cache before generation.
 
-## 21 — Results · Did the optimizations survive place and route?
-Duration: 60 seconds | Window: 13:40–14:40
+## 22 — Results · Did the optimizations survive place and route?
+Duration: 55 seconds | Window: 13:45–14:40
 
 ### On slide
-| Cumulative full-top RTL metric | BERT baseline → final | GPT baseline → final |
-|---|---:|---:|
-| Cycles / complete run | 97,622 → 58,149 | 72,390 → 44,887 |
-| LUTs / post-synthesis | 187,618 → 73,334 | 284,092 → 70,126 |
-| BRAM tiles / post-synthesis | 178 → 116 | 164.5 → 102.5 |
-| DSPs / post-synthesis | 2,176 → 512 | 2,176 → 320 |
+| Cumulative full-top RTL metric | BERT baseline → final | Reduction | GPT baseline → final | Reduction |
+|---|---:|---:|---:|---:|
+| Cycles / complete run | 97,622 → 58,149 | 40.4% | 72,390 → 44,887 | 38.0% |
+| LUTs / post-synthesis | 187,618 → 73,334 | 60.9% | 284,092 → 70,126 | 75.3% |
+| FFs / post-synthesis | 52,395 → 32,658 | 37.7% | 51,828 → 34,745 | 33.0% |
+| BRAM tiles / post-synthesis | 178 → 116 | 34.8% | 164.5 → 102.5 | 37.7% |
+| DSPs / post-synthesis | 2,176 → 512 | 76.5% | 2,176 → 320 | 85.3% |
 - Workloads: BERT one classification; GPT six prompt plus five generated tokens.
 - **Both meet 100 MHz after routing**, with positive hold slack and zero routing errors.
 | Model | Routed setup slack | Limiting path: shared LayerNorm |
 |---|---:|---|
-| BERT | +2.516 ns | LayerNorm — normalization step |
-| GPT | +2.504 ns | LayerNorm — variance calculation |
+| BERT | +2.516 ns | LayerNorm – normalization step |
+| GPT | +2.504 ns | LayerNorm – variance calculation |
 - Next timing bottleneck: LayerNorm arithmetic and its interconnect.
-- P16, XCU250, Vivado 2022.1; separate out-of-context implementation runs at a 10 ns constraint, not board measurements.
+- Post-synthesis resource ceiling: **23 BERT or 24 GPT copies**, each model alone. Excludes integration overhead; not board-tested.
+- P16, XCU250, Vivado 2022.1; 10 ns target.
 
 ### Visual
-A compact four-row cumulative table above a routed-timing table. Use restrained teal emphasis for final values, a modest 100 MHz headline, and name the two LayerNorm paths. Keep post-synthesis resource comparisons distinct from separate physical implementation results.
+A compact five-row cumulative table above a routed-timing table. Use teal emphasis for the percentage reductions beside each model’s baseline and final values, a modest 100 MHz headline, and name the two LayerNorm paths. Below the resource table, show the projected capacity of 23 BERT or 24 GPT copies, each model alone. Keep post-synthesis resource comparisons distinct from separate physical implementation results.
 
 ### Speaker notes
-Do those improvements survive physical implementation? The top table combines the cumulative results: BERT falls from about 98 thousand to 58 thousand cycles, and GPT from 72 thousand to 45 thousand. LUTs and DSPs also fall substantially. Both models save 62 BRAM tiles: BERT falls from 178 to 116, and GPT from 164.5 to 102.5. These are full-top benchmark counts and post-synthesis resources; the paired demos on the previous slide use different baselines and counters. Below are separate routed checks. Both models meet our 100 megahertz comparison target with roughly plus 2.5 nanoseconds setup slack, positive hold slack and no routing errors. Shared LayerNorm now limits timing: the normalization step for BERT and the variance calculation for GPT. This establishes internal timing closure, not board throughput.
+Finally, the cumulative comparison shows 40.4 percent fewer BERT cycles and 38.0 percent fewer GPT cycles, alongside the resource reductions in the table. FFs also fall by 37.7 percent for BERT and 33.0 percent for GPT. The post-synthesis resource budget projects up to 23 BERT copies or 24 GPT copies on the XCU250, each model alone. That is a resource ceiling before integration overhead, not a verified multi-copy implementation. We used 100 MHz as a common benchmark target across models and revisions. Our objective was to reduce resources and execution cycles while meeting that timing constraint. Separate routed checks pass setup and hold, with about plus 2.5 ns setup slack and no routing errors. Shared LayerNorm now limits timing. This is not the maximum clock: a separate GPT run targeting 6 ns reached a 6.052 ns timing estimate, missing by 0.052 ns. These are implementation results, not measured board throughput.
 
 ### Evidence
 - `../Transformer_Optimizations.md` — cumulative T0/current tables, and BERT/GPT final implementation summaries.
@@ -517,11 +539,13 @@ Do those improvements survive physical implementation? The top table combines th
 - `../system_verilog/GPT_PLACE_AND_ROUTE.md` — GPT routed timing and scope.
 - The paired demos report 58,147 / 44,885 cycles; full-top counters report 58,149 / 44,887. Their two-cycle differences are counter conventions, not improvements.
 - GPT's cumulative baseline already uses caching; do not apply the 91.5% paired reduction to its baseline again. The cumulative history includes several changes beyond the examples shown.
+- Copy estimate: take the minimum whole-copy count across 1,728,000 LUTs, 3,456,000 FFs, 2,688 BRAM tiles and 12,288 DSPs. BERT limits are 23 / 105 / 23 / 24; GPT limits are 24 / 99 / 26 / 38. Counts use the post-synthesis totals displayed above, matching `../system_verilog/TRANSFORMER_BENCHMARK.md`, “Current design (T13–T20)”. Assume shared host I/O rather than separate external pins per copy; shell/control overhead, bandwidth, power and multi-copy routing/timing are not included.
 - Route runs have their own resource totals; the table deliberately retains the standalone post-synthesis cumulative comparison. Do not pair unrelated synthesis WNS with routed timing. Routed hold slack is +0.009 ns BERT / +0.005 ns GPT.
 - BERT's critical path is `rsqrt_addr_reg → pp_in_data_reg[38]` (59.3% routing); GPT's is `mean_val_reg → vsum_reg` (66.6% routing). The 10 ns constraint is a comparison target, not a proven maximum clock or a standard.
+- The separate GPT 6 ns target run reached a 6.052 ns timing estimate (WNS −0.052 ns), narrowly missing the tighter constraint; see `../system_verilog/GPT_PLACE_AND_ROUTE.md`, “6 ns target”.
 - Generated GPT IDs 9, 40, 53, 66, 26 match the INT8 Python reference. Correct RTL execution, not predictive accuracy, is the validation objective.
 
-## 22 — What this project demonstrates
+## 23 — What this project demonstrates
 Duration: 20 seconds | Window: 14:40–15:00
 
 ### On slide

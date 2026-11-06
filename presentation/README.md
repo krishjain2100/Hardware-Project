@@ -1,6 +1,6 @@
 # COL8085 presentation — draft 4
 
-Start with **[slides.pdf](slides.pdf)**. It contains **22 main slides for a 15-minute talk**, followed by five backup slides. All pages are static and self-contained; no PDF animation support is required.
+Start with **[slides.pdf](slides.pdf)**. It contains **23 main slides for a 15-minute talk**, followed by five backup slides. All pages are static and self-contained; no PDF animation support is required.
 
 ## Files to review and edit
 
@@ -10,7 +10,7 @@ Start with **[slides.pdf](slides.pdf)**. It contains **22 main slides for a 15-m
 | [slides.tex](slides.tex) | Editable Beamer layout, vector diagrams, tables, and charts |
 | [gpt_slides.tex](gpt_slides.tex) | Retained source for three removed GPT detail slides; excluded from the deck |
 | [speaker_notes.md](speaker_notes.md) | Rehearsal script with a timing table; generated from `content.md` |
-| [talk_track.md](talk_track.md) | Transformer-only speaking outline for slides 16–22 |
+| [talk_track.md](talk_track.md) | Transformer-only speaking outline for slides 15–22 |
 | [slides_with_notes.pdf](slides_with_notes.pdf) | Each slide followed by its speaker-note page |
 | [notes.tex](notes.tex) | Beamer notes generated from the Markdown |
 | [evidence_snapshot.json](evidence_snapshot.json) | Small snapshot of numerical evidence, with original paths and hashes |
@@ -19,15 +19,32 @@ Start with **[slides.pdf](slides.pdf)**. It contains **22 main slides for a 15-m
 
 The `.tex` source is fully editable. The PDF is the presentation output, not the authoring format. This is a Beamer deck rather than a PowerPoint `.pptx` file, as confirmed in the request.
 
+The transformer section now runs from slides 15–22: roadmap, architecture, four common optimization categories, model-specific work reduction, and results. Architecture leads directly into the numbered optimization slides. Revised speaking notes retain 6:10 for transformers and 15:00 overall. Earlier revision notes below use their original slide numbering.
+
 ## Design and pacing
 
 - 16:9, DejaVu Serif typography, warm white background, dark text, teal highlights, amber for measured costs.
 - Static diagrams and chart pairs. No animation or duplicate overlay pages.
-- 22 main slides total exactly 900 seconds. The timed script is generated from `content.md`; rehearse once and adjust delivery if pointing at diagrams needs more time.
+- 23 main slides total exactly 900 seconds. The timed script is generated from `content.md`; rehearse once and adjust delivery if pointing at diagrams needs more time.
 - Appendix is outside the 15 minutes. No live-demo time or separate Q&A time is included.
 - Names are not invented. Add the presenting team's names to the title slide when ready.
 
 ## Editing and rebuilding
+
+For an automatically refreshing browser preview on macOS:
+
+```bash
+python3 presentation/preview.py
+```
+
+Open <http://127.0.0.1:8765>. Use the arrow keys or slide number to navigate.
+Saving the presentation sources or assets rebuilds both PDFs and refreshes the
+current slide. Failed builds keep the last successful preview visible and expose
+a build-log link. Stop with Ctrl+C; use `--port 8766` if the default port is busy.
+The preview uses Python, Swift/PDFKit (from Apple's developer tools), and the TeX
+compiler below. Generated preview files live in ignored `.preview/`. When
+Matplotlib is installed, its bundled DejaVu fonts are used without installing
+system fonts; otherwise the fonts must already be installed.
 
 Use Tectonic, or XeLaTeX with Beamer, TikZ, fontspec, booktabs, and DejaVu Serif / DejaVu Sans Mono fonts installed:
 
@@ -118,7 +135,7 @@ Slides 4–12 use the transformer section as the design reference: consistent 8.
 - Slide 15 keeps the BERT/GPT model and dataset comparison, with the shared logical attention/FFN structure. Its speaking transition introduces selected optimization examples grouped by principle, not implementation order. Final routed validation is consolidated on slide 21.
 - Slide 16 shares LayerNorm across five non-overlapping calls and shows an earlier pre-sharing hierarchy excerpt. The image is evidence of duplication, not the before row of the matched comparison or a Vivado GUI capture.
 - Slide 17 uses the FFN cycle profile to motivate two-way reduction and shows matched BERT/GPT cycle gains. Slide 18 shows only the four-cycle iterative divider's post-synthesis clock-versus-cycle tradeoff; its intermediate routed check stays in speaker notes. The final divider setting is eight cycles.
-- Slide 19 leads with direct score delivery, then gives direct Kᵀ writes and packed X RAM as supporting memory-copy examples. Their measured changes come from separate matched revisions. The FlightLLM quotation motivates locality without assigning the paper's performance to this RTL.
+- Slide 19 leads with direct score delivery, then gives direct Kᵀ writes and packed X RAM as supporting memory-copy examples. Their measured changes come from separate matched revisions.
 - Slide 20 pairs BERT final-layer CLS-only computation with GPT KV caching: 44.0% / 91.5% fewer cycles in their separate matched demos. GPT's uncached baseline explicitly recomputes all 32 padded rows per step; BERT keeps every token's K/V context.
 - Slide 21 combines both models' cumulative full-top cycles and post-synthesis LUT/BRAM/DSP counts, followed by separate routed checks. Both meet 100 MHz with about +2.5 ns setup slack; shared LayerNorm is now the limiting path. Positive hold and zero routing errors are confirmed. This is not board performance or a proven maximum clock.
 - Removed the three GPT detail slides after the combined results. Slide 21 now leads directly to the closing slide 22. Their editable source remains in `gpt_slides.tex` as a reference, excluded from the PDF and speaking outline.
@@ -126,6 +143,6 @@ Slides 4–12 use the transformer section as the design reference: consistent 8.
 
 The hierarchy image on slide 16 is generated from `benchmark_results/transformers_20261031_current/bert/utilization_hierarchical.rpt` by `python3 presentation/render_layernorm_report.py`. It highlights three distinct LayerNorm-related instances in an earlier pre-sharing snapshot whose whole-top total is 111,310 LUTs. The later matched sharing comparison begins at **109,922 LUTs**, so the image is evidence of duplication, not the before row of the adjacent comparison. The previously recorded read-only SSH checksum matched the archived report to its Vivado-server original.
 
-FlightLLM's exact quoted statement appears in its introduction: “Activations reside in the on-chip memory during the decode stage.” Its [Section 4.1](https://arxiv.org/html/2401.03868v2) explains keeping decode activation vectors on chip to avoid HBM round trips. Our packed X RAM applies the locality idea to **on-chip activation copies** and has its own measured −4,352 BERT cycles and −6 BRAM tiles. The separate LayerNorm-sharing revision cuts BERT LUTs by 28%; these local results must not be summed. GPT's KV paired demo uses an off-mode that recomputes all 32 padded rows. The paper does not support our numerical gains.
+Packed X RAM removes on-chip activation copies, with measured −4,352 BERT cycles and −6 BRAM tiles in its matched revision. These gains come from a separate comparison from the LayerNorm change and should not be added to its results.
 
 The separate LeNet K_PAR tuning slide has been removed. Its explanation and source references are retained in the matmul/K_PAR slide notes; that slide now has 75 seconds, preserving the 15-minute schedule.
