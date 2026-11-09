@@ -1,0 +1,44 @@
+\relax 
+\providecommand\hyper@newdestlabel[2]{}
+\providecommand\HyField@AuxAddToFields[1]{}
+\providecommand\HyField@AuxAddToCoFields[2]{}
+\citation{hello}
+\citation{warden}
+\citation{hello}
+\citation{jacob}
+\citation{eyeriss}
+\citation{zhang15}
+\@writefile{toc}{\contentsline {section}{\numberline {1}Models and datasets}{1}{section.1}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces Workloads. $^\dagger $DS-CNN-S reference already uses fake-quantised activations. All models were trained by us; preprocessing (padding, MFCC, tokenisation) is done in Python.}}{1}{table.caption.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {2}Architecture overview}{1}{section.2}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Unified accelerator. One interface, five engines that share the same building blocks; one model runs at a time.}}{1}{figure.caption.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {3}Decisions versus optimisations}{1}{section.3}\protected@file@percent }
+\citation{zhang15}
+\citation{eyeriss}
+\citation{aocstream}
+\citation{dnnbuilder}
+\citation{alwani}
+\citation{kroes}
+\citation{pope}
+\@writefile{toc}{\contentsline {section}{\numberline {4}LeNet-5 / MNIST: from a serial engine to a balanced pipeline}{2}{section.4}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces LeNet optimisation history (cycles from RTL simulation; Fmax $=1000/(10-\mathrm  {WNS})$ post-synthesis). Projection = resource-feasible copies on the U250 $\times $ Fmax / interval; a resource bound, not a board measurement. Final design: 18,436 LUT, 13,581 FF, 18.5 BRAM, 0 DSP; 93 copies (LUT-limited). Per engine at 100\,MHz: 23,946 images/s.}}{2}{table.caption.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {5}BERT / SST-2 and GPT / TinyStories}{2}{section.5}\protected@file@percent }
+\citation{hello}
+\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces Cumulative transformer results, full-top synthesis each. After place and route both meet 100\,MHz (setup slack +2.516\,ns BERT, +2.504\,ns GPT, hold positive, 0 routing errors); the shared LayerNorm is now the critical path. GPT emits one token every 5,519 cycles.}}{3}{table.caption.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {6}MLP / FashionMNIST and DS-CNN-S / Speech Commands}{3}{section.6}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {7}Results: correctness and speed of the unified accelerator}{3}{section.7}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {4}{\ignorespaces Behavioural simulation through the unified wrapper (Icarus). All five are bit-exact with the INT8 Python reference: every logit and the class for the classifiers, and the generated token IDs for GPT (\texttt  {a little girl named lily}). CNN gaps include a 20-cycle output hold.}}{3}{table.caption.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {8}Resource estimation}{3}{section.8}\protected@file@percent }
+\bibcite{hello}{1}
+\bibcite{warden}{2}
+\bibcite{jacob}{3}
+\bibcite{eyeriss}{4}
+\bibcite{zhang15}{5}
+\bibcite{dnnbuilder}{6}
+\bibcite{alwani}{7}
+\bibcite{aocstream}{8}
+\bibcite{kroes}{9}
+\bibcite{pope}{10}
+\@writefile{lot}{\contentsline {table}{\numberline {5}{\ignorespaces Per-module post-synthesis resources and the extrapolated unified total (U250: 1,728,000 LUT, 3,456,000 FF, 2,688 BRAM tiles, 12,288 DSP).}}{4}{table.caption.6}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {9}Contributions}{4}{section.9}\protected@file@percent }
+\gdef \@abspage@last{4}
