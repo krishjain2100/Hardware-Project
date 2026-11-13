@@ -1,7 +1,0 @@
-Demo sheet filling for transformer optimisation
-Transformers waves alligned according to sheet
-Code cleanup and reorganiaton according to Demo sheet
-
-
-README.md containing vivado version and shit
-GUI checks, proper memory files according to set P values
