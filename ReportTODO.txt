@@ -3,5 +3,4 @@ Softmax and Layernorm under Point 5, expand as per requriements
 Jacob et all:
 iss bhai ka paper hai jahan pe int8 inference ki baat ki gayi hai and hamne use kiya hai
 
-
 Explain AudioCNN and redudant testbecnehs so AI

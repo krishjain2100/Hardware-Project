@@ -33,7 +33,7 @@ COL861 project report \quad|\quad Arjav Jain (2024CS10254), Harit Mangal (2024CS
 \vspace{4pt}
 
 We built one hand-written SystemVerilog accelerator, \texttt{unified\_accelerator\_top}, that runs five INT8 networks (dense, two kinds of convolution, encoder and decoder attention).
-Every engine is checked against an integer Python model of the same network. Classifier accuracy is compared with FP32; GPT next-token accuracy is evaluated on 512 held-out stories (16,384 next-token predictions).
+Every engine is checked against an integer Python model of the same network. Classifier accuracy is compared with FP32; GPT correctness is verified by bit-exact comparison of RTL logits with the integer reference.
 Synthesis uses Vivado 2022.1 on \texttt{xcu250-figd2104-2L-e} (Alveo U250; the largest LUT/FF part installed on the course server) with a 10\,ns clock.
 Tags: \dec{} = design decision, \opt{} = optimisation (definition in \S3).
 
@@ -49,10 +49,10 @@ DS-CNN-S \cite{hello} & Speech Commands V1 \cite{warden} (12 labels) & 49$\times
 \addlinespace[2pt]
 BERT, 2 layers & SST-2 (binary sentiment) & \begin{tabular}[t]{@{}l@{}}$d$=64, 4 heads, FFN 256\\vocab 2,048, length 32 tokens\end{tabular} & 77.64\% & 77.29\% & 15 / 872\\
 \addlinespace[2pt]
-GPT, 2 layers & TinyStories (next token) & \begin{tabular}[t]{@{}l@{}}$d$=64, 4 heads, FFN 256\\vocab 512, length 32 tokens\end{tabular} & 28.17\% & 28.15\% & 1,193 / 16,384\\
+GPT, 2 layers & TinyStories (next token) & \begin{tabular}[t]{@{}l@{}}$d$=64, 4 heads, FFN 256\\vocab 512, length 32 tokens\end{tabular} & \multicolumn{3}{c}{Logits match INT8 reference}\\
 \bottomrule
 \end{tabular}
-\caption{FP32/INT8 accuracy and prediction disagreements (examples for classifiers; tokens for GPT, using the actual preceding tokens as input). $^\dagger$DS-CNN-S reference uses fake-quantised activations. All models were trained by us; preprocessing is done in Python.}
+\caption{Workloads and classifier FP32/INT8 accuracy. Changed predictions count differing classifier labels. $^\dagger$DS-CNN-S reference uses fake-quantised activations. All models were trained by us; preprocessing is done in Python.}
 \end{table}
 
 \textbf{Why these five \dec.} They cover every operator class an NPU must handle: pure GEMV (MLP), sliding-window convolution with pooling (LeNet), depthwise + pointwise convolution with stride and padding (DS-CNN-S, taken from \emph{Hello Edge} \cite{hello}), and attention with LayerNorm and softmax in both bidirectional (BERT) and causal, autoregressive form (GPT). They span images, audio and text. The transformers are deliberately compact ($d$=64, 2 layers) so that RTL simulation and full-top synthesis stay tractable; their structure is the full one (embeddings, multi-head attention, residuals, LayerNorm, FFN, task head).
@@ -79,7 +79,7 @@ GPT, 2 layers & TinyStories (next token) & \begin{tabular}[t]{@{}l@{}}$d$=64, 4 
 \caption{Unified accelerator. One interface, five engines that share the same building blocks; one model runs at a time.}
 \end{figure}
 
-\textbf{INT8 storage, INT32 arithmetic \dec.} Weights, activations, embeddings and softmax/LayerNorm outputs are INT8 (4$\times$ less memory than FP32, so every model fits on chip). Products accumulate in INT32 with INT32 bias. \texttt{post\_proc} brings each layer back to INT8 with an integer-only requantisation \cite{jacob}: $y=\mathrm{clamp}\big((acc\cdot M + 2^{s-1})\gg s\big)$, with $M,s$ fixed offline. It rounds instead of truncating, saturates instead of wrapping, gives ReLU for free (clamp to 0..127), and is pipelined over 16 lanes. The final layer keeps INT32 logits for the argmax. Table~1 shows classifier accuracy drops of at most 0.47 percentage points. GPT accuracy is discussed in \S5.
+\textbf{INT8 storage, INT32 arithmetic \dec.} Weights, activations, embeddings and softmax/LayerNorm outputs are INT8 (4$\times$ less memory than FP32, so every model fits on chip). Products accumulate in INT32 with INT32 bias. \texttt{post\_proc} brings each layer back to INT8 with an integer-only requantisation \cite{jacob}: $y=\mathrm{clamp}\big((acc\cdot M + 2^{s-1})\gg s\big)$, with $M,s$ fixed offline. It rounds instead of truncating, saturates instead of wrapping, gives ReLU for free (clamp to 0..127), and is pipelined over 16 lanes. The final layer keeps INT32 logits for the argmax. Table~1 shows classifier accuracy drops of at most 0.47 percentage points.
 
 \textbf{One matmul engine for everything \dec.} Every layer, convolutions included, is $C = A\,B$. \texttt{matmul\_v2} is \emph{output-stationary} \cite{eyeriss}: each cycle one activation of $A$ is broadcast to $P$ lanes, one packed read gives the $P$ weights of a row of $B$, and each lane accumulates into its own INT32 register for all $K$ steps, so partial sums never go back to memory. \texttt{K\_PAR} adds a second axis, reducing several $K$ terms per lane per cycle through a small adder tree \cite{zhang15}. We chose $P$ by sweep: on LeNet, $P$=1/4/8/16/32 gives 1.0/3.6/7.2/10.4/11.0$\times$ speed-up for 7/33/64/128/256 DSPs. Going 16$\to$32 saves 4.8\% of cycles for 2$\times$ the DSPs, because small layers (6--16 outputs) cannot fill the lanes. Transformers use $P$=16; the CNNs and MLP use $P$=8 plus layer-specific \texttt{K\_PAR}.
 
@@ -191,9 +191,7 @@ Latency at est.\ Fmax & 3.38 ms & 0.32 ms & 10.5$\times$ & 2.47 ms & 0.23 ms & 1
 \caption{Cumulative transformer results, full-top synthesis each. After place and route both meet 100\,MHz (setup slack +2.516\,ns BERT, +2.504\,ns GPT, hold positive, 0 routing errors). GPT emits one token every 5,519 cycles.}
 \end{table}
 
-\textbf{Stopping point.} After these four optimisation categories, the final routed critical paths in both models lie inside the shared LayerNorm. This brought the work full circle: LayerNorm was initially a major hardware cost, and after sharing it and improving the surrounding logic, it became the clock-frequency bottleneck. Both models met the 100\,MHz target, making this a practical stopping point for the project; further timing improvements would require revisiting the LayerNorm datapath.
-
-\textbf{GPT accuracy.} The integer model achieves 28.15\% exact next-token accuracy on 512 held-out stories, using one 32-token window per story with a seeded random starting position and the actual preceding tokens as input. Of the evaluation targets, 13.96\% fall outside the 512-token vocabulary and are labelled \texttt{<unk>}. Because \texttt{<unk>} is suppressed during generation, all these targets count as errors; accuracy on in-vocabulary targets is 32.72\%. Unlike sentiment classification, next-token prediction can have several reasonable answers. Exact-match scoring penalises valid alternatives; the 51.28\% top-5 accuracy shows that the model identifies the recorded continuation in over half the cases, even when it does not rank it first.
+\textbf{Stopping point:} After these four optimisation categories, the final routed critical paths in both models lie inside the shared LayerNorm. This brought the work full circle: LayerNorm was initially a major hardware cost, and after sharing it and improving the surrounding logic, it became the clock-frequency bottleneck. Both models met the 100\,MHz target, making this a practical stopping point for the project; further timing improvements would require revisiting the LayerNorm datapath.
 
 
 \section{MLP / FashionMNIST and DS-CNN-S / Speech Commands}
@@ -219,7 +217,7 @@ GPT (5 tokens) & 100 & P=16, KV cache & 44,887 & 0.45 ms & 5,519 cycles / token\
 \caption{Behavioural simulation through the unified wrapper (Icarus). All five are bit-exact with the INT8 Python reference: every logit and the class for the classifiers, and the generated token IDs for GPT (\texttt{a little girl named lily}). CNN gaps include a 20-cycle output hold.}
 \end{table}
 
-\textbf{Verification flow.} Python exports INT8 weights and test vectors; per-module testbenches (matmul, LayerNorm, softmax, mlp\_core, \ldots) and full-model testbenches compare every logit against an integer reference that mirrors the RTL. Classifier references are checked against FP32 on their evaluation sets; GPT accuracy is evaluated using the integer Python reference as described in \S5. Full-top GPT RTL simulation matches all 131,072 reference logits and 256 predicted tokens across eight held-out windows. The demo compares PyTorch outputs with the behavioural simulation for randomly chosen inputs.
+\textbf{Verification flow.} Python exports INT8 weights and test vectors; per-module testbenches (matmul, LayerNorm, softmax, mlp\_core, \ldots) and full-model testbenches compare every logit against an integer reference that mirrors the RTL. Classifier references are checked against FP32 on their evaluation sets. Full-top GPT RTL simulation matches all 131,072 checked reference logits across 256 token positions in eight 32-token input windows. The demo compares PyTorch outputs with the behavioural simulation for randomly chosen inputs.
 
 \section{Resource estimation}
 The full unified top is too large to re-synthesise after every change, so we follow the module method: synthesise each model top separately (same part, tool, 10\,ns clock and real weight ROMs), then sum. The cut is the five model tops plus the wrapper glue. It has no overlap, because the wrapper instantiates each engine exactly once, and folded layers and shared units are physical single instances inside them (count $n_i=1$). Estimated total $R_r=\sum_i R_{i,r}+R_{\text{glue},r}$ for each resource $r$.
