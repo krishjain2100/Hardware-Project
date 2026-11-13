@@ -55,6 +55,8 @@ GPT, 2 layers & TinyStories (next token) & \begin{tabular}[t]{@{}l@{}}$d$=64, 4 
 \caption{Workloads and classifier FP32/INT8 accuracy. Changed predictions count differing classifier labels. $^\dagger$DS-CNN-S reference uses fake-quantised activations. All models were trained by us; preprocessing is done in Python.}
 \end{table}
 
+\textbf{GPT evaluation.} Exact next-token accuracy counts plausible alternative continuations as errors and alone does not measure generated-text quality. Broader language-model evaluation is outside this hardware project's scope, so we report bit-exact RTL logit agreement with the INT8 reference rather than GPT accuracy.
+
 \textbf{Why these five \dec.} They cover every operator class an NPU must handle: pure GEMV (MLP), sliding-window convolution with pooling (LeNet), depthwise + pointwise convolution with stride and padding (DS-CNN-S, taken from \emph{Hello Edge} \cite{hello}), and attention with LayerNorm and softmax in both bidirectional (BERT) and causal, autoregressive form (GPT). They span images, audio and text. The transformers are deliberately compact ($d$=64, 2 layers) so that RTL simulation and full-top synthesis stay tractable; their structure is the full one (embeddings, multi-head attention, residuals, LayerNorm, FFN, task head).
 
 \section{Architecture overview}

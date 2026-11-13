@@ -12,7 +12,6 @@
 \@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces Workloads and classifier FP32/INT8 accuracy. Changed predictions count differing classifier labels. $^\dagger $DS-CNN-S reference uses fake-quantised activations. All models were trained by us; preprocessing is done in Python.}}{1}{table.caption.1}\protected@file@percent }
 \@writefile{toc}{\contentsline {section}{\numberline {2}Architecture overview}{1}{section.2}\protected@file@percent }
 \@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Unified accelerator. One interface, five engines that share the same building blocks; one model runs at a time.}}{1}{figure.caption.2}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {3}Decisions versus optimisations}{1}{section.3}\protected@file@percent }
 \citation{zhang15}
 \citation{eyeriss}
 \citation{aocstream}
@@ -20,6 +19,7 @@
 \citation{alwani}
 \citation{kroes}
 \citation{pope}
+\@writefile{toc}{\contentsline {section}{\numberline {3}Decisions versus optimisations}{2}{section.3}\protected@file@percent }
 \@writefile{toc}{\contentsline {section}{\numberline {4}LeNet-5 / MNIST: from a serial engine to a balanced pipeline}{2}{section.4}\protected@file@percent }
 \@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces LeNet optimisation history (cycles from RTL simulation; Fmax $=1000/(10-\mathrm  {WNS})$ post-synthesis). Projection = resource-feasible copies on the U250 $\times $ Fmax / interval; a resource bound, not a board measurement. Final design: 18,436 LUT, 13,581 FF, 18.5 BRAM, 0 DSP; 93 copies (LUT-limited). Per engine at 100\,MHz: 23,946 images/s.}}{2}{table.caption.3}\protected@file@percent }
 \@writefile{toc}{\contentsline {section}{\numberline {5}BERT / SST-2 and GPT / TinyStories}{2}{section.5}\protected@file@percent }
