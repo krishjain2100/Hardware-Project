@@ -34,8 +34,9 @@ COL861 project report \quad|\quad Arjav Jain (2024CS10254), Harit Mangal (2024CS
 
 We built one hand-written SystemVerilog accelerator, \texttt{unified\_accelerator\_top}, that runs five INT8 networks (dense, two kinds of convolution, encoder and decoder attention).
 Every engine is checked against an integer Python model of the same network. Classifier accuracy is compared with FP32; GPT correctness is verified by bit-exact comparison of RTL logits with the integer reference.
-Synthesis uses Vivado 2022.1 on \texttt{xcu250-figd2104-2L-e} (Alveo U250; the largest LUT/FF part installed on the course server) with a 10\,ns clock.
-Tags: \dec{} = design decision, \opt{} = optimisation (definition in \S3).
+Synthesis uses Vivado 2022.1 on \texttt{xcu250-figd2104-2L-e} (Alveo U250) with a 10\,ns clock.
+
+\textbf{Decisions vs optimisations.} A decision \dec{} fixes how the hardware is built before there is anything to measure: number format, dataflow, interface, which work to skip. An optimisation \opt{} starts from a working, bit-exact design, targets a bottleneck we measured, and is re-verified and compared with that earlier version under the same part, clock and inputs. Ideas from papers are cited; uncited ones are our own.
 
 \section{Models and datasets}
 \begin{table}[h]\centering\small
@@ -56,8 +57,6 @@ GPT, 2 layers & TinyStories (next token) & \begin{tabular}[t]{@{}l@{}}$d$=64, 4 
 \end{table}
 
 \textbf{GPT evaluation.} Exact next-token accuracy counts plausible alternative continuations as errors and alone does not measure generated-text quality. Broader language-model evaluation is outside this hardware project's scope, so we report bit-exact RTL logit agreement with the INT8 reference rather than GPT accuracy.
-
-\textbf{Why these five \dec.} They cover every operator class an NPU must handle: pure GEMV (MLP), sliding-window convolution with pooling (LeNet), depthwise + pointwise convolution with stride and padding (DS-CNN-S, taken from \emph{Hello Edge} \cite{hello}), and attention with LayerNorm and softmax in both bidirectional (BERT) and causal, autoregressive form (GPT). They span images, audio and text. The transformers are deliberately compact ($d$=64, 2 layers) so that RTL simulation and full-top synthesis stay tractable; their structure is the full one (embeddings, multi-head attention, residuals, LayerNorm, FFN, task head).
 
 \section{Architecture overview}
 \begin{figure}[h]\centering
@@ -81,16 +80,49 @@ GPT, 2 layers & TinyStories (next token) & \begin{tabular}[t]{@{}l@{}}$d$=64, 4 
 \caption{Unified accelerator. One interface, five engines that share the same building blocks; one model runs at a time.}
 \end{figure}
 
-\textbf{INT8 storage, INT32 arithmetic \dec.} Weights, activations, embeddings and softmax/LayerNorm outputs are INT8 (4$\times$ less memory than FP32, so every model fits on chip). Products accumulate in INT32 with INT32 bias. \texttt{post\_proc} brings each layer back to INT8 with an integer-only requantisation \cite{jacob}: $y=\mathrm{clamp}\big((acc\cdot M + 2^{s-1})\gg s\big)$, with $M,s$ fixed offline. It rounds instead of truncating, saturates instead of wrapping, gives ReLU for free (clamp to 0..127), and is pipelined over 16 lanes. The final layer keeps INT32 logits for the argmax. Table~1 shows classifier accuracy drops of at most 0.47 percentage points.
+\textbf{INT8 storage, INT32 arithmetic \dec.} We follow the integer-only inference scheme of Jacob et al.\ \cite{jacob}. Every stored tensor is INT8, products and biases accumulate in INT32, and \texttt{post\_proc} brings each layer back to INT8 with $y=\mathrm{clamp}\big((acc\cdot M + 2^{s-1})\gg s\big)$, where the integer $M$ and shift $s$ replace the layer's real rescale factor. It rounds, saturates, gives ReLU for free (clamp to 0..127) and runs over 16 lanes; the final layer keeps INT32 logits for the argmax. We simplify the paper in two ways: quantisation is symmetric (zero point 0), so its zero-point correction terms disappear, and scales come from post-training calibration, except DS-CNN-S, which trains with fake-quantised activations and folds batch norm into its weights. Table~1 shows a negligible accuracy change for 4$\times$ less memory than FP32, enough for every model to fit on chip.
 
-\textbf{One matmul engine for everything \dec.} Every layer, convolutions included, is $C = A\,B$. \texttt{matmul\_v2} is \emph{output-stationary} \cite{eyeriss}: each cycle one activation of $A$ is broadcast to $P$ lanes, one packed read gives the $P$ weights of a row of $B$, and each lane accumulates into its own INT32 register for all $K$ steps, so partial sums never go back to memory. \texttt{K\_PAR} adds a second axis, reducing several $K$ terms per lane per cycle through a small adder tree \cite{zhang15}. We chose $P$ by sweep: on LeNet, $P$=1/4/8/16/32 gives 1.0/3.6/7.2/10.4/11.0$\times$ speed-up for 7/33/64/128/256 DSPs. Going 16$\to$32 saves 4.8\% of cycles for 2$\times$ the DSPs, because small layers (6--16 outputs) cannot fill the lanes. Transformers use $P$=16; the CNNs and MLP use $P$=8 plus layer-specific \texttt{K\_PAR}.
+\textbf{One matmul engine for everything \dec.} Every layer, convolutions included, is $C = A\,B$. \texttt{matmul\_v2} is \emph{output-stationary} \cite{eyeriss}: each cycle one activation of $A$ is broadcast to $P$ lanes, one packed read gives the $P$ weights of a row of $B$, and each lane accumulates into its own INT32 register for all $K$ steps, so partial sums never go back to memory (Fig.~2).
+\begin{figure}[h]\centering
+\begin{tikzpicture}[font=\scriptsize,x=1cm,y=1cm,
+  n/.style={draw,rounded corners=1.5pt,fill=#1,align=center,inner sep=2pt},n/.default=white]
+\node[n=orange!10,text width=30mm] (x) at (-2.1,2.05) {$x=A[\mathit{row}][k]$, broadcast};
+\node[n=teal!10,text width=44mm] (w) at (2.0,2.05) {$w_0..w_{P-1}$ = row $k$ of $B$ (one packed read)};
+\draw[orange!80!black,line width=.6pt] (-3.2,1.55)--(2.95,1.55);
+\draw[teal!70!black,line width=.6pt] (-2.8,1.4)--(3.35,1.4);
+\draw[orange!80!black,line width=.6pt] (x.south)--(x.south|-0,1.55);
+\draw[teal!70!black,line width=.6pt] (w.south)--(w.south|-0,1.4);
+\foreach \x/\i in {-3/0,-1.6/1,-.2/2,2.75/P-1}{
+  \node[n,minimum width=12mm,minimum height=8mm] at (\x,.65) {$x\cdot w_{\i}$\\$+\mathit{acc}_{\i}$};
+  \draw[orange!80!black,-{Stealth[length=3pt]}] (\x-.2,1.55)--(\x-.2,1.05);
+  \draw[teal!70!black,-{Stealth[length=3pt]}] (\x+.2,1.4)--(\x+.2,1.05);}
+\node at (1.27,.65) {$\cdots$};
+\draw[gray,line width=.5pt] (-3.6,.17)--(-3.6,.08)--(3.4,.08)--(3.4,.17);
+\node[n=orange!10,text width=60mm] (c) at (0,-.55) {$C[\mathit{row}][\mathit{cb}..\mathit{cb}{+}P{-}1]$: $P$ outputs leave together};
+\draw[-{Stealth[length=3pt]}] (0,.08)--(c.north);
+\node[anchor=west,text=gray] at (.1,-.13) {after $K$ cycles};
+\end{tikzpicture}
+\caption{\texttt{matmul\_v2}: one activation and one packed weight word per cycle feed $P$ multiply--accumulate lanes, each with its own INT32 accumulator. Then the engine moves to the next $P$ columns, then the next row.}
+\end{figure}
 
-\textbf{Unified top \dec.} The host writes a 3-bit \texttt{model\_sel}, streams the input over one shared 8$\times$INT8 bus, and pulses \texttt{start}. The CNNs use a streaming \texttt{input\_ready}/\texttt{result\_valid}/\texttt{result\_ready} handshake with ordered result IDs and per-sample cycle tags, so several images can be in flight. MLP, BERT and GPT are one-shot. Each engine keeps its own best width ($P$=8 or 16) rather than one compromise width.
+\textbf{Engine optimisations \opt.} Starting from a single-MAC engine ($P$=1), we widened and tuned it, re-verifying bit-exactness each time:
+\begin{itemize}
+\item \textbf{Output lanes ($P$).} $B$ is stored packed, so one read feeds all $P$ lanes and cycles drop by about $P$. On LeNet, $P$=1/4/8/16/32 gives 1.0/3.6/7.2/10.4/11.0$\times$ speed-up for 7/33/64/128/256 DSPs. Going 16$\to$32 saves only 4.8\% of cycles for 2$\times$ the DSPs, because small layers (6--16 outputs) cannot fill the lanes.
+\item \textbf{Reduction lanes (\texttt{K\_PAR}).} For layers with few outputs but long sums, each lane adds several $K$ terms per cycle through a small registered adder tree \cite{zhang15}. Used in the CNN convolutions and the transformer FFN.
+\item \textbf{No dead cycles.} Reads, multiply and accumulate are pipelined so a new term enters every cycle, and the first product of each output loads the accumulator instead of needing a separate clear cycle.
+\end{itemize}
 
-\section{Decisions versus optimisations}
-We call something a \textbf{decision} \dec{} when it fixes the \emph{form} of the hardware before there is a working design to measure against: which models to run, the number format, the dataflow, folding layers onto one block, the interface, and where the hardware should skip work the model never needs. We call something an \textbf{optimisation} \opt{} only when (i) a working, bit-exact design already existed, (ii) a measurement (cycle profile, utilisation-by-hierarchy, timing path) exposed a specific bottleneck, and (iii) the change was re-verified bit-exact and compared with that predecessor under matched part, clock, tool, weights and inputs. Parameter sweeps that only pick a value ($P$) are decisions supported by data. Ideas taken from papers are cited; uncited ones are our own.
+\textbf{Unified top \dec.} The host picks a model with a 3-bit \texttt{model\_sel}, sends the input over one shared 64-bit bus and pulses \texttt{start}. LeNet and DS-CNN-S can take the next input before the previous result is out, so each result comes back with an ID and its cycle count; MLP, BERT and GPT handle one input at a time. Each engine keeps the lane count that suits it: $P$=16 for the transformers, $P$=8 plus layer-specific \texttt{K\_PAR} for the CNNs and MLP.
 
-\section{LeNet-5 / MNIST: from a serial engine to a balanced pipeline}
+\section{MLP / FashionMNIST}
+Each layer is one \texttt{mlp\_core}: matmul $\to$ bias $\to$ requant $\to$ ReLU. Every weight is used exactly once per image, so cycles $\approx$ weights$/P$: 58,791 / 29,479 / 14,759 cycles at $P$=4/8/16 (exactly 2.0$\times$ per doubling). FC1 holds 200k of the 235k weights and takes 85\% of the time; only FC3 (10 outputs) leaves lanes idle, and it is 1\% of the time.
+\begin{itemize}
+\item \dec{} \textbf{Layers hand off on chip.} Each layer writes its outputs straight into the next layer's input RAM (h1: 256, h2: 128 values). Since all three layers use the same $P$, one output group is written as one packed input row, so no repacking and no trips back to the host. A streaming argmax gives the class as soon as the last logit is written.
+\item \opt{} \textbf{Hidden post-processing.} Bias, requant and ReLU form a 5-stage pipeline that runs while the matmul already computes the next output group, so only the last group's tail adds cycles. ReLU itself costs nothing: it is the requant clamp to 0..127.
+\item \textbf{Explored: zero skipping.} After ReLU about half of each hidden vector is zero. A compressed (index, value) input mode that skips them cut the MLP from 14,784 to about 7,061 cycles at $P$=16, bit-exact. The final shared \texttt{matmul\_v2} is dense-only, so this stays a standalone variant.
+\end{itemize}
+
+\section{LeNet-5 / MNIST}
 The first LeNet ran its layers one after another on dedicated engines: at $P$=8 one image took \textbf{59,510 cycles}. We optimised it in six measured steps (Table~2).
 \begin{itemize}
 \item \opt{} \textbf{Reduction parallelism (K\_PAR).} The cycle trace showed Conv1 and Conv2 dominate, and both have few outputs (6, 16) but long reductions (25, 150 terms). Raising $P$ alone leaves lanes idle, so we parallelise along $K$ \cite{zhang15}: 59,510 $\to$ 15,033 cycles (\textbf{3.96$\times$}).
@@ -151,19 +183,30 @@ Serial baseline & 59,510 & 59,510 & 40.5 & 93.8 MHz & 0.104 M\\
 
 \textbf{Modular layers \dec.} Attention, FFN and LayerNorm are separate reusable modules, and logical layers share one physical transformer block. This structure supports deeper models without redesigning the arithmetic datapath: extending the current two-layer implementation requires changes to layer sequencing and indexing, additional weight storage, and a larger GPT KV cache. Compute hardware is reused, while storage requirements and execution time grow with depth.
 
-\textbf{Vocabulary size \dec.} GPT uses 512 tokens versus BERT's 2,048: GPT produces one output logit per vocabulary token, while BERT's sentiment head produces only two. With 512 vocabulary tokens instead of 2,048, GPT's output layer needs one quarter as many weights and performs one quarter as many multiply--accumulate operations to predict each next token.
+\textbf{Vocabulary size \dec.} GPT uses 512 tokens versus BERT's 2,048, because GPT's output layer produces one logit per vocabulary token: a quarter of the vocabulary means a quarter of the output weights and MACs for every generated token.
 
 \textbf{Avoid unnecessary computation \dec.} BERT computes only the CLS output in its final layer, retaining keys and values for all tokens. GPT uses a KV cache during autoregressive generation \cite{pope}. Both choices are included in the Table~3 baseline.
 
 Measured effect: In paired runs, BERT's CLS-only final layer reduced execution time from 103,903 to 58,147 cycles (44.0\% fewer), with identical logits. GPT's KV cache reduced execution time from 529,795 to 44,885 cycles (91.5\% fewer), with identical generated tokens; this comparison uses a version that recomputes all 32 padded rows at each generation step.
 
-\textbf{LayerNorm \dec.} We use shifts for division by 64 and a reciprocal-square-root lookup table to normalise each 64-element token vector.
+\textbf{LayerNorm.} Rescales each token's 64 values to zero mean and unit variance, then applies a learned scale and shift. With only 256 INT8 levels, rows that drift would saturate or lose precision, so it matters more here than in float.
+\begin{itemize}
+\item \dec{} \textbf{No square root or divider.} Division by 64 is a shift, and $1/\sqrt{\mathrm{var}}$ comes from a 1,024-entry (2\,KB) ROM. Large variances (up to about 16k) are divided by 4 or 16 before the lookup and shifted back after.
+\item \dec{} \textbf{64 lanes in parallel.} Mean and variance are 64-input adder trees, so one row takes about 28 cycles including its read and write. All five LayerNorm passes are 4.7\% of BERT's cycles.
+\item \opt{} \textbf{Narrow widths.} With INT8 inputs, $x-\mu$ always fits in 9 bits, so the 32-bit multipliers became 9-bit ones, and the requant multiply by 1 is skipped. Together these cut BERT's DSPs from 2,176 to 707, before the sharing in item 1 below.
+\end{itemize}
 
-\textbf{Softmax \dec.} We use an exponential lookup table and integer division to compute INT8 attention weights, processing up to 32 attention scores in parallel.
+\textbf{Softmax.} 32 lanes run max $\to$ subtract $\to$ exponential $\to$ sum $\to$ divide, and output INT8 with 1.0 = 127, which goes straight into the $A\cdot V$ matmul.
+\begin{itemize}
+\item \dec{} \textbf{Subtract the max, look up the exponential.} Softmax is unchanged by subtracting the row maximum, and then every exponent is $e^{-d}$ with $d\ge 0$: values stay in $(0,1]$, nothing overflows, and $d$ is directly the address into a 256-entry ROM. A small restoring divider per lane gives the exact floor division the integer reference uses.
+\item \dec{} \textbf{Keep three fractional bits.} The $QK^\top$ dot product is shifted by 7 rather than 10, keeping 3 fractional bits of the logit; the leftover $\times\frac18$ is baked into the ROM. Rounding to whole logits would make each step a 2.7$\times$ jump in $e^x$; mean error against float softmax falls from 0.97 to 0.30 of an INT8 step.
+\item \opt{} \textbf{Divider sized to real ranges.} Since $e\le 127$ and the row sum is at most 4,064, the 48$\div$32-bit dividers became 23$\div$13-bit: LUT per softmax 29.2k $\to$ 14.8k ($-$49\%), no extra cycles.
+\end{itemize}
+Classifiers skip softmax entirely: the largest logit is also the most probable class, so MLP, LeNet, DS-CNN-S and GPT's next-token choice use an argmax tree instead.
 
 \textbf{Verification.} LayerNorm and softmax each passed 80/80 unit checks, matching the integer Python reference exactly.
 
-\textbf{Four optimisation categories \opt.} Each category targets a different primary cost: hardware usage, execution cycles, clock period or memory usage. Their effects can overlap. All comparisons use $P$=16. Results below compare individual revisions with their predecessors; their gains should not be added together.
+\textbf{Transformer-level optimisations \opt.} Beyond the LayerNorm and softmax changes above, we grouped the work into four categories (all included in Table~3). Each targets a different primary cost: hardware usage, execution cycles, clock period or memory usage. Their effects can overlap. All comparisons use $P$=16. Results below compare individual revisions with their predecessors; their gains should not be added together.
 \begin{enumerate}[label=\arabic*.,leftmargin=1.4em]
 \item \textbf{Share hardware when jobs do not overlap \opt.} \emph{Target: hardware usage (LUTs, FFs and DSPs).} The embedding and transformer layers make five sequential LayerNorm calls. We replace three physical LayerNorm units with one shared unit, selecting the inputs and parameters for each call. \emph{Results:} LUTs fell by 28\% for BERT and 29\% for GPT, FFs by about 16\%, and DSPs by 128 in each model. Cycle counts were unchanged.
 
@@ -193,12 +236,10 @@ Latency at est.\ Fmax & 3.38 ms & 0.32 ms & 10.5$\times$ & 2.47 ms & 0.23 ms & 1
 \caption{Cumulative transformer results, full-top synthesis each. After place and route both meet 100\,MHz (setup slack +2.516\,ns BERT, +2.504\,ns GPT, hold positive, 0 routing errors). GPT emits one token every 5,519 cycles.}
 \end{table}
 
-\textbf{Stopping point:} After these four optimisation categories, the final routed critical paths in both models lie inside the shared LayerNorm. This brought the work full circle: LayerNorm was initially a major hardware cost, and after sharing it and improving the surrounding logic, it became the clock-frequency bottleneck. Both models met the 100\,MHz target, making this a practical stopping point for the project; further timing improvements would require revisiting the LayerNorm datapath.
+\textbf{Stopping point:} After these optimisations, the final routed critical paths in both models lie inside the shared LayerNorm. This brought the work full circle: LayerNorm was initially a major hardware cost, and after sharing it and improving the surrounding logic, it became the clock-frequency bottleneck. Both models met the 100\,MHz target, making this a practical stopping point for the project; further timing improvements would require revisiting the LayerNorm datapath.
 
 
-\section{MLP / FashionMNIST and DS-CNN-S / Speech Commands}
-\textbf{MLP.} Each layer is one \texttt{mlp\_core} (matmul $\to$ bias $\to$ requant $\to$ ReLU, with the 5-stage post-processing pipelined under the next group's MACs). Layers chain through small on-chip RAMs (h1: 256, h2: 128 values) and a streaming argmax gives the class as the last logit is written. Every weight is used exactly once per image, so cycles $\approx$ weights$/P$: 58,791 / 29,479 / 14,759 cycles at $P$=4/8/16 (exactly 2.0$\times$ per doubling). FC1 holds 200k of the 235k weights and takes 85\% of the time; only FC3 (10 outputs) leaves lanes idle, and it is 1\% of the time.
-
+\section{DS-CNN-S / Speech Commands}
 \textbf{DS-CNN-S: scope and implementation.} Audio was added late in the project to extend dataset coverage beyond images and text to speech. The priority was to implement the required layers and establish bit-exact end-to-end simulation; LeNet remained the main platform for detailed CNN optimisation. Audio development concluded after functional and streaming validation, before synthesis feedback was incorporated into its memory architecture.
 
 49$\times$10 MFCC $\to$ 10$\times$4 stride-2 conv (64 ch) $\to$ 4$\times$[3$\times$3 depthwise + 1$\times$1 pointwise] $\to$ average pool $\to$ FC 64$\to$12. Depthwise-separable blocks need 7.89$\times$ fewer weights than dense 3$\times$3 convolutions (4,672 vs 36,864 per block) \cite{hello}. \dec{} We map it onto three engines: the initial convolution; DW1/PW1/DW2/PW2; and DW3/PW3/DW4/PW4 + pool + FC. Inside an engine the layers reuse one MAC bank, the same registered MAC tree as LeNet, driven by shape-specific term generators (rectangular, depthwise, pointwise) that handle padding and stride. \opt{} Across engines, different clips run concurrently through three slots. At $P$=16, K=1 this cut the completion interval from 175,577 cycles (single engine) to 77,777. The selected $P$=8, K\_PAR=16 point gives 50,161 cycles to the first result and one result every 22,161 cycles.
@@ -219,7 +260,7 @@ GPT (5 tokens) & 100 & P=16, KV cache & 44,887 & 0.45 ms & 5,519 cycles / token\
 \caption{Behavioural simulation through the unified wrapper (Icarus). All five are bit-exact with the INT8 Python reference: every logit and the class for the classifiers, and the generated token IDs for GPT (\texttt{a little girl named lily}). CNN gaps include a 20-cycle output hold.}
 \end{table}
 
-\textbf{Verification flow.} Python exports INT8 weights and test vectors; per-module testbenches (matmul, LayerNorm, softmax, mlp\_core, \ldots) and full-model testbenches compare every logit against an integer reference that mirrors the RTL. Classifier references are checked against FP32 on their evaluation sets. Full-top GPT RTL simulation matches all 131,072 checked reference logits across 256 token positions in eight 32-token input windows. The demo compares PyTorch outputs with the behavioural simulation for randomly chosen inputs.
+\textbf{Verification flow.} Python exports INT8 weights and test vectors; per-module testbenches (e.g.\ matmul, LayerNorm, softmax) and full-model testbenches compare every logit against an integer reference that mirrors the RTL. Classifier references are checked against FP32 on their evaluation sets. Full-top GPT RTL simulation matches all 131,072 checked reference logits across 256 token positions in eight 32-token input windows. The demo compares PyTorch outputs with the behavioural simulation for randomly chosen inputs.
 
 \section{Resource estimation}
 The full unified top is too large to re-synthesise after every change, so we follow the module method: synthesise each model top separately (same part, tool, 10\,ns clock and real weight ROMs), then sum. The cut is the five model tops plus the wrapper glue. It has no overlap, because the wrapper instantiates each engine exactly once, and folded layers and shared units are physical single instances inside them (count $n_i=1$). Estimated total $R_r=\sum_i R_{i,r}+R_{\text{glue},r}$ for each resource $r$.
