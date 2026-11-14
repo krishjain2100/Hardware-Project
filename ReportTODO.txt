@@ -1,8 +1,5 @@
 Softmax and Layernorm under Point 5, expand as per requriements
 
-Jacob et all:
-iss bhai ka paper hai jahan pe int8 inference ki baat ki gayi hai and hamne use kiya hai
-
 Explain AudioCNN and redudant testbecnehs so AI
 
 LeNet config mismatch: LeNet section / Table 2 final = K=5/8/3, 3 slots, interval 4,176, first result 9,148, 18,436 LUT, 18.5 BRAM.
