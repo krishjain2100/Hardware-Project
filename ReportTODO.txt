@@ -1,12 +1,2 @@
-Softmax and Layernorm under Point 5, expand as per requriements
 
-Explain AudioCNN and redudant testbecnehs so AI
-
-LeNet config mismatch: LeNet section / Table 2 final = K=5/8/3, 3 slots, interval 4,176, first result 9,148, 18,436 LUT, 18.5 BRAM.
-but unified results table says 2 slots, 10,324 cycles, next result every 6,112 (20-cycle hold doesn't explain it),
-and resource table says K=5, 2 slots, 15,662 LUT, 25 BRAM. check which lenet build the unified top uses, then align or note it.
-
-DS-CNN-S interval mismatch: DS-CNN-S section says one result every 22,161 cycles, unified results table says 18,178. pick one or explain.
-
-Trim wordy paras: "Modular layers" (transformer section) and "DS-CNN-S: scope and implementation"
-(the "added late ... concluded before synthesis feedback" part reads defensive, cut to 1 line).
+Explain redudant testbecnehs so AI
