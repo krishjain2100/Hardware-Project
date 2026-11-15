@@ -880,11 +880,11 @@ LaTeX Font Info:    ... okay on input line 30.
 * layoutoffset:(h,v)=(0.0pt,0.0pt)
 * modes: 
 * h-part:(L,W,R)=(44.10185pt, 509.30417pt, 44.10185pt)
-* v-part:(T,H,B)=(36.98866pt, 765.37906pt, 42.67912pt)
+* v-part:(T,H,B)=(36.98866pt, 771.06952pt, 36.98866pt)
 * \paperwidth=597.50787pt
 * \paperheight=845.04684pt
 * \textwidth=509.30417pt
-* \textheight=765.37906pt
+* \textheight=771.06952pt
 * \oddsidemargin=-28.16814pt
 * \evensidemargin=-28.16814pt
 * \topmargin=-72.28133pt
@@ -1053,7 +1053,7 @@ Requested font "ntxsyc" at 10.0pt
 Requested font "ntxexa" at 10.0pt
  -> ntxexa
 LaTeX Font Info:    Font shape `TU/TeXGyreTermesX(0)/m/it' will be
-(Font)              scaled to size 10.0pt on input line 87.
+(Font)              scaled to size 10.0pt on input line 89.
 Requested font "[TeXGyreTermesX-Italic.otf]/OT:script=latn;language=dflt;-ss05;
 +tnum;+lnum;mapping=tex-text;" at 10.0pt
  -> TeXGyreTermesX-Italic.otf
@@ -1065,56 +1065,53 @@ Requested font "[lmmono9-regular]:" at 9.0pt
  -> lmmono9-regular
 Requested font "ntx-Italic-tlf-ot1" at 9.0pt
  -> ntx-Italic-tlf-ot1
-Requested font "ntx-Italic-tlf-ot1" at 10.0pt
- -> ntx-Italic-tlf-ot1
- [1
-
-]
-LaTeX Font Info:    Font shape `TU/lmtt/bx/n' in size <10> not available
-(Font)              Font shape `TU/lmtt/b/n' tried instead on input line 113.
-Requested font "[lmmonolt10-bold]:" at 10.0pt
- -> lmmonolt10-bold
-LaTeX Font Info:    Font shape `TU/TeXGyreTermesX(0)/b/n' will be
-(Font)              scaled to size 7.0pt on input line 135.
-Requested font "[TeXGyreTermesX-Bold.otf]/OT:script=latn;language=dflt;-ss05;+t
-num;+lnum;mapping=tex-text;" at 7.0pt
- -> TeXGyreTermesX-Bold.otf
-LaTeX Font Info:    Font shape `TU/TeXGyreTermesX(0)/b/n' will be
-(Font)              scaled to size 9.0pt on input line 169.
-Requested font "[TeXGyreTermesX-Bold.otf]/OT:script=latn;language=dflt;-ss05;+t
-num;+lnum;mapping=tex-text;" at 9.0pt
- -> TeXGyreTermesX-Bold.otf
 
 
 LaTeX Warning: `h' float specifier changed to `ht'.
 
+Requested font "ntx-Italic-tlf-ot1" at 10.0pt
+ -> ntx-Italic-tlf-ot1
+[1
+
+]
+LaTeX Font Info:    Font shape `TU/TeXGyreTermesX(0)/b/n' will be
+(Font)              scaled to size 7.0pt on input line 134.
+Requested font "[TeXGyreTermesX-Bold.otf]/OT:script=latn;language=dflt;-ss05;+t
+num;+lnum;mapping=tex-text;" at 7.0pt
+ -> TeXGyreTermesX-Bold.otf
+LaTeX Font Info:    Font shape `TU/TeXGyreTermesX(0)/b/n' will be
+(Font)              scaled to size 9.0pt on input line 160.
+Requested font "[TeXGyreTermesX-Bold.otf]/OT:script=latn;language=dflt;-ss05;+t
+num;+lnum;mapping=tex-text;" at 9.0pt
+ -> TeXGyreTermesX-Bold.otf
+ [2]
 Requested font "[lmsans9-regular]:mapping=tex-text;" at 9.0pt
  -> lmsans9-regular
 Requested font "[lmsans10-bold]:mapping=tex-text;" at 9.0pt
  -> lmsans10-bold
-[2] [3] [4]
+ [3] [4]
 LaTeX Font Info:    Font shape `TU/TeXGyreTermesX(0)/m/n' will be
-(Font)              scaled to size 7.3pt on input line 298.
+(Font)              scaled to size 7.3pt on input line 296.
 Requested font "[TeXGyreTermesX-Regular.otf]/OT:script=latn;language=dflt;-ss05
 ;+tnum;+lnum;mapping=tex-text;" at 7.3pt
  -> TeXGyreTermesX-Regular.otf
 LaTeX Font Info:    Font shape `TU/TeXGyreTermesX(0)/m/n' will be
-(Font)              scaled to size 5.5pt on input line 298.
+(Font)              scaled to size 5.5pt on input line 296.
 Requested font "[TeXGyreTermesX-Regular.otf]/OT:script=latn;language=dflt;-ss05
 ;+tnum;+lnum;mapping=tex-text;" at 5.5pt
  -> TeXGyreTermesX-Regular.otf
 LaTeX Font Info:    Font shape `TU/TeXGyreTermesX(0)/m/n' will be
-(Font)              scaled to size 8.0pt on input line 336.
+(Font)              scaled to size 8.0pt on input line 338.
 Requested font "[TeXGyreTermesX-Regular.otf]/OT:script=latn;language=dflt;-ss05
 ;+tnum;+lnum;mapping=tex-text;" at 8.0pt
  -> TeXGyreTermesX-Regular.otf
 LaTeX Font Info:    Font shape `TU/TeXGyreTermesX(0)/m/it' will be
-(Font)              scaled to size 8.0pt on input line 337.
+(Font)              scaled to size 8.0pt on input line 339.
 Requested font "[TeXGyreTermesX-Italic.otf]/OT:script=latn;language=dflt;-ss05;
 +tnum;+lnum;mapping=tex-text;" at 8.0pt
  -> TeXGyreTermesX-Italic.otf
  [5] (report.aux)
 Package rerunfilecheck Info: File `report.out' has not changed.
-(rerunfilecheck)             Checksum: A1A4DE5C97F6ACA86DD3B4336B4055A0;1671.
+(rerunfilecheck)             Checksum: 04C08226F7D927D1DB14CA48903ECE10;1422.
  )
-Output written on report.xdv (5 pages, 329152 bytes).
+Output written on report.xdv (5 pages, 333792 bytes).

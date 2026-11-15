@@ -153,10 +153,10 @@ Each layer is one \texttt{mlp\_core}: matmul $\to$ bias $\to$ requant $\to$ ReLU
 P=8 milestone & First result & Result interval & BRAM tiles & Est.\ Fmax & Projected whole-chip images/s\\
 \midrule
 Serial baseline & 59,510 & 59,510 & 40.5 & 93.8 MHz & 0.104 M\\
-+ K\_PAR=5 & 15,033 & 15,033 & 56 & 101.0 MHz & 0.323 M\\
-+ line buffers & 14,542 & 14,542 & 54 & 107.1 MHz & 0.361 M\\
-+ fused pool, 3-stage pipeline & 7,873 & 4,176 & 51.5 & 151.1 MHz & 1.881 M\\
-+ LUT memories, slot packing & 7,873 & 4,176 & 21.5 & 168.6 MHz & 3.511 M\\
+K\_PAR=5 & 15,033 & 15,033 & 56 & 101.0 MHz & 0.323 M\\
+Line buffers & 14,542 & 14,542 & 54 & 107.1 MHz & 0.361 M\\
+Fused pool, 3-stage pipeline & 7,873 & 4,176 & 51.5 & 151.1 MHz & 1.881 M\\
+LUT memories, slot packing & 7,873 & 4,176 & 21.5 & 168.6 MHz & 3.511 M\\
 \textbf{Final, trained, K=5/8/3} & \textbf{9,148} & \textbf{4,176} & \textbf{18.5} & \textbf{168.6 MHz} & \textbf{3.754 M}\\
 \bottomrule
 \end{tabular}
@@ -180,7 +180,7 @@ Audio extends the accelerator to speech recognition. We prioritised bit-exact in
 
 \textbf{Reuse within engines \dec.} Separate engines handle the initial convolution, the earlier convolution blocks, and the later blocks with the classifier. Layers within each engine reuse LeNet's registered \texttt{K\_PAR} MAC tree. Shape-specific term generators handle rectangular, depthwise and pointwise convolutions, including padding and stride.
 
-\textbf{Overlap clips across engines \opt.} The sequential baseline left downstream engines idle while earlier layers ran. A three-slot ring overlaps clips across engines, with backpressure protecting live data. At $P=8$, K\_PAR=16, the wrapper completion gap is \textbf{18,178 cycles}, including the test's output hold (Table~4).
+\textbf{Overlap clips across engines \opt.} A three-slot ring overlaps clips across engines, with backpressure protecting live data. At $P=8$, K\_PAR=16, the registered-MAC standalone benchmark gives \textbf{50,161 first-result cycles} and a \textbf{22,161-cycle completion gap}, without output stalls (Table~4).
 
 \textbf{Memory mapping.} Audio's feature maps and weights currently live in LUTs rather than BRAM, which makes it the largest block on the chip; Section~\ref{sec:resources} gives the cause and the planned fix.
 
@@ -276,16 +276,16 @@ Latency at est.\ Fmax & 3.38 ms & 0.32 ms & 10.5$\times$ & 2.47 ms & 0.23 ms & 1
 \begin{table}[h]\centering\small
 \begin{tabular}{@{}lccrrl@{}}
 \toprule
-Model & \texttt{model\_sel} & Engine config & Cycles & At 100 MHz & Streaming\\
+Model & \texttt{model\_sel} & Engine config & Cycles & At 100 MHz$^*$ & Streaming\\
 \midrule
 MLP & 000 & P=8 & 29,481 & 0.29 ms & --\\
 LeNet-5 & 001 & P=8, K=5/8/3, 3 slots & 9,148 & 0.09 ms & next result every 4,176 cycles\\
-DS-CNN-S & 010 & P=8, K=16, 3 slots & 50,162 & 0.50 ms & next result every 18,178 cycles\\
+DS-CNN-S & 010 & P=8, K=16, 3 slots & 50,161 & 0.50 ms & next result every 22,161 cycles\\
 BERT & 011 & P=16 & 58,149 & 0.58 ms & --\\
 GPT (5 tokens) & 100 & P=16, KV cache & 44,887 & 0.45 ms & 5,519 cycles / token\\
 \bottomrule
 \end{tabular}
-\caption{Behavioural simulation (Icarus), bit-exact with the INT8 Python reference. LeNet uses the final standalone three-slot benchmark; the other rows use the unified wrapper. The audio gap includes a 20-cycle output hold; LeNet has no output stalls.}
+\caption{Bit-exact Icarus simulation against the INT8 reference. LeNet/audio: standalone, three slots, no output stalls; others: unified wrapper. $^*$100\,MHz is assumed; audio misses timing (about 0.60\,ms at its post-synthesis estimated 84\,MHz).}
 \end{table}
 
 \textbf{Verification flow.} Python exports INT8 weights and test vectors; per-module testbenches (e.g.\ matmul, LayerNorm, softmax) and full-model testbenches compare every logit against an integer reference that mirrors the RTL; LayerNorm and softmax each passed 80/80 unit checks. Classifier references are checked against FP32 on their evaluation sets. Full-top GPT RTL simulation matches all 131,072 checked reference logits across 256 token positions in eight 32-token input windows. The demo compares PyTorch outputs with the behavioural simulation for randomly chosen inputs.
@@ -335,7 +335,7 @@ Krish Jain & BERT and GPT: RTL, (including LayerNorm and softmax), optimisations
 
 \vspace{-4pt}
 \renewcommand{\refname}{\normalsize References}
-\begin{thebibliography}{99}\footnotesize\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}
+\begin{thebibliography}{99}\footnotesize\setlength{\itemsep}{-1pt}\setlength{\parskip}{0pt}
 \bibitem{hello} Y.~Zhang, N.~Suda, L.~Lai, V.~Chandra, \emph{Hello Edge: Keyword Spotting on Microcontrollers}, arXiv:1711.07128, 2017.
 \bibitem{warden} P.~Warden, \emph{Speech Commands: A Dataset for Limited-Vocabulary Speech Recognition}, arXiv:1804.03209, 2018.
 \bibitem{jacob} B.~Jacob et al., \emph{Quantization and Training of Neural Networks for Efficient Integer-Arithmetic-Only Inference}, CVPR 2018.
