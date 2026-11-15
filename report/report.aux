@@ -1,47 +1,61 @@
 \relax 
 \providecommand\hyper@newdestlabel[2]{}
+\providecommand\HyperFirstAtBeginDocument{\AtBeginDocument}
+\HyperFirstAtBeginDocument{\ifx\hyper@anchor\@undefined
+\global\let\oldcontentsline\contentsline
+\gdef\contentsline#1#2#3#4{\oldcontentsline{#1}{#2}{#3}}
+\global\let\oldnewlabel\newlabel
+\gdef\newlabel#1#2{\newlabelxx{#1}#2}
+\gdef\newlabelxx#1#2#3#4#5#6{\oldnewlabel{#1}{{#2}{#3}}}
+\AtEndDocument{\ifx\hyper@anchor\@undefined
+\let\contentsline\oldcontentsline
+\let\newlabel\oldnewlabel
+\fi}
+\fi}
+\global\let\hyper@last\relax 
+\gdef\HyperFirstAtBeginDocument#1{#1}
 \providecommand*\HyPL@Entry[1]{}
 \citation{hello}
 \citation{warden}
-\citation{hello}
 \citation{jacob}
 \citation{eyeriss}
-\citation{zhang15}
 \HyPL@Entry{0<</S/D>>}
 \@writefile{toc}{\contentsline {section}{\numberline {1}Models and datasets}{1}{section.1}\protected@file@percent }
-\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces Workloads and classifier FP32/INT8 accuracy. Changed predictions count differing classifier labels. $^\dagger $DS-CNN-S reference uses fake-quantised activations. All models were trained by us; preprocessing is done in Python.}}{1}{table.caption.1}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces Workloads and classifier FP32/INT8 accuracy. Changed predictions count differing classifier labels. $^\dagger $DS-CNN-S reference uses fake-quantised activations. All models were trained by us; preprocessing is done in Python.\relax }}{1}{table.caption.1}\protected@file@percent }
 \@writefile{toc}{\contentsline {section}{\numberline {2}Architecture overview}{1}{section.2}\protected@file@percent }
-\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Unified accelerator. One interface, five engines that share the same building blocks; one model runs at a time.}}{1}{figure.caption.2}\protected@file@percent }
-\citation{zhang15}
-\citation{eyeriss}
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Unified accelerator. One interface, five engines that share the same building blocks; one model runs at a time.\relax }}{1}{figure.caption.2}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces \texttt  {matmul\_v2}: one activation and one packed weight word per cycle feed $P$ multiply--accumulate lanes, each with its own INT32 accumulator. Then the engine moves to the next $P$ columns, then the next row.\relax }}{1}{figure.caption.3}\protected@file@percent }
 \citation{aocstream}
 \citation{dnnbuilder}
-\citation{alwani}
-\citation{kroes}
-\citation{pope}
-\@writefile{toc}{\contentsline {section}{\numberline {3}Decisions versus optimisations}{2}{section.3}\protected@file@percent }
+\citation{ug573}
+\citation{ug912}
+\citation{scnn}
+\@writefile{toc}{\contentsline {section}{\numberline {3}MLP / FashionMNIST}{2}{section.3}\protected@file@percent }
 \@writefile{toc}{\contentsline {section}{\numberline {4}LeNet-5 / MNIST: from a serial engine to a balanced pipeline}{2}{section.4}\protected@file@percent }
-\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces LeNet optimisation history (cycles from RTL simulation; Fmax $=1000/(10-\mathrm  {WNS})$ post-synthesis). Projection = resource-feasible copies on the U250 $\times $ Fmax / interval; a resource bound, not a board measurement. Final design: 18,436 LUT, 13,581 FF, 18.5 BRAM, 0 DSP; 93 copies (LUT-limited). Per engine at 100\,MHz: 23,946 images/s.}}{2}{table.caption.3}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {5}BERT / SST-2 and GPT / TinyStories}{2}{section.5}\protected@file@percent }
-\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces Transformer structure \textsf  {\textbf  {\color  {blue!60!black}[D]}}. Orange arrows carry residual inputs. The block's layer-1 output feeds back as its layer-2 input. BERT uses bidirectional attention; GPT uses causal attention with a KV cache.}}{2}{figure.caption.4}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {3}{\ignorespaces LeNet's three pipeline stages. Each convolution and FC1 includes requantisation and ReLU; FC2 produces INT32 logits.\relax }}{2}{figure.caption.4}\protected@file@percent }
 \providecommand*\caption@xref[2]{\@setref\relax\@undefined{#1}}
-\newlabel{fig:transformer-structure}{{2}{2}{Transformer structure \dec . Orange arrows carry residual inputs. The block's layer-1 output feeds back as its layer-2 input. BERT uses bidirectional attention; GPT uses causal attention with a KV cache}{figure.caption.4}{}}
+\newlabel{fig:lenet-structure}{{3}{2}{LeNet's three pipeline stages. Each convolution and FC1 includes requantisation and ReLU; FC2 produces INT32 logits.\relax }{figure.caption.4}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {5}BERT / SST-2 and GPT / TinyStories}{2}{section.5}\protected@file@percent }
+\citation{pope}
+\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces LeNet optimisation history: simulated cycles and post-synthesis Fmax. Projected throughput = resource-feasible U250 copies $\times $ Fmax / interval, not measured board throughput. Final three-slot design: 18,436 LUT, 13,581 FF, 18.5 BRAM, 0 DSP; 93 copies (LUT-limited).\relax }}{3}{table.caption.5}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {4}{\ignorespaces Transformer structure \textsf  {\textbf  {\color  {blue!60!black}[D]}}. Orange arrows carry residual inputs. The block's layer-1 output feeds back as its layer-2 input. BERT uses bidirectional attention; GPT uses causal attention with a KV cache.\relax }}{3}{figure.caption.6}\protected@file@percent }
+\newlabel{fig:transformer-structure}{{4}{3}{Transformer structure \dec . Orange arrows carry residual inputs. The block's layer-1 output feeds back as its layer-2 input. BERT uses bidirectional attention; GPT uses causal attention with a KV cache.\relax }{figure.caption.6}{}}
 \citation{hello}
-\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces Cumulative transformer results, full-top synthesis each. After place and route both meet 100\,MHz (setup slack +2.516\,ns BERT, +2.504\,ns GPT, hold positive, 0 routing errors). GPT emits one token every 5,519 cycles.}}{3}{table.caption.5}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {6}MLP / FashionMNIST and DS-CNN-S / Speech Commands}{3}{section.6}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {7}Results: correctness and speed of the unified accelerator}{4}{section.7}\protected@file@percent }
-\@writefile{lot}{\contentsline {table}{\numberline {4}{\ignorespaces Behavioural simulation through the unified wrapper (Icarus). All five are bit-exact with the INT8 Python reference: every logit and the class for the classifiers, and the generated token IDs for GPT (\texttt  {a little girl named lily}). CNN gaps include a 20-cycle output hold.}}{4}{table.caption.6}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {8}Resource estimation}{4}{section.8}\protected@file@percent }
-\@writefile{lot}{\contentsline {table}{\numberline {5}{\ignorespaces Per-module post-synthesis resources and the extrapolated unified total (U250: 1,728,000 LUT, 3,456,000 FF, 2,688 BRAM tiles, 12,288 DSP).}}{4}{table.caption.7}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces Cumulative transformer results, full-top synthesis each. After place and route both meet 100\,MHz (setup slack +2.516\,ns BERT, +2.504\,ns GPT, hold positive, 0 routing errors). GPT emits one token every 5,519 cycles.\relax }}{4}{table.caption.7}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {6}DS-CNN-S / Speech Commands}{4}{section.6}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {7}Results: correctness and speed}{4}{section.7}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {4}{\ignorespaces Behavioural simulation (Icarus), bit-exact with the INT8 Python reference. LeNet uses the final standalone three-slot benchmark; the other rows use the unified wrapper. The audio gap includes a 20-cycle output hold; LeNet has no output stalls. Final LeNet timing through the wrapper has not been remeasured.\relax }}{4}{table.caption.8}\protected@file@percent }
 \bibcite{hello}{1}
 \bibcite{warden}{2}
 \bibcite{jacob}{3}
 \bibcite{eyeriss}{4}
-\bibcite{zhang15}{5}
-\bibcite{dnnbuilder}{6}
-\bibcite{alwani}{7}
-\bibcite{aocstream}{8}
-\bibcite{kroes}{9}
+\bibcite{dnnbuilder}{5}
+\bibcite{aocstream}{6}
+\bibcite{ug573}{7}
+\bibcite{ug912}{8}
+\bibcite{scnn}{9}
 \bibcite{pope}{10}
+\@writefile{toc}{\contentsline {section}{\numberline {8}Resource estimation}{5}{section.8}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {5}{\ignorespaces Per-module post-synthesis resources and the extrapolated unified total using final LeNet, with existing wrapper-glue cost (U250: 1,728,000 LUT, 3,456,000 FF, 2,688 BRAM tiles, 12,288 DSP).\relax }}{5}{table.caption.9}\protected@file@percent }
 \@writefile{toc}{\contentsline {section}{\numberline {9}Contributions}{5}{section.9}\protected@file@percent }
 \gdef \@abspage@last{5}
