@@ -160,7 +160,7 @@ LUT memories, slot packing & 7,873 & 4,176 & 21.5 & 168.6 MHz & 3.511 M\\
 \textbf{Final, trained, K=5/8/3} & \textbf{9,148} & \textbf{4,176} & \textbf{18.5} & \textbf{168.6 MHz} & \textbf{3.754 M}\\
 \bottomrule
 \end{tabular}
-\caption{LeNet optimisation history: simulated cycles and post-synthesis Fmax. Projected throughput = resource-feasible U250 copies $\times$ Fmax / interval, not measured board throughput. The final three-slot design is LUT-limited; its resource counts appear in Table~5.}
+\caption{LeNet optimisation history, each row adding to the previous: simulated cycles and post-synthesis Fmax. Projected throughput = resource-feasible U250 copies $\times$ Fmax / interval, not measured board throughput. The final three-slot design is LUT-limited; its resource counts appear in Table~5.}
 \end{table}
 \begin{itemize}
 \item \opt{} \textbf{Reduction parallelism (K\_PAR).} The original matmul parallelised only output columns ($P$), but the dominant convolutions have few output channels and long reductions. Widening $P$ thus leaves lanes idle. We instead process several $K$ terms per lane per cycle through a registered adder tree. At $P=8$, K\_PAR=5 cuts serial latency from \textbf{59,510 to 15,033 cycles (3.96$\times$)}, at the cost of more arithmetic and wider weight reads.
@@ -180,7 +180,7 @@ Audio extends the accelerator to speech recognition. We prioritised bit-exact in
 
 \textbf{Reuse within engines \dec.} Separate engines handle the initial convolution, the earlier convolution blocks, and the later blocks with the classifier. Layers within each engine reuse LeNet's registered \texttt{K\_PAR} MAC tree. Shape-specific term generators handle rectangular, depthwise and pointwise convolutions, including padding and stride.
 
-\textbf{Overlap clips across engines \opt.} A three-slot ring overlaps clips across engines, with backpressure protecting live data. At $P=8$, K\_PAR=16, the registered-MAC standalone benchmark gives \textbf{50,161 first-result cycles} and a \textbf{22,161-cycle completion gap}, without output stalls (Table~4).
+\textbf{Overlap clips across engines \opt.} Without overlap, downstream engines sit idle while earlier layers run. A three-slot ring overlaps clips across engines, with backpressure protecting live data. At $P=8$, K\_PAR=16, the standalone benchmark gives the first result after \textbf{50,161 cycles}, then a new result every \textbf{22,161 cycles} (2.3$\times$ sooner), without output stalls (Table~4).
 
 \textbf{Memory mapping.} Audio's feature maps and weights currently live in LUTs rather than BRAM, which makes it the largest block on the chip; Section~\ref{sec:resources} gives the cause and the planned fix.
 
@@ -291,7 +291,7 @@ GPT (5 tokens) & 100 & P=16, KV cache & 44,887 & 0.45 ms & 5,519 cycles / token\
 \textbf{Verification flow.} Python exports INT8 weights and test vectors; per-module testbenches (e.g.\ matmul, LayerNorm, softmax) and full-model testbenches compare every logit against an integer reference that mirrors the RTL; LayerNorm and softmax each passed 80/80 unit checks. Classifier references are checked against FP32 on their evaluation sets. Full-top GPT RTL simulation matches all 131,072 checked reference logits across 256 token positions in eight 32-token input windows. The demo compares PyTorch outputs with the behavioural simulation for randomly chosen inputs.
 
 \section{Resource estimation}\label{sec:resources}
-The unified top with the final LeNet has not been re-synthesised or re-simulated as a whole: Table~4's LeNet row is its standalone benchmark, and the totals, timing and capacity below are projections from per-module runs, not placed-and-routed results.
+The unified top with the final LeNet has not been re-synthesised or re-simulated as a whole; the totals, timing and capacity below are projections from per-module runs, not placed-and-routed results.
 
 The full unified top is too large to re-synthesise after every change, so we follow the module method: synthesise each model top separately (same part, tool, 10\,ns clock and real weight ROMs), then sum. The cut is the five model tops plus the wrapper glue. It has no overlap, because the wrapper instantiates each engine exactly once, and folded layers and shared units are physical single instances inside them (count $n_i=1$). Estimated total $R_r=\sum_i R_{i,r}+R_{\text{glue},r}$ for each resource $r$.
 \begin{table}[h]\centering\small
