@@ -82,7 +82,7 @@ GPT, 2 layers & TinyStories (next token) & \begin{tabular}[t]{@{}l@{}}$d$=64, 4 
 \caption{Unified accelerator. One interface, five engines that share the same building blocks; one model runs at a time.}
 \end{figure}
 
-\textbf{Unified top \dec.} The host picks a model with a 3-bit \texttt{model\_sel}, sends the input over one shared 64-bit bus and pulses \texttt{start}. LeNet and DS-CNN-S can take the next input before the previous result is out, so each result comes back with an ID and its cycle count; MLP, BERT and GPT handle one input at a time. Each engine keeps the lane count that suits it: $P$=16 for the transformers, $P$=8 plus layer-specific \texttt{K\_PAR} (Section~\ref{sec:lenet}) for the CNNs and MLP. Classifiers skip softmax entirely: the largest logit is also the most probable class, so MLP, LeNet, DS-CNN-S and GPT's next-token choice use an argmax tree instead.
+\textbf{Unified top \dec.} The host picks a model with a 3-bit \texttt{model\_sel}, sends the input over one shared 64-bit bus and pulses \texttt{start}. LeNet and DS-CNN-S can take the next input before the previous result is out, so each result comes back with an ID and its cycle count; MLP, BERT and GPT handle one input at a time. Each engine keeps the lane count that suits it: $P$=16 for the transformers, $P$=8 plus layer-specific \texttt{K\_PAR} (Section~\ref{sec:lenet}) for the CNNs and MLP.
 
 \textbf{INT8 storage, INT32 arithmetic \dec.} We follow the integer-only inference scheme of Jacob et al.\ \cite{jacob}. Every stored tensor is INT8, products and biases accumulate in INT32, and \texttt{post\_proc} brings each layer back to INT8 with $y=\mathrm{clamp}\big((acc\cdot M + 2^{s-1})\gg s\big)$, where the integer $M$ and shift $s$ replace the layer's real rescale factor. It rounds, saturates, gives ReLU for free (clamp to 0..127) and runs over 16 lanes; the final layer keeps INT32 logits for the argmax. We simplify the paper in two ways: quantisation is symmetric (zero point 0), so its zero-point correction terms disappear, and scales come from post-training calibration, except DS-CNN-S, which trains with fake-quantised activations and folds batch norm into its weights. Table~1 shows a negligible accuracy change for 4$\times$ less memory than FP32, enough for every model to fit on chip.
 
@@ -111,7 +111,7 @@ GPT, 2 layers & TinyStories (next token) & \begin{tabular}[t]{@{}l@{}}$d$=64, 4 
 
 \textbf{Engine optimisations \opt.} Starting from a single-MAC engine ($P$=1), we widened and tuned it, re-verifying bit-exactness each time:
 \begin{itemize}
-\item \textbf{Output lanes ($P$).} $B$ is stored packed, so one read feeds all $P$ lanes and cycles drop by about $P$. On the original LeNet baseline, $P$=1/4/8/16/32 gives 1.0/3.6/7.2/10.4/11.0$\times$ speed-up for 7/33/64/128/256 DSPs. Going 16$\to$32 saves only 4.8\% of cycles for 2$\times$ the DSPs, because small layers (6--16 outputs) cannot fill the lanes. These DSPs were used for requantization; the final LeNet bypasses multiplication by one and uses LUT-based MACs, explaining the zero DSPs in the resource table.
+\item \textbf{Output lanes ($P$).} $B$ is stored packed, so one read feeds all $P$ lanes and cycles drop by about $P$. On the original LeNet baseline, $P$=1/4/8/16/32 gives 1.0/3.6/7.2/10.4/11.0$\times$ speed-up for 7/33/64/128/256 DSPs. Going 16$\to$32 saves only 4.8\% of cycles for 2$\times$ the DSPs, because small layers (6--16 outputs) cannot fill the lanes. These DSPs were used for requantization; the final LeNet bypasses multiplication by one and its MACs map to LUTs, explaining the zero DSPs in Table~5.
 \item \textbf{No dead cycles.} Reads, multiply and accumulate are pipelined so a new term enters every cycle, and the first product of each output loads the accumulator instead of needing a separate clear cycle.
 \end{itemize}
 
@@ -319,19 +319,19 @@ Wrapper glue & FSM, muxes, token regs, counters & 1,514 & 851 & 0 & 0 & engines 
 
 \textbf{Future work: synchronous audio memories.} Replace the asynchronous arrays with synchronous, banked feature memories and packed weight ROMs, pipelining the scheduler and operand path for read latency. This should enable BRAM inference and reduce LUT storage and selection overhead; small tables can remain distributed. Banking must meet parallel access demand within memory-port limits. Bit-exact regression and fresh synthesis must verify resources, timing and cycle counts; current measurements use the asynchronous implementation.
 
-\textbf{Timing} is not summed: a shared clock must satisfy the longest path, including wrapper logic. The earlier in-context run had WNS +0.775\,ns at a 10\,ns constraint, giving an estimated Fmax of $1000/(10-0.775)=108.4$\,MHz, set by MLP. Final LeNet alone reaches 168.6\,MHz post-synthesis; BERT and GPT reach about 133\,MHz after routing. \texttt{audioCNN} alone has WNS $-$1.900\,ns (estimated 84\,MHz), with wide array reads on its critical path, suggesting audio remains the clock limit.
+\textbf{Timing} is not summed: a shared clock must satisfy the longest path, including wrapper logic. The unified synthesis above (audio black-boxed) had post-synthesis WNS +0.775\,ns at a 10\,ns constraint, giving an estimated Fmax of $1000/(10-0.775)=108.4$\,MHz, set by MLP. Separately, final LeNet reaches 168.6\,MHz post-synthesis, and BERT and GPT meet at least 133\,MHz after routing (Table~3). \texttt{audioCNN} alone has WNS $-$1.900\,ns (estimated 84\,MHz), with wide array reads on its critical path, suggesting audio remains the clock limit.
 
 \textbf{Capacity without AudioCNN.} Audio is left out because, until its memory remap is done, its LUT cost alone would set the copy count. Subtracting audio from Table~5 gives 168,602 LUT, 85,729 FF, 306.5 BRAM and 864 DSP per four-model NPU. Dividing device budgets by these costs and rounding down permits 10, 40, 8 and 14 copies respectively: \textbf{8 NPU instances}, limited by BRAM ($\lfloor2688/306.5\rfloor=8$).
 
 \section{Contributions}
 \small
 \begin{tabularx}{\linewidth}{@{}lX@{}}
-Arjav Jain & LayerNorm and softmax research, matmul engine, INT8 datapath and \texttt{post\_proc}, MLP and its optimisations, unified top.\\
+Arjav Jain & LayerNorm and softmax research and optimisations, matmul engine, INT8 datapath and \texttt{post\_proc}, MLP and its optimisations, unified top.\\
 Harit Mangal & LeNet and DS-CNN-S: complete RTL, architectural and performance optimisations, verification and benchmarking.\\
-Krish Jain & BERT and GPT: RTL, (including LayerNorm and softmax), optimisations, verification and benchmarking.\\
+Krish Jain & BERT and GPT: RTL (including LayerNorm and softmax implementation), optimisations, verification and benchmarking.\\
 \end{tabularx}
 
-\textbf{AI Usage for Testbenches:} Testbenches load inputs and weights, drive reset/start, and capture outputs and waveforms for verification. For BERT, GPT and the unified accelerator, this setup repeated work already done for earlier models, so we used AI to help adapt the boilerplate and supporting scripts. Repeated VM runs were cumbersome, so we also used local Icarus simulations and GTKWave inspection. AI helped with command-line parsing, shell/Vivado Tcl scripts and waveform configuration, saving time on tools setup peripheral to our hardware focus.
+\textbf{Testbenches Declaration:} Testbenches load inputs and weights, drive reset/start, and capture outputs and waveforms for verification. For BERT, GPT and the unified accelerator, this setup repeated work already done for earlier models, so we used AI to help adapt the boilerplate and supporting scripts. Repeated VM runs were cumbersome, so we also used local Icarus simulations and GTKWave inspection. AI helped with command-line parsing, shell/Vivado Tcl scripts and waveform configuration, saving time on tools setup peripheral to our hardware focus.
 
 \vspace{-4pt}
 \renewcommand{\refname}{\normalsize References}
