@@ -48,7 +48,7 @@ Model & Dataset (task) & Shape & FP32 & INT8 & Changed preds.\\
 \midrule
 MLP & FashionMNIST (10 clothing classes) & 784$\to$256$\to$128$\to$10, 235k weights & 89.66\% & 89.57\% & 48 / 10,000\\
 LeNet-5 & MNIST (10 digits) & 3 conv 5$\times$5, 2 max-pool, 2 FC & 98.88\% & 98.87\% & 11 / 10,000\\
-DS-CNN-S \cite{hello} & Speech Commands V1 \cite{warden} (12 labels) & 49$\times$10 MFCC, conv + 4 DW/PW blocks & 91.74\%$^\dagger$ & 91.27\% & test: 3,209 clips\\
+DS-CNN-S \cite{hello} & Speech Commands V1 \cite{warden} (12 labels) & 49$\times$10 MFCC, conv + 4 DW/PW blocks & 91.74\%$^\dagger$ & 91.27\% & 117 / 3,209\\
 \addlinespace[2pt]
 BERT, 2 layers & SST-2 (binary sentiment) & \begin{tabular}[t]{@{}l@{}}$d$=64, 4 heads, FFN 256\\vocab 2,048, length 32 tokens\end{tabular} & 77.64\% & 77.29\% & 15 / 872\\
 \addlinespace[2pt]
@@ -265,6 +265,8 @@ Latency at est.\ Fmax & 3.38 ms & 0.32 ms & 10.5$\times$ & 2.47 ms & 0.23 ms & 1
 
 \section{DS-CNN-S / Speech Commands}
 \textbf{DS-CNN-S: scope and implementation.} Audio was added late in the project to extend dataset coverage beyond images and text to speech. The priority was to implement the required layers and establish bit-exact end-to-end simulation; LeNet remained the main platform for detailed CNN optimisation. Audio development concluded after functional and streaming validation, before synthesis feedback was incorporated into its memory architecture.
+
+\textbf{Python preprocessing.} Input \texttt{.wav} clips are converted to 49$\times$10 MFCC features in Python and quantised to INT8 before being supplied to the RTL accelerator.
 
 49$\times$10 MFCC $\to$ 10$\times$4 stride-2 conv (64 ch) $\to$ 4$\times$[3$\times$3 depthwise + 1$\times$1 pointwise] $\to$ average pool $\to$ FC 64$\to$12. Depthwise-separable blocks need 7.89$\times$ fewer weights than dense 3$\times$3 convolutions (4,672 vs 36,864 per block) \cite{hello}. \dec{} We map it onto three engines: the initial convolution; DW1/PW1/DW2/PW2; and DW3/PW3/DW4/PW4 + pool + FC. Inside an engine the layers reuse one MAC bank, the same registered MAC tree as LeNet, driven by shape-specific term generators (rectangular, depthwise, pointwise) that handle padding and stride. \opt{} Across engines, different clips run concurrently through three slots. At $P$=16, K=1 this cut the completion interval from 175,577 cycles (single engine) to 77,777. The selected $P$=8, K\_PAR=16 point gives 50,161 cycles to the first result and one result every 22,161 cycles.
 
