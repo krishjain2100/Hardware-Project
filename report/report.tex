@@ -38,7 +38,7 @@ We built one hand-written SystemVerilog accelerator, \texttt{unified\_accelerato
 Every engine is checked against an integer Python model of the same network. Classifier accuracy is compared with FP32; GPT correctness is verified by bit-exact comparison of RTL logits with the integer reference.
 Synthesis uses Vivado 2022.1 on \texttt{xcu250-figd2104-2L-e} (Alveo U250) with a 10\,ns clock.
 
-\textbf{Decisions vs optimisations.} A decision \dec{} fixes how the hardware is built before there is anything to measure: number format, dataflow, interface, which work to skip. An optimisation \opt{} starts from a working, bit-exact design, targets a bottleneck we measured, and is re-verified and compared with that earlier version under the same part, clock and inputs. Ideas from papers are cited; uncited ones are our own.
+\textbf{Decisions vs optimisations.} A decision \dec{} fixes how the hardware is built before there is anything to measure: number format, dataflow, interface, which work to skip. An optimisation \opt{} starts from a working, bit-exact design, targets a bottleneck we measured, and is re-verified and compared with that earlier version under the same part, clock and inputs. Paper-derived techniques are cited where used.
 
 \section{Models and datasets}
 \begin{table}[h]\centering\small
@@ -48,7 +48,7 @@ Model & Dataset (task) & Shape & FP32 & INT8 & Changed preds.\\
 \midrule
 MLP & FashionMNIST (10 clothing classes) & 784$\to$256$\to$128$\to$10, 235k weights & 89.66\% & 89.57\% & 48 / 10,000\\
 LeNet-5 & MNIST (10 digits) & 3 conv 5$\times$5, 2 max-pool, 2 FC & 98.88\% & 98.87\% & 11 / 10,000\\
-DS-CNN-S \cite{hello} & Speech Commands V1 \cite{warden} (12 labels) & 49$\times$10 MFCC, conv + 4 DW/PW blocks & 91.74\%$^\dagger$ & 91.27\% & 117 / 3,209\\
+DS-CNN-S \cite{hello} & Speech Commands V1 (12 labels) & 49$\times$10 MFCC, conv + 4 DW/PW blocks & 91.74\%$^\dagger$ & 91.27\% & 117 / 3,209\\
 \addlinespace[2pt]
 BERT, 2 layers & SST-2 (binary sentiment) & \begin{tabular}[t]{@{}l@{}}$d$=64, 4 heads, FFN 256\\vocab 2,048, length 32 tokens\end{tabular} & 77.64\% & 77.29\% & 15 / 872\\
 \addlinespace[2pt]
@@ -86,7 +86,7 @@ GPT, 2 layers & TinyStories (next token) & \begin{tabular}[t]{@{}l@{}}$d$=64, 4 
 
 \textbf{INT8 storage, INT32 arithmetic \dec.} We follow the integer-only inference scheme of Jacob et al.\ \cite{jacob}. Every stored tensor is INT8, products and biases accumulate in INT32, and \texttt{post\_proc} brings each layer back to INT8 with $y=\mathrm{clamp}\big((acc\cdot M + 2^{s-1})\gg s\big)$, where the integer $M$ and shift $s$ replace the layer's real rescale factor. It rounds, saturates, gives ReLU for free (clamp to 0..127) and runs over 16 lanes; the final layer keeps INT32 logits for the argmax. We simplify the paper in two ways: quantisation is symmetric (zero point 0), so its zero-point correction terms disappear, and scales come from post-training calibration, except DS-CNN-S, which trains with fake-quantised activations and folds batch norm into its weights. Table~1 shows a negligible accuracy change for 4$\times$ less memory than FP32, enough for every model to fit on chip.
 
-\textbf{One matmul engine for everything \dec.} Every layer, convolutions included, is $C = A\,B$. \texttt{matmul\_v2} is \emph{output-stationary} \cite{eyeriss}: each cycle one activation of $A$ is broadcast to $P$ lanes, one packed read gives the $P$ weights of a row of $B$, and each lane accumulates into its own INT32 register for all $K$ steps, so partial sums never go back to memory (Fig.~2).
+\textbf{One matmul engine for everything \dec.} Every layer, convolutions included, is $C = A\,B$. \texttt{matmul\_v2} is \emph{output-stationary}: each cycle one activation of $A$ is broadcast to $P$ lanes, one packed read gives the $P$ weights of a row of $B$, and each lane accumulates into its own INT32 register for all $K$ steps, so partial sums never go back to memory (Fig.~2).
 \begin{figure}[h]\centering
 \begin{tikzpicture}[font=\scriptsize,x=1cm,y=1cm,
   n/.style={draw,rounded corners=1.5pt,fill=#1,align=center,inner sep=2pt},n/.default=white]
@@ -164,9 +164,9 @@ LUT memories, slot packing & 7,873 & 4,176 & 21.5 & 168.6 MHz & 3.511 M\\
 \end{table}
 \begin{itemize}
 \item \opt{} \textbf{Reduction parallelism (K\_PAR).} The original matmul parallelised only output columns ($P$), but the dominant convolutions have few output channels and long reductions. Widening $P$ thus leaves lanes idle. We instead process several $K$ terms per lane per cycle through a registered adder tree. At $P=8$, K\_PAR=5 cuts serial latency from \textbf{59,510 to 15,033 cycles (3.96$\times$)}, at the cost of more arithmetic and wider weight reads.
-\item \opt{} \textbf{Line buffers} \cite{aocstream}. Adjacent convolution windows overlap heavily, yet the original engine repeatedly fetched their shared pixels. A prefetch FIFO, line buffers and a sliding-window register retain these values locally and reuse them across output-channel groups. Packed input-RAM reads fall by about \textbf{59$\times$}; this is an access-count reduction, not a measured energy saving.
+\item \opt{} \textbf{Line buffers.} Adjacent convolution windows overlap heavily, yet the original engine repeatedly fetched their shared pixels. A prefetch FIFO, line buffers and a sliding-window register retain these values locally and reuse them across output-channel groups. Packed input-RAM reads fall by about \textbf{59$\times$}; this is an access-count reduction, not a measured energy saving.
 \item \opt{} \textbf{Layer pipelining with fused pooling} \cite{dnnbuilder}. The stages in Fig.~\ref{fig:lenet-structure} process different images concurrently. Conv2 also starts reading committed Pool1 rows before Stage~1 finishes, hiding part of its work. Stage~1 sets the sustained rate, so splitting the shorter tail further would add storage without improving throughput. Pool1 stays with Conv1: moving it downstream would require buffering the unpooled feature map, using \textbf{4$\times$ the activation storage} at the same precision.
-\item \opt{} \textbf{Fixing wide-and-shallow BRAM.} Conv2's tiny bias table occupied several BRAM tiles because its wide reads left most block depth unused. Guided by the hierarchy report and AMD's memory-mapping documentation \cite{ug573,ug912}, we moved small biases, FC inputs and weight ROMs to LUT memory, and packed image slots into shared RAM depth. BRAM use fell from \textbf{51.5 to 21.5 tiles} without changing the sustained interval; LUT capacity became the limit on replication.
+\item \opt{} \textbf{Fixing wide-and-shallow BRAM.} Conv2's tiny bias table occupied several BRAM tiles because its wide reads left most block depth unused. Guided by the hierarchy report and AMD's block-RAM resource description \cite{ug573}, we moved small biases, FC inputs and weight ROMs to LUT memory, and packed image slots into shared RAM depth. BRAM use fell from \textbf{51.5 to 21.5 tiles} without changing the sustained interval; LUT capacity became the limit on replication.
 \item \opt{} \textbf{Per-layer widths.} Uniform reduction widths overprovisioned Conv1 and the non-bottleneck Conv3 tail. We selected \textbf{K\_PAR=5/8/3} and added a third image slot to absorb the longer tail. We also trimmed unused output lanes while preserving output-group counts. The tradeoff is a longer first-result latency for fewer resources, while retaining a sustained interval of \textbf{4,176 cycles/image}.
 \item \textbf{Tried and dropped.} A systolic Conv2 tile reduced projected throughput because preload, reads and output collection outweighed its resource savings. \textbf{SCNN-inspired zero skipping} \cite{scnn} also gave no cycle gain: it skipped only all-zero reduction chunks, without SCNN's compressed per-value dataflow, and was not synthesised.
 \end{itemize}
@@ -337,13 +337,9 @@ Krish Jain & BERT and GPT: RTL (including LayerNorm and softmax implementation),
 \renewcommand{\refname}{\normalsize References}
 \begin{thebibliography}{99}\footnotesize\setlength{\itemsep}{-1pt}\setlength{\parskip}{0pt}
 \bibitem{hello} Y.~Zhang, N.~Suda, L.~Lai, V.~Chandra, \emph{Hello Edge: Keyword Spotting on Microcontrollers}, arXiv:1711.07128, 2017.
-\bibitem{warden} P.~Warden, \emph{Speech Commands: A Dataset for Limited-Vocabulary Speech Recognition}, arXiv:1804.03209, 2018.
 \bibitem{jacob} B.~Jacob et al., \emph{Quantization and Training of Neural Networks for Efficient Integer-Arithmetic-Only Inference}, CVPR 2018.
-\bibitem{eyeriss} Y.-H.~Chen, J.~Emer, V.~Sze, \emph{Eyeriss: A Spatial Architecture for Energy-Efficient Dataflow for CNNs}, ISCA 2016.
 \bibitem{dnnbuilder} X.~Zhang et al., \href{https://doi.org/10.1145/3240765.3240801}{\emph{DNNBuilder: an Automated Tool for Building High-Performance DNN Hardware Accelerators for FPGAs}}, ICCAD 2018.
-\bibitem{aocstream} H.-J.~Kang, \href{https://arxiv.org/abs/2212.11438}{\emph{AoCStream: All-on-Chip CNN Accelerator With Stream-Based Line-Buffer Architecture}}, FPGA 2023 poster; arXiv:2212.11438.
 \bibitem{ug573} AMD, \emph{UltraScale Architecture Memory Resources User Guide (UG573)}, \href{https://docs.amd.com/r/en-US/ug573-ultrascale-memory-resources/Block-RAM-Summary}{Block RAM Summary}.
-\bibitem{ug912} AMD, \emph{Vivado Design Suite Properties Reference Guide (UG912)}, \href{https://docs.amd.com/r/2024.1-English/ug912-vivado-properties/RAM_STYLE}{RAM\_STYLE}, 2024.1.
 \bibitem{scnn} A.~Parashar et al., \href{https://arxiv.org/abs/1708.04485}{\emph{SCNN: An Accelerator for Compressed-sparse Convolutional Neural Networks}}, ISCA 2017.
 \bibitem{pope} R.~Pope et al., \emph{Efficiently Scaling Transformer Inference}, MLSys 2023.
 \end{thebibliography}
