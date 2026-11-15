@@ -260,7 +260,7 @@ Latency at est.\ Fmax & 3.38 ms & 0.32 ms & 10.5$\times$ & 2.47 ms & 0.23 ms & 1
 \caption{Cumulative transformer results, full-top synthesis each. After place and route both meet 100\,MHz (setup slack +2.516\,ns BERT, +2.504\,ns GPT, hold positive, 0 routing errors). GPT emits one token every 5,519 cycles.}
 \end{table}
 
-\textbf{Stopping point:} After these optimisations, the final routed critical paths in both models lie inside the shared LayerNorm. This brought the work full circle: LayerNorm was initially a major hardware cost, and after sharing it and improving the surrounding logic, it became the clock-frequency bottleneck. Both models met the 100\,MHz target, making this a practical stopping point for the project; further timing improvements would require revisiting the LayerNorm datapath.
+\textbf{Stopping point:} LayerNorm was initially a major hardware cost. Sharing it reduced resource use; after the surrounding datapaths were optimised, it became the remaining timing bottleneck, with the worst routed paths in both models inside LayerNorm. Both models still met the 100\,MHz target, making this a practical stopping point. Further timing gains would require revisiting the LayerNorm datapath.
 
 
 \section{DS-CNN-S / Speech Commands}
