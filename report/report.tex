@@ -1,5 +1,5 @@
 \documentclass[10pt]{article}
-\usepackage[a4paper,margin=1.55cm,top=1.3cm,bottom=1.5cm]{geometry}
+\usepackage[a4paper,margin=1.55cm,top=1.3cm,bottom=1.3cm]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage{newtxtext,newtxmath}
 \usepackage{booktabs,tabularx,multirow,array}
@@ -82,6 +82,8 @@ GPT, 2 layers & TinyStories (next token) & \begin{tabular}[t]{@{}l@{}}$d$=64, 4 
 \caption{Unified accelerator. One interface, five engines that share the same building blocks; one model runs at a time.}
 \end{figure}
 
+\textbf{Unified top \dec.} The host picks a model with a 3-bit \texttt{model\_sel}, sends the input over one shared 64-bit bus and pulses \texttt{start}. LeNet and DS-CNN-S can take the next input before the previous result is out, so each result comes back with an ID and its cycle count; MLP, BERT and GPT handle one input at a time. Each engine keeps the lane count that suits it: $P$=16 for the transformers, $P$=8 plus layer-specific \texttt{K\_PAR} (Section~\ref{sec:lenet}) for the CNNs and MLP. Classifiers skip softmax entirely: the largest logit is also the most probable class, so MLP, LeNet, DS-CNN-S and GPT's next-token choice use an argmax tree instead.
+
 \textbf{INT8 storage, INT32 arithmetic \dec.} We follow the integer-only inference scheme of Jacob et al.\ \cite{jacob}. Every stored tensor is INT8, products and biases accumulate in INT32, and \texttt{post\_proc} brings each layer back to INT8 with $y=\mathrm{clamp}\big((acc\cdot M + 2^{s-1})\gg s\big)$, where the integer $M$ and shift $s$ replace the layer's real rescale factor. It rounds, saturates, gives ReLU for free (clamp to 0..127) and runs over 16 lanes; the final layer keeps INT32 logits for the argmax. We simplify the paper in two ways: quantisation is symmetric (zero point 0), so its zero-point correction terms disappear, and scales come from post-training calibration, except DS-CNN-S, which trains with fake-quantised activations and folds batch norm into its weights. Table~1 shows a negligible accuracy change for 4$\times$ less memory than FP32, enough for every model to fit on chip.
 
 \textbf{One matmul engine for everything \dec.} Every layer, convolutions included, is $C = A\,B$. \texttt{matmul\_v2} is \emph{output-stationary} \cite{eyeriss}: each cycle one activation of $A$ is broadcast to $P$ lanes, one packed read gives the $P$ weights of a row of $B$, and each lane accumulates into its own INT32 register for all $K$ steps, so partial sums never go back to memory (Fig.~2).
@@ -109,22 +111,19 @@ GPT, 2 layers & TinyStories (next token) & \begin{tabular}[t]{@{}l@{}}$d$=64, 4 
 
 \textbf{Engine optimisations \opt.} Starting from a single-MAC engine ($P$=1), we widened and tuned it, re-verifying bit-exactness each time:
 \begin{itemize}
-\item \textbf{Output lanes ($P$).} $B$ is stored packed, so one read feeds all $P$ lanes and cycles drop by about $P$. On LeNet, $P$=1/4/8/16/32 gives 1.0/3.6/7.2/10.4/11.0$\times$ speed-up for 7/33/64/128/256 DSPs. Going 16$\to$32 saves only 4.8\% of cycles for 2$\times$ the DSPs, because small layers (6--16 outputs) cannot fill the lanes.
-\item \textbf{Reduction lanes (\texttt{K\_PAR}).} Our reduction-parallelism optimisation targets layers with few outputs but long sums: each lane adds several $K$ terms per cycle through a small registered adder tree. Used in the CNN convolutions and the transformer FFN.
+\item \textbf{Output lanes ($P$).} $B$ is stored packed, so one read feeds all $P$ lanes and cycles drop by about $P$. On the original LeNet baseline, $P$=1/4/8/16/32 gives 1.0/3.6/7.2/10.4/11.0$\times$ speed-up for 7/33/64/128/256 DSPs. Going 16$\to$32 saves only 4.8\% of cycles for 2$\times$ the DSPs, because small layers (6--16 outputs) cannot fill the lanes. These DSPs were used for requantization; the final LeNet bypasses multiplication by one and uses LUT-based MACs, explaining the zero DSPs in the resource table.
 \item \textbf{No dead cycles.} Reads, multiply and accumulate are pipelined so a new term enters every cycle, and the first product of each output loads the accumulator instead of needing a separate clear cycle.
 \end{itemize}
 
-\textbf{Unified top \dec.} The host picks a model with a 3-bit \texttt{model\_sel}, sends the input over one shared 64-bit bus and pulses \texttt{start}. LeNet and DS-CNN-S can take the next input before the previous result is out, so each result comes back with an ID and its cycle count; MLP, BERT and GPT handle one input at a time. Each engine keeps the lane count that suits it: $P$=16 for the transformers, $P$=8 plus layer-specific \texttt{K\_PAR} for the CNNs and MLP.
-
 \section{MLP / FashionMNIST}
-Each layer is one \texttt{mlp\_core}: matmul $\to$ bias $\to$ requant $\to$ ReLU. Every weight is used exactly once per image, so cycles $\approx$ weights$/P$: 58,791 / 29,479 / 14,759 cycles at $P$=4/8/16 (exactly 2.0$\times$ per doubling). FC1 holds 200k of the 235k weights and takes 85\% of the time; only FC3 (10 outputs) leaves lanes idle, and it is 1\% of the time.
+Each layer is one \texttt{mlp\_core}: matmul $\to$ bias $\to$ requant $\to$ ReLU. Every weight is used exactly once per image, so cycles $\approx$ weights$/P$: 58,791 / 29,479 / 14,759 cycles at $P$=4/8/16 (exactly 2.0$\times$ per doubling), measured standalone; through the unified wrapper (Table~4) the wrapper's cycle counter reads two more (29,481). FC1 holds 200k of the 235k weights and takes 85\% of the time; only FC3 (10 outputs) leaves lanes idle, and it is 1\% of the time.
 \begin{itemize}
 \item \dec{} \textbf{Layers hand off on chip.} Each layer writes its outputs straight into the next layer's input RAM (h1: 256, h2: 128 values). Since all three layers use the same $P$, one output group is written as one packed input row, so no repacking and no trips back to the host. A streaming argmax gives the class as soon as the last logit is written.
 \item \opt{} \textbf{Hidden post-processing.} Bias, requant and ReLU form a 5-stage pipeline that runs while the matmul already computes the next output group, so only the last group's tail adds cycles. ReLU itself costs nothing: it is the requant clamp to 0..127.
-\item \textbf{Explored: zero skipping.} After ReLU about half of each hidden vector is zero. A compressed (index, value) input mode that skips them cut the MLP from 14,784 to about 7,061 cycles at $P$=16, bit-exact. The final shared \texttt{matmul\_v2} is dense-only, so this stays a standalone variant.
+\item \textbf{Explored: zero skipping.} After ReLU about half of each hidden vector is zero. A separate prototype with a compressed (index, value) input mode skips them: at $P$=16 it took 14,784 cycles in its own dense mode and about 7,061 with skipping, bit-exact. The final shared \texttt{matmul\_v2} is dense-only, so this stays a standalone variant.
 \end{itemize}
 
-\section{LeNet-5 / MNIST: from a serial engine to a balanced pipeline}
+\section{LeNet-5 / MNIST}\label{sec:lenet}
 \begingroup\setlength{\intextsep}{4pt}
 \begin{figure}[ht]\centering
 \begin{tikzpicture}[font=\scriptsize,
@@ -148,15 +147,7 @@ Each layer is one \texttt{mlp\_core}: matmul $\to$ bias $\to$ requant $\to$ ReLU
 \textbf{Reusable CNN modules \dec.} LeNet connects parameterised \texttt{convLayer}, \texttt{post\_proc}, \texttt{pool\_stream} and \texttt{mlp\_core} blocks. A new CNN using these operators is assembled from the same modules: set layer dimensions, parallelism, weight ROMs and quantisation shifts; connect packed data interfaces; adapt buffers and stage control. The arithmetic datapaths are reused.
 
 \textbf{Optimisations.} We started with dedicated layer engines running sequentially. Cycle traces and synthesis reports then guided changes to compute parallelism, data reuse and memory mapping; Table~2 records the measured progression.
-\begin{itemize}
-\item \opt{} \textbf{Reduction parallelism (K\_PAR).} The original matmul parallelised only output columns ($P$), but the dominant convolutions have few output channels and long reductions. Widening $P$ thus leaves lanes idle. We instead process several $K$ terms per lane per cycle through a registered adder tree. At $P=8$, K\_PAR=5 cuts serial latency from \textbf{59,510 to 15,033 cycles (3.96$\times$)}, at the cost of more arithmetic and wider weight reads.
-\item \opt{} \textbf{Line buffers} \cite{aocstream}. Adjacent convolution windows overlap heavily, yet the original engine repeatedly fetched their shared pixels. A prefetch FIFO, line buffers and a sliding-window register retain these values locally and reuse them across output-channel groups. Packed input-RAM reads fall by about \textbf{59$\times$}; this is an access-count reduction, not a measured energy saving.
-\item \opt{} \textbf{Layer pipelining with fused pooling} \cite{dnnbuilder}. The stages in Fig.~\ref{fig:lenet-structure} process different images concurrently. Conv2 also starts reading committed Pool1 rows before Stage~1 finishes, hiding part of its work. Stage~1 sets the sustained rate, so splitting the shorter tail further would add storage without improving throughput. Pool1 stays with Conv1: moving it downstream would require buffering the unpooled feature map, using \textbf{4$\times$ the activation storage} at the same precision.
-\item \opt{} \textbf{Fixing wide-and-shallow BRAM.} Conv2's tiny bias table occupied several BRAM tiles because its wide reads left most block depth unused. Guided by the hierarchy report and AMD's memory-mapping documentation \cite{ug573,ug912}, we moved small biases, FC inputs and weight ROMs to LUT memory, and packed image slots into shared RAM depth. BRAM use fell from \textbf{51.5 to 21.5 tiles} without changing the sustained interval; LUT capacity became the limit on replication.
-\item \opt{} \textbf{Per-layer widths.} Uniform reduction widths overprovisioned Conv1 and the non-bottleneck Conv3 tail. We selected \textbf{K\_PAR=5/8/3} and added a third image slot to absorb the longer tail. We also trimmed unused output lanes while preserving output-group counts. The tradeoff is a longer first-result latency for fewer resources, while retaining a sustained interval of \textbf{4,176 cycles/image}.
-\item \textbf{Tried and dropped.} A systolic Conv2 tile reduced projected throughput because preload, reads and output collection outweighed its resource savings. \textbf{SCNN-inspired zero skipping} \cite{scnn} also gave no cycle gain: it skipped only all-zero reduction chunks, without SCNN's compressed per-value dataflow, and was not synthesised.
-\end{itemize}
-\begin{table}[h]\centering\small
+\begin{table}[!b]\centering\small
 \begin{tabular}{@{}lrrrrr@{}}
 \toprule
 P=8 milestone & First result & Result interval & BRAM tiles & Est.\ Fmax & Projected whole-chip images/s\\
@@ -171,6 +162,27 @@ Serial baseline & 59,510 & 59,510 & 40.5 & 93.8 MHz & 0.104 M\\
 \end{tabular}
 \caption{LeNet optimisation history: simulated cycles and post-synthesis Fmax. Projected throughput = resource-feasible U250 copies $\times$ Fmax / interval, not measured board throughput. The final three-slot design is LUT-limited; its resource counts appear in Table~5.}
 \end{table}
+\begin{itemize}
+\item \opt{} \textbf{Reduction parallelism (K\_PAR).} The original matmul parallelised only output columns ($P$), but the dominant convolutions have few output channels and long reductions. Widening $P$ thus leaves lanes idle. We instead process several $K$ terms per lane per cycle through a registered adder tree. At $P=8$, K\_PAR=5 cuts serial latency from \textbf{59,510 to 15,033 cycles (3.96$\times$)}, at the cost of more arithmetic and wider weight reads.
+\item \opt{} \textbf{Line buffers} \cite{aocstream}. Adjacent convolution windows overlap heavily, yet the original engine repeatedly fetched their shared pixels. A prefetch FIFO, line buffers and a sliding-window register retain these values locally and reuse them across output-channel groups. Packed input-RAM reads fall by about \textbf{59$\times$}; this is an access-count reduction, not a measured energy saving.
+\item \opt{} \textbf{Layer pipelining with fused pooling} \cite{dnnbuilder}. The stages in Fig.~\ref{fig:lenet-structure} process different images concurrently. Conv2 also starts reading committed Pool1 rows before Stage~1 finishes, hiding part of its work. Stage~1 sets the sustained rate, so splitting the shorter tail further would add storage without improving throughput. Pool1 stays with Conv1: moving it downstream would require buffering the unpooled feature map, using \textbf{4$\times$ the activation storage} at the same precision.
+\item \opt{} \textbf{Fixing wide-and-shallow BRAM.} Conv2's tiny bias table occupied several BRAM tiles because its wide reads left most block depth unused. Guided by the hierarchy report and AMD's memory-mapping documentation \cite{ug573,ug912}, we moved small biases, FC inputs and weight ROMs to LUT memory, and packed image slots into shared RAM depth. BRAM use fell from \textbf{51.5 to 21.5 tiles} without changing the sustained interval; LUT capacity became the limit on replication.
+\item \opt{} \textbf{Per-layer widths.} Uniform reduction widths overprovisioned Conv1 and the non-bottleneck Conv3 tail. We selected \textbf{K\_PAR=5/8/3} and added a third image slot to absorb the longer tail. We also trimmed unused output lanes while preserving output-group counts. The tradeoff is a longer first-result latency for fewer resources, while retaining a sustained interval of \textbf{4,176 cycles/image}.
+\item \textbf{Tried and dropped.} A systolic Conv2 tile reduced projected throughput because preload, reads and output collection outweighed its resource savings. \textbf{SCNN-inspired zero skipping} \cite{scnn} also gave no cycle gain: it skipped only all-zero reduction chunks, without SCNN's compressed per-value dataflow, and was not synthesised.
+\end{itemize}
+
+\section{DS-CNN-S / Speech Commands}
+Audio extends the accelerator to speech recognition. We prioritised bit-exact inference and streaming validation; LeNet remained the main platform for detailed CNN optimisation.
+
+\textbf{Python preprocessing.} Input \texttt{.wav} clips are converted to $49\times10$ MFCC features in Python and quantised to INT8 before being supplied to the RTL accelerator.
+
+\textbf{Depthwise-separable structure \dec.} Following \emph{Hello Edge} \cite{hello}, an initial strided convolution feeds depthwise/pointwise blocks, average pooling and a classifier. Depthwise convolution filters each channel independently; pointwise convolution then mixes channels. Separating these operations needs roughly \textbf{8$\times$ fewer weights} per block than a dense spatial convolution with the same channel dimensions.
+
+\textbf{Reuse within engines \dec.} Separate engines handle the initial convolution, the earlier convolution blocks, and the later blocks with the classifier. Layers within each engine reuse LeNet's registered \texttt{K\_PAR} MAC tree. Shape-specific term generators handle rectangular, depthwise and pointwise convolutions, including padding and stride.
+
+\textbf{Overlap clips across engines \opt.} The sequential baseline left downstream engines idle while earlier layers ran. A three-slot ring overlaps clips across engines, with backpressure protecting live data. At $P=8$, K\_PAR=16, the wrapper completion gap is \textbf{18,178 cycles}, including the test's output hold (Table~4).
+
+\textbf{Memory mapping.} Audio's feature maps and weights currently live in LUTs rather than BRAM, which makes it the largest block on the chip; Section~\ref{sec:resources} gives the cause and the planned fix.
 
 \section{BERT / SST-2 and GPT / TinyStories}
 \begingroup\setlength{\intextsep}{4pt}
@@ -211,7 +223,7 @@ Serial baseline & 59,510 & 59,510 & 40.5 & 93.8 MHz & 0.104 M\\
 
 \textbf{Avoid unnecessary computation \dec.} BERT computes only the CLS output in its final layer, retaining keys and values for all tokens. GPT uses a KV cache during autoregressive generation \cite{pope}. Both choices are included in the Table~3 baseline.
 
-Measured effect: In paired runs, BERT's CLS-only final layer reduced execution time from 103,903 to 58,147 cycles (44.0\% fewer), with identical logits. GPT's KV cache reduced execution time from 529,795 to 44,885 cycles (91.5\% fewer), with identical generated tokens; this comparison uses a version that recomputes all 32 padded rows at each generation step.
+Measured effect: In paired runs on the final design (demo counters, which read two cycles lower than the full-top counters in Tables~3 and~4), BERT's CLS-only final layer reduced execution time from 103,903 to 58,147 cycles (44.0\% fewer), with identical logits. GPT's KV cache reduced execution time from 529,795 to 44,885 cycles (91.5\% fewer), with identical generated tokens; this comparison uses a version that recomputes all 32 padded rows at each generation step.
 
 \textbf{LayerNorm.} Rescales each token's 64 values to zero mean and unit variance, then applies a learned scale and shift. With only 256 INT8 levels, rows that drift would saturate or lose precision, so it matters more here than in float.
 \begin{itemize}
@@ -224,19 +236,16 @@ Measured effect: In paired runs, BERT's CLS-only final layer reduced execution t
 \begin{itemize}
 \item \dec{} \textbf{Subtract the max, look up the exponential.} Softmax is unchanged by subtracting the row maximum, and then every exponent is $e^{-d}$ with $d\ge 0$: values stay in $(0,1]$, nothing overflows, and $d$ is directly the address into a 256-entry ROM. A small restoring divider per lane gives the exact floor division the integer reference uses.
 \item \dec{} \textbf{Keep three fractional bits.} The $QK^\top$ dot product is shifted by 7 rather than 10, keeping 3 fractional bits of the logit; the leftover $\times\frac18$ is baked into the ROM. Rounding to whole logits would make each step a 2.7$\times$ jump in $e^x$; mean error against float softmax falls from 0.97 to 0.30 of an INT8 step.
-\item \opt{} \textbf{Divider sized to real ranges.} Since $e\le 127$ and the row sum is at most 4,064, the 48$\div$32-bit dividers became 23$\div$13-bit: LUT per softmax 29.2k $\to$ 14.8k ($-$49\%), no extra cycles.
+\item \opt{} \textbf{Divider sized to real ranges.} Since $e\le 127$ and the row sum is at most 4,064, the 48$\div$32-bit dividers became 23$\div$13-bit: LUT per softmax 29.2k $\to$ 14.8k ($-$49\%), no extra cycles. This is the first of three softmax revisions; with the max tree and multi-cycle divider (item 3 below), each softmax ends at 6.9k LUTs.
 \end{itemize}
-Classifiers skip softmax entirely: the largest logit is also the most probable class, so MLP, LeNet, DS-CNN-S and GPT's next-token choice use an argmax tree instead.
 
-\textbf{Verification.} LayerNorm and softmax each passed 80/80 unit checks, matching the integer Python reference exactly.
-
-\textbf{Transformer-level optimisations \opt.} Beyond the LayerNorm and softmax changes above, we grouped the work into four categories (all included in Table~3). Each targets a different primary cost: hardware usage, execution cycles, clock period or memory usage. Their effects can overlap. All comparisons use $P$=16. Results below compare individual revisions with their predecessors; their gains should not be added together.
+\textbf{Transformer-level optimisations.} Beyond the LayerNorm and softmax changes above, we grouped the work into four categories (all included in Table~3). Each targets a different primary cost: hardware usage, execution cycles, clock period or memory usage. Their effects can overlap. All comparisons use $P$=16. Results below compare individual revisions with their predecessors; their gains should not be added together.
 \begin{enumerate}[label=\arabic*.,leftmargin=1.4em]
 \item \textbf{Share hardware when jobs do not overlap \opt.} \emph{Target: hardware usage (LUTs, FFs and DSPs).} The embedding and transformer layers make five sequential LayerNorm calls. We replace three physical LayerNorm units with one shared unit, selecting the inputs and parameters for each call. \emph{Results:} LUTs fell by 28\% for BERT and 29\% for GPT, FFs by about 16\%, and DSPs by 128 in each model. Cycle counts were unchanged.
 
-\item \textbf{Parallelize the dominant computation \opt.} \emph{Target: fewer execution cycles.} Profiling identified the FFN as the main cycle bottleneck. We directly reuse the \texttt{K\_PAR} reduction parallelism developed for the CNN: setting \texttt{K\_PAR}=2 processes two reduction terms per lane per cycle, using a packed activation read and both weight-BRAM ports. \emph{Results:} The FFN originally accounted for 69\% of BERT cycles and 57\% of GPT cycles. Total cycles fell by 34.5\% and 28.2\%, respectively, for about 1.5\% more LUTs and no additional BRAM or DSPs.
+\item \textbf{Parallelize the dominant computation \opt.} \emph{Target: fewer execution cycles.} Profiling identified the FFN as the main cycle bottleneck. We reuse the \texttt{K\_PAR} reduction parallelism from LeNet (Section~\ref{sec:lenet}): setting \texttt{K\_PAR}=2 processes two reduction terms per lane per cycle, using a packed activation read and both weight-BRAM ports. \emph{Results:} The FFN originally accounted for 69\% of BERT cycles and 57\% of GPT cycles. Total cycles fell by 34.5\% and 28.2\%, respectively, for about 1.5\% more LUTs and no additional BRAM or DSPs.
 
-\item \textbf{Shorten the critical path \opt.} \emph{Target: higher clock frequency.} Softmax originally used a serial comparison chain to find the largest of 32 scores and completed division in one cycle. We replace these with a balanced comparison tree and an iterative divider that spreads the work over eight cycles. BERT's classifier originally summed 64 weighted inputs per class through an adder chain in one cycle; we replace it with a registered, two-stage adder tree. GPT's output head originally combined bias addition and a serial argmax scan in one cycle; we replace this with a registered bias-add stage followed by a registered comparison tree. \emph{Results:} BERT's classifier tree raised estimated Fmax from 43.7 to 62.3\,MHz, adding only one cycle per inference and preserving identical logits. The softmax max tree raised GPT's estimated clock from 29 to 62\,MHz. The final divider performs three steps per cycle over eight cycles, reaching an estimated 194\,MHz at seven extra cycles per row; softmax LUTs fell from 12.4k to 6.9k. The output-head revision reduced GPT LUTs from 227k to 128k.
+\item \textbf{Shorten the critical path \opt.} \emph{Target: higher clock frequency.} Softmax originally used a serial comparison chain to find the largest of 32 scores and completed division in one cycle. We replace these with a balanced comparison tree and an iterative divider that spreads the work over eight cycles. BERT's classifier originally summed 64 weighted inputs per class through an adder chain in one cycle; we replace it with a registered, two-stage adder tree. GPT's output head originally combined bias addition and a serial argmax scan in one cycle; we replace this with a registered bias-add stage followed by a registered comparison tree. \emph{Results:} BERT's classifier tree raised estimated Fmax from 43.7 to 62.3\,MHz, adding only one cycle per inference and preserving identical logits. The softmax max tree raised GPT's estimated clock from 29 to 62\,MHz. The final divider performs three steps per cycle over eight cycles, reaching an estimated 194\,MHz at seven extra cycles per row; softmax LUTs fell further, from 12.4k in the max-tree version to 6.9k. The output-head revision reduced GPT LUTs from 227k to 128k.
 
 \item \textbf{Remove intermediate storage and copying \opt.} \emph{Target: BRAM usage and memory transfers.} Attention scores pass directly from the matmul engine to softmax. Keys are written in transposed form, and one packed activation RAM replaces per-head copies.~\emph{Results:} Direct score delivery removed four score RAMs, saving 18 BRAM tiles per model and 603 BERT cycles. Direct transposed-key writes saved another 8 BRAM tiles per model; packed activation storage saved 6.
 
@@ -257,24 +266,11 @@ Est.\ Fmax (post-synth) & 28.9 MHz & 181.2 MHz & 6.3$\times$ & 29.3 MHz & 194.4 
 Latency at est.\ Fmax & 3.38 ms & 0.32 ms & 10.5$\times$ & 2.47 ms & 0.23 ms & 10.7$\times$\\
 \bottomrule
 \end{tabular}
-\caption{Cumulative transformer results, full-top synthesis each. After place and route both meet 100\,MHz (setup slack +2.516\,ns BERT, +2.504\,ns GPT, hold positive, 0 routing errors). GPT emits one token every 5,519 cycles.}
+\caption{Cumulative transformer results, full-top synthesis each. Fmax and latency rows use post-synthesis estimates for both columns. After place and route both meet 100\,MHz (setup slack +2.516\,ns BERT, +2.504\,ns GPT, hold positive, 0 routing errors). Routed at this 10\,ns target, the final designs meet at least 133\,MHz, giving at most 0.44\,ms (BERT) and 0.34\,ms (GPT). GPT emits one token every 5,519 cycles.}
 \end{table}
 
 \textbf{Stopping point:} LayerNorm was initially a major hardware cost. Sharing it reduced resource use; after the surrounding datapaths were optimised, it became the remaining timing bottleneck, with the worst routed paths in both models inside LayerNorm. Both models still met the 100\,MHz target, making this a practical stopping point. Further timing gains would require revisiting the LayerNorm datapath.
 
-
-\section{DS-CNN-S / Speech Commands}
-Audio extends the accelerator to speech recognition. We prioritised bit-exact inference and streaming validation; LeNet remained the main platform for detailed CNN optimisation.
-
-\textbf{Python preprocessing.} Input \texttt{.wav} clips are converted to $49\times10$ MFCC features in Python and quantised to INT8 before being supplied to the RTL accelerator.
-
-\textbf{Depthwise-separable structure \dec.} Following \emph{Hello Edge} \cite{hello}, an initial strided convolution feeds depthwise/pointwise blocks, average pooling and a classifier. Depthwise convolution filters each channel independently; pointwise convolution then mixes channels. Separating these operations needs roughly \textbf{8$\times$ fewer weights} per block than a dense spatial convolution with the same channel dimensions.
-
-\textbf{Reuse within engines \dec.} Separate engines handle the initial convolution, the earlier convolution blocks, and the later blocks with the classifier. Layers within each engine reuse the registered MAC tree developed for LeNet. Shape-specific term generators handle rectangular, depthwise and pointwise convolutions, including padding and stride.
-
-\textbf{Overlap clips across engines \opt.} The sequential baseline left downstream engines idle while earlier layers ran. A three-slot ring overlaps clips across engines, with backpressure protecting live data. At $P=8$, K\_PAR=16, the wrapper completion gap is \textbf{18,178 cycles}, including the test's output hold (Table~4).
-
-\textbf{Future work: synchronous audio memories.} Replace asynchronous arrays with synchronous, banked feature memories and packed weight ROMs, pipelining the scheduler and operand path for read latency. This should enable BRAM inference and reduce LUT storage and selection overhead; small tables can remain distributed. Banking must meet parallel access demand within memory-port limits. Bit-exact regression and fresh synthesis must verify resources, timing and cycle counts; current measurements use the asynchronous implementation.
 
 \section{Results: correctness and speed}
 \begin{table}[h]\centering\small
@@ -289,12 +285,14 @@ BERT & 011 & P=16 & 58,149 & 0.58 ms & --\\
 GPT (5 tokens) & 100 & P=16, KV cache & 44,887 & 0.45 ms & 5,519 cycles / token\\
 \bottomrule
 \end{tabular}
-\caption{Behavioural simulation (Icarus), bit-exact with the INT8 Python reference. LeNet uses the final standalone three-slot benchmark; the other rows use the unified wrapper. The audio gap includes a 20-cycle output hold; LeNet has no output stalls. Final LeNet timing through the wrapper has not been remeasured.}
+\caption{Behavioural simulation (Icarus), bit-exact with the INT8 Python reference. LeNet uses the final standalone three-slot benchmark; the other rows use the unified wrapper. The audio gap includes a 20-cycle output hold; LeNet has no output stalls.}
 \end{table}
 
-\textbf{Verification flow.} Python exports INT8 weights and test vectors; per-module testbenches (e.g.\ matmul, LayerNorm, softmax) and full-model testbenches compare every logit against an integer reference that mirrors the RTL. Classifier references are checked against FP32 on their evaluation sets. Full-top GPT RTL simulation matches all 131,072 checked reference logits across 256 token positions in eight 32-token input windows. The demo compares PyTorch outputs with the behavioural simulation for randomly chosen inputs.
+\textbf{Verification flow.} Python exports INT8 weights and test vectors; per-module testbenches (e.g.\ matmul, LayerNorm, softmax) and full-model testbenches compare every logit against an integer reference that mirrors the RTL; LayerNorm and softmax each passed 80/80 unit checks. Classifier references are checked against FP32 on their evaluation sets. Full-top GPT RTL simulation matches all 131,072 checked reference logits across 256 token positions in eight 32-token input windows. The demo compares PyTorch outputs with the behavioural simulation for randomly chosen inputs.
 
-\section{Resource estimation}
+\section{Resource estimation}\label{sec:resources}
+The unified top with the final LeNet has not been re-synthesised or re-simulated as a whole: Table~4's LeNet row is its standalone benchmark, and the totals, timing and capacity below are projections from per-module runs, not placed-and-routed results.
+
 The full unified top is too large to re-synthesise after every change, so we follow the module method: synthesise each model top separately (same part, tool, 10\,ns clock and real weight ROMs), then sum. The cut is the five model tops plus the wrapper glue. It has no overlap, because the wrapper instantiates each engine exactly once, and folded layers and shared units are physical single instances inside them (count $n_i=1$). Estimated total $R_r=\sum_i R_{i,r}+R_{\text{glue},r}$ for each resource $r$.
 \begin{table}[h]\centering\small
 \begin{tabular}{@{}llrrrrl@{}}
@@ -315,13 +313,15 @@ Wrapper glue & FSM, muxes, token regs, counters & 1,514 & 851 & 0 & 0 & engines 
 \caption{Per-module post-synthesis resources and the extrapolated unified total using final LeNet, with existing wrapper-glue cost (U250: 1,728,000 LUT, 3,456,000 FF, 2,688 BRAM tiles, 12,288 DSP).}
 \end{table}
 
-\textbf{Validation of the extrapolation.} Another unified synthesis with only \texttt{audioCNN} black-boxed and two-slot LeNet at K=5/5/5 gave 164,124 LUT, 86,616 FF, 313 BRAM and 864 DSP. The matched standalone sum was 165,828 / 86,777 / 313 / 864: \textbf{1.0\%} higher LUTs, \textbf{0.2\%} higher FFs, and exact BRAM/DSP agreement. Small differences are expected from cross-module synthesis optimisation. This supports the method on that revision; the integrated resource cost with Table~5's final LeNet has not been remeasured.
+\textbf{Validation of the extrapolation.} Another unified synthesis with only \texttt{audioCNN} black-boxed and two-slot LeNet at K=5/5/5 gave 164,124 LUT, 86,616 FF, 313 BRAM and 864 DSP. The matched standalone sum was 165,828 / 86,777 / 313 / 864: \textbf{1.0\%} higher LUTs, \textbf{0.2\%} higher FFs, and exact BRAM/DSP agreement. Small differences are expected from cross-module synthesis optimisation. This supports the method.
 
 \textbf{Audio memory mapping.} \texttt{audioCNN}'s asynchronous, parallel feature-map and weight reads do not match FPGA BRAM's synchronous interface and limited ports, so storage and selection use distributed RAM and LUT logic. Thus \textbf{zero BRAM} in Table~5 does not mean no on-chip storage. Memory and selection dominate over MAC arithmetic. Audio uses roughly \textbf{70\% of the estimated LUT total}, making memory mapping the main remaining optimisation and LUT capacity the whole-NPU replication limit.
 
-\textbf{Timing} is not summed: a shared clock must satisfy the longest path, including wrapper logic. The earlier in-context run had WNS +0.775\,ns at a 10\,ns constraint, giving an estimated Fmax of $1000/(10-0.775)=108.4$\,MHz, set by MLP. Final LeNet alone reaches 168.6\,MHz post-synthesis; BERT and GPT reach about 133\,MHz after routing. \texttt{audioCNN} alone has WNS $-$1.900\,ns (estimated 84\,MHz), with wide array reads on its critical path, suggesting audio remains the clock limit. These separate results do not establish timing closure for the unified top with final LeNet; that configuration has not been remeasured.
+\textbf{Future work: synchronous audio memories.} Replace the asynchronous arrays with synchronous, banked feature memories and packed weight ROMs, pipelining the scheduler and operand path for read latency. This should enable BRAM inference and reduce LUT storage and selection overhead; small tables can remain distributed. Banking must meet parallel access demand within memory-port limits. Bit-exact regression and fresh synthesis must verify resources, timing and cycle counts; current measurements use the asynchronous implementation.
 
-\textbf{Capacity without AudioCNN.} Subtracting audio from Table~5 gives 168,602 LUT, 85,729 FF, 306.5 BRAM and 864 DSP per four-model NPU. Dividing device budgets by these costs and rounding down permits 10, 40, 8 and 14 copies respectively: \textbf{8 NPU instances}, limited by BRAM ($\lfloor2688/306.5\rfloor=8$). This is a resource projection; timing for the revised wrapper and eight placed-and-routed instances remains unverified.
+\textbf{Timing} is not summed: a shared clock must satisfy the longest path, including wrapper logic. The earlier in-context run had WNS +0.775\,ns at a 10\,ns constraint, giving an estimated Fmax of $1000/(10-0.775)=108.4$\,MHz, set by MLP. Final LeNet alone reaches 168.6\,MHz post-synthesis; BERT and GPT reach about 133\,MHz after routing. \texttt{audioCNN} alone has WNS $-$1.900\,ns (estimated 84\,MHz), with wide array reads on its critical path, suggesting audio remains the clock limit.
+
+\textbf{Capacity without AudioCNN.} Audio is left out because, until its memory remap is done, its LUT cost alone would set the copy count. Subtracting audio from Table~5 gives 168,602 LUT, 85,729 FF, 306.5 BRAM and 864 DSP per four-model NPU. Dividing device budgets by these costs and rounding down permits 10, 40, 8 and 14 copies respectively: \textbf{8 NPU instances}, limited by BRAM ($\lfloor2688/306.5\rfloor=8$).
 
 \section{Contributions}
 \small
